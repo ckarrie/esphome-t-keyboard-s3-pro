@@ -1,8 +1,15 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import automation
-from esphome.components import i2c
-from esphome.const import CONF_BRIGHTNESS, CONF_DEVICE, CONF_ID, CONF_MODE, CONF_TRIGGER_ID
+from esphome.components import i2c, tinyusb_keyboard
+from esphome.const import (
+    CONF_BRIGHTNESS,
+    CONF_DEVICE,
+    CONF_ID,
+    CONF_MODE,
+    CONF_TEXT,
+    CONF_TRIGGER_ID,
+)
 
 CODEOWNERS = ["@ckarrie"]
 DEPENDENCIES = ["i2c"]
@@ -22,12 +29,40 @@ CONF_ON_SLAVE_DISCONNECTED = "on_slave_disconnected"
 CONF_LEDS = "leds"
 CONF_HUE = "hue"
 CONF_SATURATION = "saturation"
+CONF_HID = "hid"
+CONF_KEYBOARD_ID = "keyboard_id"
+CONF_KEY_DELAY = "key_delay"
+CONF_KEYBOARD_LAYOUT = "keyboard_layout"
 
 tkeyboard_ns = cg.esphome_ns.namespace("tkeyboard_s3_pro")
 TKeyboardS3Pro = tkeyboard_ns.class_("TKeyboardS3Pro", cg.Component, i2c.I2CDevice)
 ConnectionTrigger = tkeyboard_ns.class_("ConnectionTrigger", automation.Trigger.template())
 SetLedModeAction = tkeyboard_ns.class_("SetLedModeAction", automation.Action)
 SetLedsAction = tkeyboard_ns.class_("SetLedsAction", automation.Action)
+HidTyper = tkeyboard_ns.class_("HidTyper", cg.Component)
+TypeTextAction = tkeyboard_ns.class_("TypeTextAction", automation.Action)
+TypeTextCancelAction = tkeyboard_ns.class_("TypeTextCancelAction", automation.Action)
+IsTypingCondition = tkeyboard_ns.class_("IsTypingCondition", automation.Condition)
+
+KeyboardLayout = tkeyboard_ns.enum("KeyboardLayout")
+KEYBOARD_LAYOUTS = {
+    "us": KeyboardLayout.LAYOUT_US,
+    "de": KeyboardLayout.LAYOUT_DE,
+}
+
+HID_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(HidTyper),
+        cv.GenerateID(CONF_KEYBOARD_ID): cv.use_id(tinyusb_keyboard.TinyUSBKeyboard),
+        cv.Optional(CONF_KEYBOARD_LAYOUT, default="us"): cv.enum(
+            KEYBOARD_LAYOUTS, lower=True
+        ),
+        cv.Optional(CONF_KEY_DELAY, default="20ms"): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(min=cv.TimePeriod(milliseconds=5)),
+        ),
+    }
+).extend(cv.COMPONENT_SCHEMA)
 
 Device = tkeyboard_ns.enum("Device")
 DEVICES = {
@@ -75,6 +110,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_ON_SLAVE_DISCONNECTED): automation.validate_automation(
                 {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ConnectionTrigger)}
             ),
+            cv.Optional(CONF_HID): HID_SCHEMA,
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -107,6 +143,15 @@ async def to_code(config):
                 conf[CONF_TRIGGER_ID], var, DEVICES["slave"], connected
             )
             await automation.build_automation(trigger, [], conf)
+
+    if hid := config.get(CONF_HID):
+        cg.add_define("USE_TKEYBOARD_HID")
+        typer = cg.new_Pvariable(hid[CONF_ID])
+        await cg.register_component(typer, hid)
+        keyboard = await cg.get_variable(hid[CONF_KEYBOARD_ID])
+        cg.add(typer.set_keyboard(keyboard))
+        cg.add(typer.set_layout(hid[CONF_KEYBOARD_LAYOUT]))
+        cg.add(typer.set_key_delay(hid[CONF_KEY_DELAY]))
 
 
 def _device_index(value):
@@ -170,4 +215,53 @@ async def set_leds_to_code(config, action_id, template_arg, args):
     ):
         value = await cg.templatable(config[key], args, type_)
         cg.add(setter(value))
+    return var
+
+
+TYPER_ID_SCHEMA = {cv.GenerateID(): cv.use_id(HidTyper)}
+
+
+@automation.register_action(
+    "tkeyboard_s3_pro.type_text",
+    TypeTextAction,
+    cv.maybe_simple_value(
+        {
+            **TYPER_ID_SCHEMA,
+            cv.Required(CONF_TEXT): cv.templatable(cv.string),
+            cv.Optional(CONF_KEYBOARD_LAYOUT): cv.enum(KEYBOARD_LAYOUTS, lower=True),
+        },
+        key=CONF_TEXT,
+    ),
+    synchronous=True,
+)
+async def type_text_to_code(config, action_id, template_arg, args):
+    var = cg.new_Pvariable(action_id, template_arg)
+    await cg.register_parented(var, config[CONF_ID])
+    text = await cg.templatable(config[CONF_TEXT], args, cg.std_string)
+    cg.add(var.set_text(text))
+    if CONF_KEYBOARD_LAYOUT in config:
+        cg.add(var.set_layout(config[CONF_KEYBOARD_LAYOUT]))
+    return var
+
+
+@automation.register_action(
+    "tkeyboard_s3_pro.type_text_cancel",
+    TypeTextCancelAction,
+    automation.maybe_simple_id(TYPER_ID_SCHEMA),
+    synchronous=True,
+)
+async def type_text_cancel_to_code(config, action_id, template_arg, args):
+    var = cg.new_Pvariable(action_id, template_arg)
+    await cg.register_parented(var, config[CONF_ID])
+    return var
+
+
+@automation.register_condition(
+    "tkeyboard_s3_pro.is_typing",
+    IsTypingCondition,
+    automation.maybe_simple_id(TYPER_ID_SCHEMA),
+)
+async def is_typing_to_code(config, condition_id, template_arg, args):
+    var = cg.new_Pvariable(condition_id, template_arg)
+    await cg.register_parented(var, config[CONF_ID])
     return var

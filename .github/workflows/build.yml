@@ -8,6 +8,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [example.yaml, example-hid.yaml]
     steps:
       - uses: actions/checkout@v4
 
@@ -25,18 +29,18 @@ jobs:
             ~/.platformio
             ~/.espressif
             .esphome-ci/.esphome
-          key: esphome-${{ runner.os }}-${{ hashFiles('example.yaml') }}
-          restore-keys: esphome-${{ runner.os }}-
+          key: esphome-${{ runner.os }}-${{ matrix.example }}-${{ hashFiles(matrix.example) }}
+          restore-keys: esphome-${{ runner.os }}-${{ matrix.example }}-
 
-      - name: Prepare example with local component
+      - name: Prepare ${{ matrix.example }} with local component
         run: |
           mkdir -p .esphome-ci
           sed "s#- source: github://ckarrie/esphome-t-keyboard-s3-pro#- source: {type: local, path: $GITHUB_WORKSPACE/components}#" \
-            example.yaml > .esphome-ci/example.yaml
+            ${{ matrix.example }} > .esphome-ci/${{ matrix.example }}
           printf 'wifi_ssid: "ci"\nwifi_password: "ci-password"\n' > .esphome-ci/secrets.yaml
 
       - name: Validate config
-        run: esphome config .esphome-ci/example.yaml > /dev/null
+        run: esphome config .esphome-ci/${{ matrix.example }} > /dev/null
 
       - name: Compile
-        run: esphome compile .esphome-ci/example.yaml
+        run: esphome compile .esphome-ci/${{ matrix.example }}

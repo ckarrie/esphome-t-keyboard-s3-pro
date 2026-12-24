@@ -6,6 +6,7 @@
 - **Hot-Plug des Slaves**: An- und Abstecken wird erkannt. Die Displays werden neu initialisiert, und ein Trigger erlaubt ein LVGL-Neuzeichnen.
 - **Tasten** als `binary_sensor`, dazu ein `connected`-Sensor für den Slave.
 - **Tasten-LEDs**: Modus umschalten und im Free Mode Farbe und Helligkeit setzen.
+- **USB-HID (Makro-Tastatur)**: zusammen mit ESPHomes `tinyusb_keyboard` Shortcuts, Medientasten und mit `type_text` ganze Texte senden, inklusive deutschem Layout mit Umlauten.
 
 > ⚠️ **Status: experimentell.** Der Code kompiliert, wurde aber noch **nicht auf echter Hardware getestet**. Das I²C-Protokoll der STM32-Firmware ist nicht offiziell dokumentiert. Es wurde aus den [LilyGO-Beispielen](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro/tree/arduino-esp32-libs_V2.0.14/examples) nachgebaut. Rückmeldungen und PRs sind willkommen.
 
@@ -33,7 +34,12 @@ external_components:
     components: [tkeyboard_s3_pro]
 ```
 
-Eine vollständige, kompilierbare Konfiguration findest du in [`example.yaml`](example.yaml). Das Minimum:
+Vollständige, in CI kompilierte Konfigurationen:
+
+- [`example.yaml`](example.yaml): LVGL-Kacheln, Drehgeber, LEDs, Hot-Plug
+- [`example-hid.yaml`](example-hid.yaml): USB-Makro-Tastatur mit Medientasten, Shortcuts, F13/F14, Textbaustein und Lautstärke per Drehgeber
+
+Das Minimum:
 
 ```yaml
 esp32:
@@ -94,6 +100,7 @@ Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst d
 | `led_brightness` | – | LED-Helligkeit, die beim Verbinden gesetzt wird |
 | `on_slave_connected` | – | Automation, wenn der Slave angesteckt wurde. Seine Displays sind dann bereits initialisiert (schwarz) |
 | `on_slave_disconnected` | – | Automation, wenn der Slave abgezogen wurde |
+| `hid` | – | USB-HID-Textausgabe: `keyboard_id`, `keyboard_layout` (`us`/`de`), `key_delay` (Standard `20ms`). Siehe [USB-HID](#usb-hid-makro-tastatur) |
 
 ### Display `platform: tkeyboard_s3_pro`
 
@@ -209,13 +216,98 @@ Passend dazu kannst du per `lvgl.page.show` eine LVGL-Seite für die jeweilige A
 
 Die Fläche (`width`/`height`) ist fest. Sie muss alle Anordnungen umfassen, die du nutzen willst; setze sie dafür explizit, z. B. `width: 1152`, `height: 256`. Weitere Methoden: `set_panel_visible(device, index, bool)` und `set_panel_rotation(degrees)`.
 
+## USB-HID (Makro-Tastatur)
+
+Seit ESPHome 2026.x kann der ESP32-S3 sich über [`tinyusb`](https://esphome.io/components/tinyusb/) und `tinyusb_keyboard` als USB-Tastatur ausgeben. Diese Komponente ergänzt das Tippen von Text.
+
+```yaml
+logger:
+  hardware_uart: USB_SERIAL_JTAG   # USB_CDC ist mit tinyusb nicht erlaubt
+
+tinyusb:
+  on_mount:
+    - logger.log: "PC verbunden"
+
+tinyusb_keyboard:
+  id: usb_keyboard
+
+tkeyboard_s3_pro:
+  id: keyboard
+  hid:
+    keyboard_id: usb_keyboard
+    keyboard_layout: de   # Tastaturlayout, das am PC eingestellt ist: us | de
+    key_delay: 20ms       # Abstand zwischen Drücken und Loslassen
+
+binary_sensor:
+  - platform: tkeyboard_s3_pro
+    device: host
+    key: 2
+    on_press:
+      # Shortcut: Strg+Umschalt+M (Teams stummschalten)
+      - tinyusb_keyboard.press: {key: m, modifiers: 0x03}
+      - delay: 20ms
+      - tinyusb_keyboard.release:
+  - platform: tkeyboard_s3_pro
+    device: slave
+    key: 5
+    on_press:
+      - tkeyboard_s3_pro.type_text: "Viele Grüße\n"
+```
+
+| Aktion / Bedingung | Beschreibung |
+|---|---|
+| `tinyusb_keyboard.press` / `.release` | Eine Taste (HID-Usage-ID oder `a`–`z`, `0`–`9`) plus `modifiers`: 0x01 Strg, 0x02 Umschalt, 0x04 Alt, 0x08 Win, 0x40 AltGr |
+| `tinyusb_keyboard.media_press` / `.media_release` | Medientaste, z. B. `0xE9` lauter, `0xEA` leiser, `0xE2` stumm, `0xCD` Play/Pause, `0xB5`/`0xB6` nächster/vorheriger Titel |
+| `tkeyboard_s3_pro.type_text` | Tippt UTF-8-Text (templatable), optional mit `keyboard_layout`. `\n` = Enter, `\t` = Tab |
+| `tkeyboard_s3_pro.type_text_cancel` | Bricht das Tippen ab |
+| `tkeyboard_s3_pro.is_typing` | Bedingung: tippt gerade |
+
+Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45`, Pfeiltasten rechts/links/runter/hoch = `0x4F`/`0x50`/`0x51`/`0x52`, Enter `0x28`, Esc `0x29`, Entf `0x4C`. Vollständige Liste: [USB HID Usage Tables](https://usb.org/document-library/hid-usage-tables-15), Kapitel „Keyboard/Keypad Page“.
+
+**Hinweise:**
+
+- **Tastaturlayout:** HID überträgt Tastenpositionen, keine Zeichen. Der PC übersetzt sie mit seinem eingestellten Layout. `type_text` rechnet deshalb für `us` oder `de` um. Beim deutschen Layout sind Y und Z vertauscht, Umlaute, ß, §, ° und € werden unterstützt, `^` und `` ` `` über Tottaste + Leertaste. Zeichen, die das Layout nicht kennt, werden übersprungen und geloggt. `tinyusb_keyboard.press` mit `key: z` sendet dagegen immer die physische US-Taste Z, auf einem deutschen PC also „y“.
+- **Timing:** Drücken und Loslassen in derselben Aktionsliste brauchen ein `delay: 20ms` dazwischen, sonst kann der Tastendruck verloren gehen. `type_text` reiht die Tasten in eine Warteschlange ein und arbeitet sie im Abstand von `key_delay` ab. Die Aktion kehrt sofort zurück, nachfolgende Aktionen warten also nicht, bis alles getippt ist.
+- **USB-Port:** TinyUSB belegt den USB-OTG-Port. Logs gehen dann über `USB_SERIAL_JTAG` oder WLAN. Beide teilen sich beim S3 aber den USB-PHY und die einzige Buchse. Ob serielle Logs neben HID ankommen, ist noch nicht auf Hardware geprüft; im Zweifel die Logs per WLAN/API lesen. Zum Flashen per Kabel das Gerät mit gedrückter BOOT-Taste anstecken. Danach geht es per OTA.
+- `tinyusb_keyboard` und `usb_cdc_acm` schließen sich gegenseitig aus. Eine Maus wird nicht unterstützt.
+
+## Ideen und Anwendungsfälle
+
+### Mit Home Assistant
+
+1. **Szenen-Deck:** Jede Taste zeigt ein Szenen-Icon und eine Status-LED. Der Drehgeber dimmt das zuletzt gewählte Licht.
+2. **Raum-Thermostat und Klima:** Pro Taste ein Raum mit Ist- und Soll-Temperatur. Der Drehgeber stellt den Sollwert ein.
+3. **Media-Controller:** Cover-Art auf einem Display, daneben Play, Skip und Quelle. Lautstärke per Drehgeber (z. B. Sonos oder Spotify über HA).
+4. **Energie-Dashboard:** PV-Leistung, Netzbezug, Akku-Stand, Wallbox und Tagesverbrauch als Mini-Gauges. Ein Tastendruck öffnet ein Detail-Chart.
+5. **Videokonferenz- und Streaming-Deck:** Mute, Kamera, Szenenwechsel. Die LED leuchtet rot, solange du „live“ bist.
+6. **Status-Wand für Homelab/CI:** Server-Pings, GitHub-Actions-Status, Docker-Container, Ablauf von Zertifikaten. Per Taste einen Rerun über einen HA-Webhook starten.
+7. **Sicherheitszentrale:** Alarmanlage scharf/unscharf, Fenster- und Türstatus, Kamera-Snapshot beim Klingeln. Das Garagentor braucht einen Doppeldruck als Bestätigung.
+8. **Küchen- und Pomodoro-Timer-Hub:** Mehrere parallele Timer, jeder mit einem Display als Fortschrittsring. Zeit per Drehgeber einstellen, bei Ablauf blinkt die LED.
+9. **Familien- und Agenda-Board:** Müllabfuhr, nächste Termine, Wetter, ÖPNV-Abfahrten. Aufgaben per Taste in HA-To-do-Listen abhaken.
+10. **Modulares Bedienpult:** Der Host läuft allein mit 4 Funktionen. Steckst du den Slave an, erscheint automatisch eine erweiterte Seite mit 9 Tasten (`on_slave_connected` + `lvgl.page.show`).
+
+### Als USB-Makro-Tastatur (HID)
+
+1. **Stream-Deck mit F13–F24:** Diese Tasten belegt kein Programm, du ordnest sie frei in OBS, AutoHotkey, PowerToys usw. zu.
+2. **Lautstärkeknopf:** Drehgeber = Lauter/Leiser, Taste = Stumm oder Play/Pause.
+3. **Kontextabhängiges Pad:** Ein PC-Agent wie HASS.Agent oder IoTLink meldet das aktive Fenster an Home Assistant. Daraufhin wechseln die LVGL-Seite und die Tastenbelegung.
+4. **Profile per Drehgeber:** Durch Profile wie VS Code, Teams, OBS oder Photoshop blättern; die Displays zeigen die passenden Icons.
+5. **Teams/Zoom-Mute** per Strg+Umschalt+M (Teams) bzw. Alt+A (Zoom), dazu eine rote LED, solange du stummgeschaltet bist (Status über HA).
+6. **Fenster-Management:** Auf dem Slave liegen Win+Pfeil, Strg+Win+Links/Rechts (virtuelle Desktops) und Win+Tab.
+7. **Hybrid-Belegung:** Mit PC senden die Tasten HID-Befehle, ohne PC lösen sie Home-Assistant-Aktionen aus (Bedingung `tinyusb.is_mounted`).
+8. **Auto-Lock:** Verlässt du laut Home Assistant das Haus, sendet das Gerät Win+L an den PC.
+9. **Lock-Status:** Caps-, Num- und Scroll-Lock des PCs als Icon oder LED-Farbe (`binary_sensor` von `tinyusb_keyboard`).
+10. **Textbausteine:** Grußformeln, Adresse, Ticket-Vorlagen oder Befehle per `type_text`. Der Text ist templatable und kann z. B. aus einem HA-`text`-Entity kommen.
+
+> ⚠️ Lege keine Passwörter als Textbaustein ab. Sie stünden im Klartext in der Firmware und in der YAML-Datei.
+
 ## Grenzen und offene Punkte
 
 - **Nicht auf Hardware getestet.** Besonders zu prüfen: `cs_delay`, `read_delay`, Farbreihenfolge und Offsets der Displays.
 - **Leistung:** Jeder CS-Wechsel kostet `cs_delay` (Standard 10 ms). Ein komplettes Neuzeichnen aller 9 Displays dauert dadurch mindestens etwa 0,1 s plus SPI-Übertragung. Sehr flüssige Animationen über mehrere Displays sind nicht realistisch.
 - Die **Display-`rotation`** von ESPHome bzw. LVGL wird nicht unterstützt (sie würde die ganze Fläche drehen). Nutze stattdessen `panel_rotation` und die Anordnung.
 - `lambda:` auf dem Display funktioniert, ist ohne Framebuffer aber langsam (Zeichnen Pixel für Pixel). Gedacht ist die Komponente für LVGL.
-- **USB-HID** (Makro-Tastatur) wird von ESPHome nicht unterstützt.
+- **USB-HID** ist kompiliert, aber nicht auf Hardware getestet, auch das deutsche Layout von `type_text` nicht.
 - Den Drucktaster des Drehgebers, falls vorhanden, bindest du separat ein; prüfe dazu den Schaltplan.
 
 ## Credits und Lizenz
