@@ -1,0 +1,4 @@
+.esphome/
+.esphome-ci/
+secrets.yaml
+__pycache__/

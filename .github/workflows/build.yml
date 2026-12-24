@@ -1,0 +1,42 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ESPHome
+        run: pip install esphome
+
+      - name: Cache PlatformIO / ESP-IDF
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.espressif
+            .esphome-ci/.esphome
+          key: esphome-${{ runner.os }}-${{ hashFiles('example.yaml') }}
+          restore-keys: esphome-${{ runner.os }}-
+
+      - name: Prepare example with local component
+        run: |
+          mkdir -p .esphome-ci
+          sed "s#- source: github://ckarrie/esphome-t-keyboard-s3-pro#- source: {type: local, path: $GITHUB_WORKSPACE/components}#" \
+            example.yaml > .esphome-ci/example.yaml
+          printf 'wifi_ssid: "ci"\nwifi_password: "ci-password"\n' > .esphome-ci/secrets.yaml
+
+      - name: Validate config
+        run: esphome config .esphome-ci/example.yaml > /dev/null
+
+      - name: Compile
+        run: esphome compile .esphome-ci/example.yaml

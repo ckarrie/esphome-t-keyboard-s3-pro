@@ -1,0 +1,248 @@
+#include "tkeyboard_s3_pro.h"
+
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+
+namespace esphome::tkeyboard_s3_pro {
+
+static const char *const TAG = "tkeyboard_s3_pro";
+static constexpr uint8_t MAX_FAILURES = 3;
+
+static const char *device_name(Device device) { return device == DEVICE_HOST ? "host" : "slave"; }
+
+void TKeyboardS3Pro::setup() {
+  this->slave_.set_i2c_bus(this->bus_);
+  this->slave_.set_i2c_address(this->slave_address_);
+
+  for (uint8_t i = 0; i != DEVICE_COUNT; i++) {
+    auto device = static_cast<Device>(i);
+    if (this->probe_(device)) {
+      // At boot the modules are already plugged in, no need to wait for the connector to settle
+      this->set_connected_(device, true);
+    } else {
+#ifdef USE_BINARY_SENSOR
+      if (this->connected_sensors_[device] != nullptr)
+        this->connected_sensors_[device]->publish_initial_state(false);
+#endif
+    }
+  }
+  if (!this->is_connected(DEVICE_HOST)) {
+    ESP_LOGE(TAG, "Host STM32 (0x%02X) not responding", this->address_);
+    this->status_set_warning();
+  }
+}
+
+void TKeyboardS3Pro::dump_config() {
+  ESP_LOGCONFIG(TAG,
+                "T-Keyboard-S3-Pro:\n"
+                "  Host address: 0x%02X (%s, firmware 0x%02X)\n"
+                "  Slave address: 0x%02X (%s, firmware 0x%02X)\n"
+                "  Key poll interval: %" PRIu32 " ms\n"
+                "  Presence interval: %" PRIu32 " ms\n"
+                "  CS delay: %" PRIu32 " ms",
+                this->address_, this->is_connected(DEVICE_HOST) ? "connected" : "missing",
+                this->devices_[DEVICE_HOST].firmware_version, this->slave_address_,
+                this->is_connected(DEVICE_SLAVE) ? "connected" : "missing",
+                this->devices_[DEVICE_SLAVE].firmware_version, this->key_poll_interval_, this->presence_interval_,
+                this->cs_delay_);
+}
+
+void TKeyboardS3Pro::loop() {
+  const uint32_t now = millis();
+  if (now - this->last_key_poll_ >= this->key_poll_interval_) {
+    this->last_key_poll_ = now;
+    this->poll_keys_();
+  }
+  if (now - this->last_presence_check_ >= this->presence_interval_) {
+    this->last_presence_check_ = now;
+    this->check_presence_();
+  }
+}
+
+bool TKeyboardS3Pro::write_register(Device device, uint8_t reg, uint8_t value) {
+  const uint8_t data[2] = {reg, value};
+  if (this->dev_(device).write(data, sizeof(data)) != i2c::ERROR_OK) {
+    ESP_LOGV(TAG, "Write 0x%02X to %s failed", reg, device_name(device));
+    this->record_failure_(device);
+    return false;
+  }
+  return true;
+}
+
+bool TKeyboardS3Pro::read_register(Device device, uint8_t reg, uint8_t *value) {
+  // The STM32 expects the register write to be terminated with STOP before the read (no repeated start)
+  auto &dev = this->dev_(device);
+  if (dev.write(&reg, 1) != i2c::ERROR_OK) {
+    this->record_failure_(device);
+    return false;
+  }
+  if (this->read_delay_us_ != 0)
+    delayMicroseconds(this->read_delay_us_);
+  if (dev.read(value, 1) != i2c::ERROR_OK) {
+    this->record_failure_(device);
+    return false;
+  }
+  return true;
+}
+
+bool TKeyboardS3Pro::probe_(Device device) {
+  uint8_t version;
+  if (this->dev_(device).write(nullptr, 0) != i2c::ERROR_OK)
+    return false;
+  if (this->read_register(device, REG_FIRMWARE_VERSION, &version))
+    this->devices_[device].firmware_version = version;
+  return true;
+}
+
+void TKeyboardS3Pro::record_failure_(Device device) {
+  auto &state = this->devices_[device];
+  state.cs_known = false;
+  if (!state.connected)
+    return;
+  if (++state.failures >= MAX_FAILURES)
+    this->set_connected_(device, false);
+}
+
+bool TKeyboardS3Pro::set_lcd_cs(Device device, uint8_t mask) {
+  auto &state = this->devices_[device];
+  if (!state.connected)
+    return false;
+  if (state.cs_known && state.cs_mask == mask)
+    return true;
+  if (!this->write_register(device, REG_LCD_CS, mask))
+    return false;
+  state.cs_known = true;
+  state.cs_mask = mask;
+  // The STM32 needs some time until the chip select lines have switched
+  if (this->cs_delay_ != 0)
+    delay(this->cs_delay_);
+  return true;
+}
+
+bool TKeyboardS3Pro::select_panels(Device device, uint8_t mask) {
+  auto other = device == DEVICE_HOST ? DEVICE_SLAVE : DEVICE_HOST;
+  if (this->is_connected(other))
+    this->set_lcd_cs(other, 0);
+  return this->set_lcd_cs(device, mask);
+}
+
+void TKeyboardS3Pro::deselect_all() {
+  for (uint8_t i = 0; i != DEVICE_COUNT; i++) {
+    if (this->is_connected(static_cast<Device>(i)))
+      this->set_lcd_cs(static_cast<Device>(i), 0);
+  }
+}
+
+void TKeyboardS3Pro::set_led_mode(Device device, uint8_t mode) {
+  if (this->is_connected(device))
+    this->write_register(device, REG_LED_MODE, mode);
+}
+
+void TKeyboardS3Pro::set_leds(Device device, uint16_t led_mask, uint16_t hue, uint8_t saturation,
+                              uint8_t brightness) {
+  if (!this->is_connected(device))
+    return;
+  hue = std::min<uint16_t>(hue, 360);
+  // Same sequence as the LilyGO examples: set colour, clear selection, select LEDs, show
+  this->write_register(device, REG_LED_HUE_H, hue >> 8) && this->write_register(device, REG_LED_HUE_L, hue & 0xFF) &&
+      this->write_register(device, REG_LED_SATURATION, saturation) &&
+      this->write_register(device, REG_LED_BRIGHTNESS, brightness) &&
+      this->write_register(device, REG_LED_CONTROL_1, LED_CONTROL_CLEAR) &&
+      this->write_register(device, REG_LED_CONTROL_1, led_mask & 0x3F) &&
+      this->write_register(device, REG_LED_CONTROL_2, (led_mask >> 6) & 0xFF) &&
+      this->write_register(device, REG_LED_CONTROL_1, LED_CONTROL_SHOW);
+}
+
+void TKeyboardS3Pro::poll_keys_() {
+  for (uint8_t i = 0; i != DEVICE_COUNT; i++) {
+    auto device = static_cast<Device>(i);
+    auto &state = this->devices_[device];
+    if (!state.connected)
+      continue;
+    uint8_t keys;
+    if (!this->read_register(device, REG_KEY_TRIGGER, &keys))
+      continue;
+    state.failures = 0;
+    keys &= ALL_PANELS_MASK;
+    if (keys != state.keys) {
+      state.keys = keys;
+      this->publish_keys_(device);
+    }
+  }
+}
+
+void TKeyboardS3Pro::check_presence_() {
+  const uint32_t now = millis();
+  for (uint8_t i = 0; i != DEVICE_COUNT; i++) {
+    auto device = static_cast<Device>(i);
+    auto &state = this->devices_[device];
+    if (state.connected) {
+      // Key polling detects a removal quickly; this covers a key_poll_interval longer than presence_interval
+      if (!this->probe_(device))
+        this->record_failure_(device);
+      continue;
+    }
+    if (!this->probe_(device)) {
+      state.first_seen = 0;
+      continue;
+    }
+    // Debounce the connector: the module must answer for connect_delay before it is used
+    if (state.first_seen == 0) {
+      state.first_seen = now | 1;
+      continue;
+    }
+    if (now - state.first_seen >= this->connect_delay_)
+      this->set_connected_(device, true);
+  }
+}
+
+void TKeyboardS3Pro::set_connected_(Device device, bool connected) {
+  auto &state = this->devices_[device];
+  state.connected = connected;
+  state.failures = 0;
+  state.first_seen = 0;
+  state.cs_known = false;
+  ESP_LOGI(TAG, "%s module %s", device == DEVICE_HOST ? "Host" : "Slave", connected ? "connected" : "disconnected");
+
+  if (connected) {
+    // Unknown chip select state after power-up, start with all panels deselected
+    this->set_lcd_cs(device, 0);
+    state.keys = 0;
+    this->publish_keys_(device);
+    if (this->led_brightness_on_connect_ >= 0)
+      this->write_register(device, REG_LED_BRIGHTNESS, this->led_brightness_on_connect_);
+    if (this->led_mode_on_connect_ >= 0)
+      this->write_register(device, REG_LED_MODE, this->led_mode_on_connect_);
+    if (device == DEVICE_HOST)
+      this->status_clear_warning();
+  } else {
+    if (state.keys != 0) {
+      state.keys = 0;
+      this->publish_keys_(device);
+    }
+    if (device == DEVICE_HOST)
+      this->status_set_warning();
+  }
+
+#ifdef USE_BINARY_SENSOR
+  if (this->connected_sensors_[device] != nullptr)
+    this->connected_sensors_[device]->publish_state(connected);
+#endif
+  for (auto &callback : this->internal_callbacks_)
+    callback(device, connected);
+  for (auto &callback : this->connection_callbacks_)
+    callback(device, connected);
+}
+
+void TKeyboardS3Pro::publish_keys_(Device device) {
+#ifdef USE_BINARY_SENSOR
+  const uint8_t keys = this->devices_[device].keys;
+  for (uint8_t index = 1; index <= MAX_PANELS; index++) {
+    auto *sensor = this->key_sensors_[device][index - 1];
+    if (sensor != nullptr)
+      sensor->publish_state((keys & index_to_bit(index)) != 0);
+  }
+#endif
+}
+
+}  // namespace esphome::tkeyboard_s3_pro

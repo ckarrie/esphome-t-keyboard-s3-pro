@@ -1,0 +1,225 @@
+# ESPHome für LilyGO T-Keyboard-S3-Pro
+
+[ESPHome](https://esphome.io)-External-Component für das [LilyGO T-Keyboard-S3-Pro](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro). Unterstützt das Host-Modul (ESP32-S3, 4 Tasten mit Display, Drehgeber) und das optionale Slave-Modul (STM32G030, 5 Tasten mit Display). Die Komponente stellt bereit:
+
+- **Display für [LVGL](https://esphome.io/components/lvgl/)**: alle 128×128-Displays von Host und Slave als *eine* virtuelle Fläche. Die Anordnung ist frei wählbar, z. B. eine Reihe oder zwei Reihen übereinander.
+- **Hot-Plug des Slaves**: An- und Abstecken wird erkannt. Die Displays werden neu initialisiert, und ein Trigger erlaubt ein LVGL-Neuzeichnen.
+- **Tasten** als `binary_sensor`, dazu ein `connected`-Sensor für den Slave.
+- **Tasten-LEDs**: Modus umschalten und im Free Mode Farbe und Helligkeit setzen.
+
+> ⚠️ **Status: experimentell.** Der Code kompiliert, wurde aber noch **nicht auf echter Hardware getestet**. Das I²C-Protokoll der STM32-Firmware ist nicht offiziell dokumentiert. Es wurde aus den [LilyGO-Beispielen](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro/tree/arduino-esp32-libs_V2.0.14/examples) nachgebaut. Rückmeldungen und PRs sind willkommen.
+
+## Wie die Hardware funktioniert
+
+```
+                 SPI (MOSI 40, SCLK 41, DC 39, RST 38) – gemeinsam für alle 9 Displays
+ESP32-S3 ───────────────┬──────────────────────────────┐
+   │                    │                              │
+   │ I²C (SDA 42,       ▼                              ▼
+   │      SCL 2)   Host-Displays 1–4             Slave-Displays 1–5
+   ├──► STM32 Host  (0x01): CS der Host-Displays, Tasten, LEDs
+   └──► STM32 Slave (0x02): CS der Slave-Displays, Tasten, LEDs
+```
+
+- Alle Displays hängen am **selben SPI-Bus**. Welches Display Daten annimmt, legt der zuständige STM32 über seine Chip-Select-Leitungen fest (I²C-Register `0x01`).
+- Die Komponente leitet jeden LVGL-Flush an die überlappenden Displays weiter. Dabei setzt sie jeweils das passende CS und wartet `cs_delay` (Standard 10 ms wie bei LilyGO). **Jeder Wechsel des Displays kostet also Zeit.** Am besten eignen sich ruhige UIs ohne Daueranimation über viele Displays.
+- LilyGO empfiehlt bei mehreren Modulen höchstens **10 MHz SPI** (Standard hier).
+
+## Installation
+
+```yaml
+external_components:
+  - source: github://ckarrie/esphome-t-keyboard-s3-pro
+    components: [tkeyboard_s3_pro]
+```
+
+Eine vollständige, kompilierbare Konfiguration findest du in [`example.yaml`](example.yaml). Das Minimum:
+
+```yaml
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+i2c:
+  sda: GPIO42
+  scl: GPIO2
+  frequency: 400kHz
+  scan: false          # 0x01/0x02 liegen außerhalb des Scan-Bereichs
+
+spi:
+  clk_pin: GPIO41
+  mosi_pin: GPIO40
+
+tkeyboard_s3_pro:
+  id: keyboard
+  on_slave_connected:
+    - lvgl.widget.redraw:
+
+display:
+  - platform: tkeyboard_s3_pro
+    id: keys_display
+    model: ST7735      # oder GC9107 (ältere Geräte)
+    dc_pin: GPIO39
+    reset_pin: GPIO38
+    layout: row
+
+lvgl:
+  displays: [keys_display]
+  buffer_size: 25%
+  byte_order: big_endian
+```
+
+Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst du die Standard-Komponenten `ledc` + `light` bzw. `rotary_encoder` (siehe [`example.yaml`](example.yaml)).
+
+## Konfiguration
+
+### Hub `tkeyboard_s3_pro`
+
+| Option | Standard | Beschreibung |
+|---|---|---|
+| `address` | `0x01` | I²C-Adresse des Host-STM32 |
+| `slave_address` | `0x02` | I²C-Adresse des Slave-STM32 |
+| `key_poll_interval` | `20ms` | Abfrageintervall der Tasten |
+| `presence_interval` | `500ms` | Intervall der Präsenzprüfung (Hot-Plug) |
+| `connect_delay` | `300ms` | So lange muss ein angesteckter Slave stabil antworten, bevor er verwendet wird (Entprellen des Steckers) |
+| `cs_delay` | `10ms` | Wartezeit nach einem CS-Wechsel. Kleiner = schneller; falls Bildfehler auftreten, wieder erhöhen |
+| `read_delay` | `0us` | Wartezeit zwischen Register-Schreiben und -Lesen (manche LilyGO-Beispiele nutzen 20 ms) |
+| `led_mode` | – | Beim Verbinden setzen: `normal`, `free`, `test_1`, `test_2` |
+| `led_brightness` | – | LED-Helligkeit, die beim Verbinden gesetzt wird |
+| `on_slave_connected` | – | Automation, wenn der Slave angesteckt wurde. Seine Displays sind dann bereits initialisiert (schwarz) |
+| `on_slave_disconnected` | – | Automation, wenn der Slave abgezogen wurde |
+
+### Display `platform: tkeyboard_s3_pro`
+
+| Option | Standard | Beschreibung |
+|---|---|---|
+| `model` | `ST7735` | Display-Controller: `ST7735` oder `GC9107` (steht in LilyGOs `pin_config.h`) |
+| `dc_pin` | **erforderlich** | `GPIO39` |
+| `reset_pin` | – | `GPIO38`, gemeinsam für alle Displays. Ohne diesen Pin wird ein Software-Reset genutzt |
+| `data_rate` | `10MHz` | SPI-Takt |
+| `invert_colors` | `true` | IPS-Displays brauchen Invertierung |
+| `color_order` | `BGR` | Auf `RGB` stellen, falls Rot und Blau vertauscht sind |
+| `panel_rotation` | `0` | Dreht das Bild *jedes* Displays (0/90/180/270), z. B. wenn das Gerät hochkant steht |
+| `layout` | `row` | Vordefinierte Anordnung, siehe unten |
+| `panels` | – | Eigene Anordnung, ersetzt `layout` |
+| `width`/`height` | automatisch | Größe der virtuellen Fläche. Standard: umschließt alle Displays |
+
+#### Layouts
+
+| `layout` | Anordnung | Fläche |
+|---|---|---|
+| `row` | `[H1 H2 H3 H4][S1 S2 S3 S4 S5]` | 1152×128 |
+| `stacked` | `[H1 H2 H3 H4]` über `[S1 S2 S3 S4 S5]` | 640×256 |
+| `host` | `[H1 H2 H3 H4]` (ohne Slave) | 512×128 |
+
+Eigene Anordnung, z. B. Slave links vom Host:
+
+```yaml
+    panels:
+      - {device: slave, index: 1, x: 0,    y: 0}
+      - {device: slave, index: 2, x: 128,  y: 0}
+      - {device: slave, index: 3, x: 256,  y: 0}
+      - {device: slave, index: 4, x: 384,  y: 0}
+      - {device: slave, index: 5, x: 512,  y: 0}
+      - {device: host,  index: 1, x: 640,  y: 0}
+      - {device: host,  index: 2, x: 768,  y: 0}
+      - {device: host,  index: 3, x: 896,  y: 0}
+      - {device: host,  index: 4, x: 1024, y: 0}
+```
+
+Index 1 ist das Display, dessen CS/Taste auf Bit 4 liegt (bei LilyGO „Screen 1“). Stimmt die Reihenfolge nicht mit deinem Gerät überein, passt du `x`/`y` an.
+
+### Tasten und Verbindungsstatus `binary_sensor`
+
+```yaml
+binary_sensor:
+  - platform: tkeyboard_s3_pro
+    name: Host key 1
+    device: host     # host (Tasten 1–4) | slave (Tasten 1–5)
+    key: 1
+  - platform: tkeyboard_s3_pro
+    name: Slave connected
+    type: connected
+    device: slave
+```
+
+Beim Abziehen des Slaves gehen seine Tasten auf `OFF`.
+
+### LED-Aktionen
+
+```yaml
+- tkeyboard_s3_pro.set_led_mode:
+    device: host      # host | slave
+    mode: normal      # normal | free | test_1 | test_2
+
+- tkeyboard_s3_pro.set_leds:   # schaltet die LEDs im Free Mode
+    device: slave
+    hue: 200          # 0–360, templatable
+    saturation: 100   # Rohwert, templatable
+    brightness: 50    # Rohwert, templatable
+    leds: 0x3FFF      # Bitmaske: Bits 0–5 → LED_CONTROL_1, Bits 6–13 → LED_CONTROL_2
+```
+
+Die Zuordnung der Bits in `leds` zu den einzelnen LEDs und die genauen Wertebereiche von `saturation`/`brightness` sind bei LilyGO nicht dokumentiert. Die Beispiele nutzen Helligkeit 0–100 und „alle LEDs“ (`0x3FFF`).
+
+## Hot-Plug: An- und Abstecken des Slaves
+
+1. Der Hub prüft alle `presence_interval`, ob der Slave per I²C antwortet. Schlägt das Lesen der Tasten mehrfach fehl, gilt der Slave sofort als getrennt.
+2. **Abstecken:** Slave-Displays werden beim Zeichnen übersprungen, seine Tasten gehen auf `OFF`, und `on_slave_disconnected` wird ausgelöst.
+3. **Anstecken:** Nach `connect_delay` werden alle Slave-Displays per Software-Reset neu initialisiert und schwarz gefüllt. Danach wird `on_slave_connected` ausgelöst. LVGL weiß nichts vom neuen Display, deshalb sorgt `lvgl.widget.redraw:` dafür, dass alles neu gezeichnet wird.
+
+Je nach Zustand kannst du auch andere LVGL-Seiten zeigen:
+
+```yaml
+tkeyboard_s3_pro:
+  on_slave_connected:
+    - lvgl.page.show: page_9_keys
+    - lvgl.widget.redraw:
+  on_slave_disconnected:
+    - lvgl.page.show: page_4_keys
+```
+
+## Ausrichtung / Layout zur Laufzeit wechseln
+
+Ein Register, das die Lage des Slaves (horizontal/vertikal) meldet, gibt es in LilyGOs öffentlichem Code nicht. Zur Laufzeit lassen sich aber Anordnung und Drehung ändern, z. B. über einen Schalter in Home Assistant:
+
+```yaml
+select:
+  - platform: template
+    name: Layout
+    options: [row, stacked]
+    optimistic: true
+    set_action:
+      - lambda: |-
+          using namespace esphome::tkeyboard_s3_pro;
+          bool stacked = x == "stacked";
+          for (uint8_t i = 1; i <= 5; i++)
+            id(keys_display).set_panel_position(DEVICE_SLAVE, i,
+                stacked ? (i - 1) * 128 : 512 + (i - 1) * 128, stacked ? 128 : 0);
+      - lvgl.widget.redraw:
+```
+
+Passend dazu kannst du per `lvgl.page.show` eine LVGL-Seite für die jeweilige Anordnung zeigen.
+
+Die Fläche (`width`/`height`) ist fest. Sie muss alle Anordnungen umfassen, die du nutzen willst; setze sie dafür explizit, z. B. `width: 1152`, `height: 256`. Weitere Methoden: `set_panel_visible(device, index, bool)` und `set_panel_rotation(degrees)`.
+
+## Grenzen und offene Punkte
+
+- **Nicht auf Hardware getestet.** Besonders zu prüfen: `cs_delay`, `read_delay`, Farbreihenfolge und Offsets der Displays.
+- **Leistung:** Jeder CS-Wechsel kostet `cs_delay` (Standard 10 ms). Ein komplettes Neuzeichnen aller 9 Displays dauert dadurch mindestens etwa 0,1 s plus SPI-Übertragung. Sehr flüssige Animationen über mehrere Displays sind nicht realistisch.
+- Die **Display-`rotation`** von ESPHome bzw. LVGL wird nicht unterstützt (sie würde die ganze Fläche drehen). Nutze stattdessen `panel_rotation` und die Anordnung.
+- `lambda:` auf dem Display funktioniert, ist ohne Framebuffer aber langsam (Zeichnen Pixel für Pixel). Gedacht ist die Komponente für LVGL.
+- **USB-HID** (Makro-Tastatur) wird von ESPHome nicht unterstützt.
+- Den Drucktaster des Drehgebers, falls vorhanden, bindest du separat ein; prüfe dazu den Schaltplan.
+
+## Credits und Lizenz
+
+- Hardware-Protokoll und Pinbelegung: [Xinyuan-LilyGO/T-Keyboard-S3-Pro](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro)
+- Init-Sequenzen der Displays nach [Arduino_GFX](https://github.com/moononournation/Arduino_GFX) 1.3.7 (`Arduino_ST7735`, `Arduino_GC9107`)
+- Lizenz: [MIT](LICENSE)
