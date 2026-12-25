@@ -99,7 +99,7 @@ script:
       pressed: bool
     then:
       - lambda: |-
-          using namespace esphome::tkeyboard_s3_pro;
+          namespace tk = esphome::tkeyboard_s3_pro;
           static const char *const NAMES[10] = {"H1", "H2", "H3", "H4", "Knopf", "E1", "E2", "E3", "E4", "E5"};
           static const uint16_t HUES[10] = {0, 40, 80, 120, 200, 160, 200, 240, 280, 320};
           lv_obj_t *tiles[10] = {id(tile_h1), id(tile_h2), id(tile_h3), id(tile_h4), nullptr,
@@ -114,9 +114,9 @@ script:
             else lv_obj_remove_state(tiles[idx], LV_STATE_PRESSED);
             lv_label_set_text_fmt(counts[idx], "%dx", id(press_count)[idx]);
           }
-          const Device device = idx < 5 ? DEVICE_HOST : DEVICE_EXT;
+          const tk::Device device = idx < 5 ? tk::DEVICE_HOST : tk::DEVICE_EXT;
           const uint8_t key = idx < 5 ? idx + 1 : idx - 4;
-          id(keyboard).set_key_led(device, key, pressed ? LED_EFFECT_SOLID : LED_EFFECT_OFF, HUES[idx], 100, 60);
+          id(keyboard).set_key_led(device, key, pressed ? tk::LED_EFFECT_SOLID : tk::LED_EFFECT_OFF, HUES[idx], 100, 60);
 
 sensor:
   - platform: rotary_encoder
