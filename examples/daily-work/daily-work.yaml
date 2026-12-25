@@ -1,0 +1,1365 @@
+# Daily work console for the LilyGO T-Keyboard-S3-Pro (host + slave)
+#
+#   H1 Home Assistant | H2 Tools | H3 Work | H4 Start/Back   <- host: categories (always visible)
+#   S1 .. S5                                                  <- slave: functions of the selected category
+#
+# - Start page: the slave keys show a dashboard (clock, timer, EV, energy, next appointment).
+# - Category key -> its functions appear on the slave keys; pressing the category key again -> start page.
+# - Some functions open a detail view (EV/wallbox, timer, calculator); the knob changes the highlighted value.
+# - Notifications (e.g. "EV charged") make the LED of the category blink; inside the category the LED of the
+#   function blinks. Opening the function clears the notification.
+#   From Home Assistant: action `esphome.<name>_notify_key` with item: ev | timer | mail | calendar | ...
+#
+# The menu (which function is on which key, icons, names) is defined in menu.h.
+# Replace the Home Assistant entity IDs in `substitutions` with your own.
+
+substitutions:
+  name: t-keyboard-daily
+  # Home Assistant entities
+  ev_soc: sensor.ev_battery_level # %
+  ev_power: sensor.wallbox_power # kW
+  ev_charging: binary_sensor.wallbox_charging
+  ev_charged: binary_sensor.ev_charging_complete # e.g. template binary sensor, triggers the notification
+  ev_charge_switch: switch.wallbox_charging
+  ev_pv_mode: input_boolean.wallbox_pv_surplus
+  ev_current_number: number.wallbox_charging_current # A
+  ev_current_min: "6"
+  ev_current_max: "16"
+  pv_power: sensor.pv_power # W
+  cameras_script: script.show_cameras_on_tv
+  automation: automation.presence_lighting
+  switch_entity: switch.office_fan
+  lights: light.office
+  scene: scene.office_focus
+  alarm: input_boolean.alarm_clock
+  calendar: calendar.work # attribute "message" = next appointment
+  mail_unread: sensor.mail_unread # number of unread mails
+  time_tracking: input_boolean.time_tracking
+  signature: 'Viele Grüße\n' # \n = Enter
+
+esphome:
+  name: ${name}
+  friendly_name: T-Keyboard Daily
+  includes:
+    - menu.h
+  on_boot:
+    priority: -100
+    then:
+      - script.execute: render
+
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source: github://ckarrie/esphome-t-keyboard-s3-pro
+    components: [tkeyboard_s3_pro]
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG # USB is used for HID; logs are also available over WiFi
+
+api:
+  actions:
+    - action: notify_key
+      variables:
+        item: string
+      then:
+        - lambda: |-
+            auto it = menu::item_from_name(item.c_str());
+            if (it == menu::NONE) {
+              ESP_LOGW("daily", "Unknown item '%s'", item.c_str());
+              return;
+            }
+            id(notify) |= menu::bit(it);
+        - script.execute: render
+    - action: clear_key
+      variables:
+        item: string
+      then:
+        - lambda: |-
+            auto it = menu::item_from_name(item.c_str());
+            if (it != menu::NONE)
+              id(notify) &= ~menu::bit(it);
+        - script.execute: render
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# --- Hardware -------------------------------------------------------------------------------------------------------
+
+i2c:
+  sda: GPIO42
+  scl: GPIO2
+  frequency: 400kHz
+  scan: false
+
+spi:
+  clk_pin: GPIO41
+  mosi_pin: GPIO40
+
+tinyusb:
+
+tinyusb_keyboard:
+  id: usb_keyboard
+
+tkeyboard_s3_pro:
+  id: keyboard
+  hid:
+    id: typer
+    keyboard_id: usb_keyboard
+    keyboard_layout: de
+  on_slave_connected:
+    - lvgl.widget.redraw:
+    - script.execute: render
+  on_slave_disconnected:
+    - lambda: |-
+        id(screen) = menu::START;
+        id(view) = menu::VIEW_MENU;
+    - lvgl.page.show: menu_page
+    - script.execute: render
+
+output:
+  - platform: ledc
+    id: backlight_output
+    pin: GPIO1
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Backlight
+    output: backlight_output
+    restore_mode: ALWAYS_ON
+
+display:
+  - platform: tkeyboard_s3_pro
+    id: keys_display
+    model: ST7735 # older units use GC9107
+    dc_pin: GPIO39
+    reset_pin: GPIO38
+    layout: row
+
+sensor:
+  - platform: rotary_encoder
+    id: knob
+    internal: true
+    pin_a:
+      number: GPIO4
+      mode: INPUT_PULLUP
+    pin_b:
+      number: GPIO5
+      mode: INPUT_PULLUP
+    on_clockwise:
+      - script.execute: {id: on_knob, step: 1}
+    on_anticlockwise:
+      - script.execute: {id: on_knob, step: -1}
+
+  # --- Home Assistant values ---
+  - platform: homeassistant
+    id: ev_soc
+    entity_id: ${ev_soc}
+    on_value:
+      - script.execute: render
+  - platform: homeassistant
+    id: ev_power
+    entity_id: ${ev_power}
+    on_value:
+      - script.execute: render
+  - platform: homeassistant
+    id: ev_current_ha
+    entity_id: ${ev_current_number}
+    on_value:
+      - lambda: id(ev_current) = (int) x;
+      - script.execute: render
+  - platform: homeassistant
+    id: pv_power
+    entity_id: ${pv_power}
+    on_value:
+      - script.execute: render
+  - platform: homeassistant
+    id: mail_unread
+    entity_id: ${mail_unread}
+    on_value:
+      - lambda: |-
+          static float last = 0;
+          if (x > last)
+            id(notify) |= menu::bit(menu::MAIL);
+          if (x == 0)
+            id(notify) &= ~menu::bit(menu::MAIL);
+          last = x;
+      - script.execute: render
+
+text_sensor:
+  - platform: homeassistant
+    id: calendar_next
+    entity_id: ${calendar}
+    attribute: message
+    on_value:
+      - script.execute: render
+
+binary_sensor:
+  - platform: homeassistant
+    id: ev_charging
+    entity_id: ${ev_charging}
+    on_state:
+      - script.execute: render
+  - platform: homeassistant
+    id: ev_charged
+    entity_id: ${ev_charged}
+    on_press:
+      - lambda: id(notify) |= menu::bit(menu::EV);
+      - script.execute: render
+  - platform: homeassistant
+    id: ev_pv_mode
+    entity_id: ${ev_pv_mode}
+    on_state:
+      - script.execute: render
+  - platform: homeassistant
+    id: automation_on
+    entity_id: ${automation}
+    on_state:
+      - script.execute: render
+  - platform: homeassistant
+    id: switch_on
+    entity_id: ${switch_entity}
+    on_state:
+      - script.execute: render
+  - platform: homeassistant
+    id: lights_on
+    entity_id: ${lights}
+    on_state:
+      - script.execute: render
+  - platform: homeassistant
+    id: alarm_on
+    entity_id: ${alarm}
+    on_state:
+      - script.execute: render
+  - platform: homeassistant
+    id: tracking_on
+    entity_id: ${time_tracking}
+    on_state:
+      - script.execute: render
+
+  # --- Keys: 1-4 = host H1..H4, 5-9 = slave S1..S5 ---
+  - platform: tkeyboard_s3_pro
+    id: key_1
+    internal: true
+    device: host
+    key: 1
+    on_press:
+      - script.execute: {id: key_visual, key: 1, pressed: true}
+      - script.execute: {id: on_key, key: 1}
+    on_release:
+      - script.execute: {id: key_visual, key: 1, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: key_2
+    internal: true
+    device: host
+    key: 2
+    on_press:
+      - script.execute: {id: key_visual, key: 2, pressed: true}
+      - script.execute: {id: on_key, key: 2}
+    on_release:
+      - script.execute: {id: key_visual, key: 2, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: key_3
+    internal: true
+    device: host
+    key: 3
+    on_press:
+      - script.execute: {id: key_visual, key: 3, pressed: true}
+      - script.execute: {id: on_key, key: 3}
+    on_release:
+      - script.execute: {id: key_visual, key: 3, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: key_4
+    internal: true
+    device: host
+    key: 4
+    on_press:
+      - script.execute: {id: key_visual, key: 4, pressed: true}
+      - script.execute: {id: on_key, key: 4}
+    on_release:
+      - script.execute: {id: key_visual, key: 4, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: key_5
+    internal: true
+    device: slave
+    key: 1
+    on_press:
+      - script.execute: {id: key_visual, key: 5, pressed: true}
+      - script.execute: {id: on_key, key: 5}
+    on_release:
+      - script.execute: {id: key_visual, key: 5, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: key_6
+    internal: true
+    device: slave
+    key: 2
+    on_press:
+      - script.execute: {id: key_visual, key: 6, pressed: true}
+      - script.execute: {id: on_key, key: 6}
+    on_release:
+      - script.execute: {id: key_visual, key: 6, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: key_7
+    internal: true
+    device: slave
+    key: 3
+    on_press:
+      - script.execute: {id: key_visual, key: 7, pressed: true}
+      - script.execute: {id: on_key, key: 7}
+    on_release:
+      - script.execute: {id: key_visual, key: 7, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: key_8
+    internal: true
+    device: slave
+    key: 4
+    on_press:
+      - script.execute: {id: key_visual, key: 8, pressed: true}
+      - script.execute: {id: on_key, key: 8}
+    on_release:
+      - script.execute: {id: key_visual, key: 8, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: key_9
+    internal: true
+    device: slave
+    key: 5
+    on_press:
+      - script.execute: {id: key_visual, key: 9, pressed: true}
+      - script.execute: {id: on_key, key: 9}
+    on_release:
+      - script.execute: {id: key_visual, key: 9, pressed: false}
+
+# --- State ----------------------------------------------------------------------------------------------------------
+
+globals:
+  - id: screen # menu::Screen shown on the slave keys
+    type: uint8_t
+    initial_value: "0"
+  - id: view # menu::View
+    type: uint8_t
+    initial_value: "0"
+  - id: notify # bit per menu::Item
+    type: uint32_t
+    initial_value: "0"
+  - id: timer_minutes
+    type: int
+    initial_value: "5"
+  - id: timer_remaining # seconds
+    type: int
+    initial_value: "300"
+  - id: timer_running
+    type: bool
+    initial_value: "false"
+  - id: timer_done
+    type: bool
+    initial_value: "false"
+  - id: ev_current
+    type: int
+    initial_value: "16"
+  - id: calc_a
+    type: double
+    initial_value: "0"
+  - id: calc_b
+    type: double
+    initial_value: "0"
+  - id: calc_op # 0 none, 1 +, 2 -, 3 *, 4 /
+    type: uint8_t
+    initial_value: "0"
+  - id: calc_step
+    type: double
+    initial_value: "1"
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(timer_running) && --id(timer_remaining) <= 0) {
+            id(timer_remaining) = 0;
+            id(timer_running) = false;
+            id(timer_done) = true;
+            id(notify) |= menu::bit(menu::TIMER);
+          }
+      - script.execute: render
+
+# --- Logic ----------------------------------------------------------------------------------------------------------
+
+script:
+  # Key pressed: navigation and functions
+  - id: on_key
+    parameters:
+      key: int
+    then:
+      - lambda: |-
+          using namespace menu;
+          auto show = [](lvgl::LvPageType *page) { id(lvgl_ui)->show_page(page->index, LV_SCR_LOAD_ANIM_NONE, 0); };
+          auto go_menu = [&](uint8_t s) {
+            id(screen) = s;
+            id(view) = VIEW_MENU;
+            show(id(menu_page));
+          };
+
+          // Host H1..H3: categories, H4: back / start
+          if (key <= 3) {
+            auto category = static_cast<Category>(key);
+            bool open = id(view) == VIEW_MENU && screen_category(id(screen)) == category;
+            go_menu(open ? START : category_screen(category));
+            id(render).execute();
+            return;
+          }
+          if (key == 4) {
+            go_menu(id(view) != VIEW_MENU ? id(screen) : START);
+            id(render).execute();
+            return;
+          }
+
+          const int slot = key - 5;  // slave S1..S5
+          double &operand = id(calc_op) == 0 ? id(calc_a) : id(calc_b);
+          switch (id(view)) {
+            case VIEW_MENU: {
+              Item item = screen_items(id(screen))[slot];
+              id(notify) &= ~bit(item);
+              switch (item) {
+                case MORE_HA: id(screen) = HA_2; break;
+                case BACK_HA: id(screen) = HA_1; break;
+                case EV: id(view) = VIEW_EV; show(id(ev_page)); break;
+                case TIMER: id(timer_done) = false; id(view) = VIEW_TIMER; show(id(timer_page)); break;
+                case CALC: id(view) = VIEW_CALC; show(id(calc_page)); break;
+                case CAMERAS: id(ha_turn_on)->execute("${cameras_script}"); break;
+                case AUTOMATIONS: id(ha_toggle)->execute("${automation}"); break;
+                case SWITCHES: id(ha_toggle)->execute("${switch_entity}"); break;
+                case LIGHTS: id(ha_toggle)->execute("${lights}"); break;
+                case SCENES: id(ha_turn_on)->execute("${scene}"); break;
+                case ALARM: id(ha_toggle)->execute("${alarm}"); break;
+                case TIME_TRACKING: id(ha_toggle)->execute("${time_tracking}"); break;
+                case TEAMS_MUTE: id(hid_shortcut)->execute(0x10, 0x03); break;  // Ctrl+Shift+M
+                case SNIPPET: id(typer)->type("${signature}"); break;
+                case FOCUS:
+                  id(timer_minutes) = 25;
+                  id(timer_remaining) = 25 * 60;
+                  id(timer_running) = true;
+                  id(timer_done) = false;
+                  break;
+                default: break;  // info tiles: clock, energy, calendar, mail
+              }
+              break;
+            }
+            case VIEW_EV:
+              if (slot == 2) id(ha_toggle)->execute("${ev_charge_switch}");
+              if (slot == 4) id(ha_toggle)->execute("${ev_pv_mode}");
+              break;
+            case VIEW_TIMER:
+              if (slot == 1) {  // start / pause
+                if (id(timer_remaining) <= 0) id(timer_remaining) = id(timer_minutes) * 60;
+                id(timer_running) = !id(timer_running);
+                id(timer_done) = false;
+              } else if (slot == 2) {  // reset
+                id(timer_running) = false;
+                id(timer_done) = false;
+                id(timer_remaining) = id(timer_minutes) * 60;
+              } else if (slot == 3 && !id(timer_running)) {  // +5 minutes
+                id(timer_minutes) = std::min(id(timer_minutes) + 5, 180);
+                id(timer_remaining) = id(timer_minutes) * 60;
+              } else if (slot == 4) {  // focus preset
+                id(timer_minutes) = 25;
+                id(timer_remaining) = 25 * 60;
+                id(timer_running) = true;
+                id(timer_done) = false;
+              }
+              break;
+            case VIEW_CALC:
+              if (slot == 1) {  // operator: + - * /
+                id(calc_op) = id(calc_op) % 4 + 1;
+              } else if (slot == 2 && id(calc_op) != 0) {  // =
+                double a = id(calc_a), b = id(calc_b);
+                switch (id(calc_op)) {
+                  case 1: a += b; break;
+                  case 2: a -= b; break;
+                  case 3: a *= b; break;
+                  case 4: a = b == 0 ? NAN : a / b; break;
+                }
+                id(calc_a) = a;
+                id(calc_b) = 0;
+                id(calc_op) = 0;
+              } else if (slot == 3) {  // clear
+                if (operand != 0) {
+                  operand = 0;
+                } else {
+                  id(calc_a) = id(calc_b) = 0;
+                  id(calc_op) = 0;
+                }
+              } else if (slot == 4) {  // step 1 -> 10 -> 100 -> 0.1
+                id(calc_step) = id(calc_step) >= 100 ? 0.1 : id(calc_step) * 10;
+                if (id(calc_step) > 0.5 && id(calc_step) < 2) id(calc_step) = 1;
+              }
+              break;
+          }
+          id(render).execute();
+
+  # Knob: changes the value of the current view
+  - id: on_knob
+    parameters:
+      step: int
+    then:
+      - lambda: |-
+          using namespace menu;
+          switch (id(view)) {
+            case VIEW_EV:
+              id(ev_current) = std::max(${ev_current_min}, std::min(${ev_current_max}, id(ev_current) + step));
+              id(set_ev_current).execute();
+              break;
+            case VIEW_TIMER:
+              if (!id(timer_running)) {
+                id(timer_minutes) = std::max(1, std::min(180, id(timer_minutes) + step));
+                id(timer_remaining) = id(timer_minutes) * 60;
+                id(timer_done) = false;
+              }
+              break;
+            case VIEW_CALC: {
+              double &operand = id(calc_op) == 0 ? id(calc_a) : id(calc_b);
+              if (std::isnan(operand)) operand = 0;
+              operand = std::round((operand + step * id(calc_step)) * 10) / 10;
+              break;
+            }
+            default:
+              // In the Home Assistant menu the knob turns the page
+              if (id(screen) == HA_1 && step > 0) id(screen) = HA_2;
+              else if (id(screen) == HA_2 && step < 0) id(screen) = HA_1;
+              break;
+          }
+          id(render).execute();
+
+  # Visual feedback while a key is held
+  - id: key_visual
+    parameters:
+      key: int
+      pressed: bool
+    then:
+      - lambda: |-
+          lv_obj_t *host[4] = {id(host_btn_1), id(host_btn_2), id(host_btn_3), id(host_btn_4)};
+          lv_obj_t *slave[4][5] = {
+              {id(tile_s1), id(tile_s2), id(tile_s3), id(tile_s4), id(tile_s5)},
+              {id(ev_t1), id(ev_t2), id(ev_t3), id(ev_t4), id(ev_t5)},
+              {id(tm_t1), id(tm_t2), id(tm_t3), id(tm_t4), id(tm_t5)},
+              {id(calc_t1), id(calc_t2), id(calc_t3), id(calc_t4), id(calc_t5)},
+          };
+          if (key <= 4) {
+            lv_obj_set_state(host[key - 1], LV_STATE_PRESSED, pressed);
+          } else if (pressed) {
+            lv_obj_set_state(slave[id(view)][key - 5], LV_STATE_PRESSED, true);
+          } else {
+            // The view may have changed while the key was held
+            for (auto &row : slave)
+              lv_obj_set_state(row[key - 5], LV_STATE_PRESSED, false);
+          }
+
+  # Draws the current state: labels of the visible keys and the key LEDs
+  - id: render
+    then:
+      - lambda: |-
+          using namespace menu;
+          using namespace esphome::tkeyboard_s3_pro;
+          // Only touch labels that changed: every redraw of a key costs a display switch
+          auto set_text = [](lv_obj_t *obj, const char *text) {
+            if (strcmp(lv_label_get_text(obj), text) != 0)
+              lv_label_set_text(obj, text);
+          };
+          char buf[64];
+          const auto fmt_mmss = [&](int s) { snprintf(buf, sizeof(buf), "%02d:%02d", s / 60, s % 60); return buf; };
+          const uint8_t view = id(view);
+          const Category active = screen_category(id(screen));
+
+          // Host keys: categories + start/back
+          lv_obj_t *host[3] = {id(host_btn_1), id(host_btn_2), id(host_btn_3)};
+          for (int i = 0; i < 3; i++)
+            lv_obj_set_state(host[i], LV_STATE_CHECKED, active == i + 1);
+          bool at_start = view == VIEW_MENU && id(screen) == START;
+          set_text(id(host_ico_4), at_start ? "\U000F02DC" : "\U000F004D");
+          set_text(id(host_cap_4), at_start ? "Start" : "Zurück");
+
+          // Live value of a menu item
+          auto value = [&](Item item) -> const char * {
+            buf[0] = '\0';
+            switch (item) {
+              case CLOCK: {
+                auto now = id(ha_time).now();
+                if (now.is_valid()) snprintf(buf, sizeof(buf), "%02d:%02d", now.hour, now.minute);
+                break;
+              }
+              case TIMER:
+                if (id(timer_done)) return "fertig!";
+                if (id(timer_running) || id(timer_remaining) != id(timer_minutes) * 60) return fmt_mmss(id(timer_remaining));
+                snprintf(buf, sizeof(buf), "%d min", id(timer_minutes));
+                break;
+              case EV:
+                if (!std::isnan(id(ev_soc).state)) snprintf(buf, sizeof(buf), "%.0f %%", id(ev_soc).state);
+                break;
+              case ENERGY:
+                if (!std::isnan(id(pv_power).state)) snprintf(buf, sizeof(buf), "%.1f kW", id(pv_power).state / 1000);
+                break;
+              case CALENDAR: snprintf(buf, sizeof(buf), "%s", id(calendar_next).state.c_str()); break;
+              case MAIL:
+                if (!std::isnan(id(mail_unread).state)) snprintf(buf, sizeof(buf), "%.0f neu", id(mail_unread).state);
+                break;
+              case AUTOMATIONS: return id(automation_on).state ? "an" : "aus";
+              case SWITCHES: return id(switch_on).state ? "an" : "aus";
+              case LIGHTS: return id(lights_on).state ? "an" : "aus";
+              case ALARM: return id(alarm_on).state ? "an" : "aus";
+              case TIME_TRACKING: return id(tracking_on).state ? "läuft" : "aus";
+              default: break;
+            }
+            return buf;
+          };
+          // Notifications of the items shown on a screen (so "Mehr"/"Zurück" blink for the other HA page)
+          auto screen_notify = [&](uint8_t s) {
+            uint32_t mask = 0;
+            for (int i = 0; i < 5; i++) mask |= bit(screen_items(s)[i]);
+            return id(notify) & mask & ~bit(NONE);
+          };
+
+          // Slave keys
+          if (view == VIEW_MENU) {
+            lv_obj_t *tiles[5] = {id(tile_s1), id(tile_s2), id(tile_s3), id(tile_s4), id(tile_s5)};
+            lv_obj_t *icons[5] = {id(ico_s1), id(ico_s2), id(ico_s3), id(ico_s4), id(ico_s5)};
+            lv_obj_t *captions[5] = {id(cap_s1), id(cap_s2), id(cap_s3), id(cap_s4), id(cap_s5)};
+            lv_obj_t *values[5] = {id(val_s1), id(val_s2), id(val_s3), id(val_s4), id(val_s5)};
+            for (int i = 0; i < 5; i++) {
+              Item item = screen_items(id(screen))[i];
+              if (item == NONE) {
+                lv_obj_add_flag(tiles[i], LV_OBJ_FLAG_HIDDEN);
+                continue;
+              }
+              lv_obj_remove_flag(tiles[i], LV_OBJ_FLAG_HIDDEN);
+              set_text(icons[i], info(item).icon);
+              set_text(captions[i], info(item).name);
+              set_text(values[i], value(item));
+            }
+          } else if (view == VIEW_EV) {
+            float soc = id(ev_soc).state;
+            lv_arc_set_value(id(ev_soc_arc), std::isnan(soc) ? 0 : (int) soc);
+            snprintf(buf, sizeof(buf), std::isnan(soc) ? "-- %%" : "%.0f %%", soc);
+            set_text(id(ev_soc_val), buf);
+            snprintf(buf, sizeof(buf), "%.1f kW", std::isnan(id(ev_power).state) ? 0.0f : id(ev_power).state);
+            set_text(id(ev_power_val), buf);
+            set_text(id(ev_charge_cap), id(ev_charging).state ? "Stoppen" : "Starten");
+            set_text(id(ev_charge_val), id(ev_charging).state ? "lädt" : "aus");
+            snprintf(buf, sizeof(buf), "%d A", id(ev_current));
+            set_text(id(ev_current_val), buf);
+            set_text(id(ev_pv_val), id(ev_pv_mode).state ? "an" : "aus");
+          } else if (view == VIEW_TIMER) {
+            set_text(id(tm_time), fmt_mmss(id(timer_remaining)));
+            set_text(id(tm_state), id(timer_done) ? "fertig!" : id(timer_running) ? "läuft" : "bereit");
+            set_text(id(tm_play_ico), id(timer_running) ? "\U000F03E4" : "\U000F040A");
+            set_text(id(tm_play_cap), id(timer_running) ? "Pause" : "Start");
+            snprintf(buf, sizeof(buf), "%d min", id(timer_minutes));
+            set_text(id(tm_minutes), buf);
+          } else if (view == VIEW_CALC) {
+            static const char *OPS[] = {"", "+", "-", "×", "÷"};
+            if (id(calc_op) != 0) snprintf(buf, sizeof(buf), "%g %s", id(calc_a), OPS[id(calc_op)]);
+            else buf[0] = '\0';
+            set_text(id(calc_expr), buf);
+            double operand = id(calc_op) == 0 ? id(calc_a) : id(calc_b);
+            if (std::isnan(operand)) snprintf(buf, sizeof(buf), "Fehler");
+            else snprintf(buf, sizeof(buf), "%g", operand);
+            set_text(id(calc_val), buf);
+            set_text(id(calc_op_lbl), id(calc_op) == 0 ? "+" : OPS[id(calc_op)]);
+            snprintf(buf, sizeof(buf), "±%g", id(calc_step));
+            set_text(id(calc_step_lbl), buf);
+          }
+
+          // --- LEDs ---
+          auto *kb = id(keyboard);
+          // Host: notification -> blink in the colour of the item, active category -> dim blue
+          for (int c = 1; c <= 3; c++) {
+            uint32_t pending = id(notify) & category_mask(static_cast<Category>(c));
+            if (pending != 0) {
+              Item first = static_cast<Item>(__builtin_ctz(pending));
+              kb->set_key_led(DEVICE_HOST, c, LED_EFFECT_BLINK, info(first).hue, 100, 60, 800);
+            } else if (active == c) {
+              kb->set_key_led(DEVICE_HOST, c, LED_EFFECT_SOLID, 210, 100, 8);
+            } else {
+              kb->set_key_led(DEVICE_HOST, c, LED_EFFECT_OFF);
+            }
+          }
+          kb->set_key_led(DEVICE_HOST, 4, LED_EFFECT_OFF);
+
+          // Slave
+          for (int i = 0; i < 5; i++) {
+            const uint8_t key = i + 1;
+            if (view == VIEW_MENU) {
+              Item item = screen_items(id(screen))[i];
+              uint32_t pending = item == MORE_HA ? screen_notify(HA_2)
+                                 : item == BACK_HA ? screen_notify(HA_1)
+                                 : id(notify) & bit(item) & ~bit(NONE);
+              if (pending != 0) {
+                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_BLINK, info(static_cast<Item>(__builtin_ctz(pending))).hue, 100, 60, 800);
+              } else if (item == TIMER && id(timer_running)) {
+                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 210, 100, 30, 2000);
+              } else if (item == TIME_TRACKING && id(tracking_on).state) {
+                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_SOLID, 120, 100, 10);
+              } else if (item == EV && id(ev_charging).state) {
+                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 120, 100, 30, 3000);
+              } else {
+                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_OFF);
+              }
+            } else if (view == VIEW_EV) {
+              if (i == 2 && id(ev_charging).state) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 120, 100, 40, 3000);
+              else if (i == 3) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_SOLID, 210, 100, 10);  // knob target
+              else kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_OFF);
+            } else if (view == VIEW_TIMER) {
+              if (i == 0 && id(timer_done)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_BLINK, 0, 100, 80, 500);
+              else if (i == 0 && id(timer_running)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 210, 100, 30, 2000);
+              else if (i == 3 && !id(timer_running)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_SOLID, 210, 100, 10);
+              else kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_OFF);
+            } else {
+              kb->set_key_led(DEVICE_SLAVE, key, i == 0 ? LED_EFFECT_SOLID : LED_EFFECT_OFF, 210, 100, 10);
+            }
+          }
+
+  # Home Assistant helpers
+  - id: ha_toggle
+    parameters:
+      entity: string
+    then:
+      - homeassistant.action:
+          action: homeassistant.toggle
+          data:
+            entity_id: !lambda return entity;
+  - id: ha_turn_on
+    parameters:
+      entity: string
+    then:
+      - homeassistant.action:
+          action: homeassistant.turn_on
+          data:
+            entity_id: !lambda return entity;
+  - id: set_ev_current
+    mode: restart
+    then:
+      - delay: 1s # wait until the knob stops
+      - homeassistant.action:
+          action: number.set_value
+          data:
+            entity_id: ${ev_current_number}
+            value: !lambda return to_string(id(ev_current));
+
+  # USB-HID shortcut: key = HID usage id, modifiers: 0x01 Ctrl, 0x02 Shift, 0x04 Alt, 0x08 Win
+  - id: hid_shortcut
+    parameters:
+      key: int
+      modifiers: int
+    then:
+      - tinyusb_keyboard.press:
+          key: !lambda return key;
+          modifiers: !lambda return modifiers;
+      - delay: 20ms
+      - tinyusb_keyboard.release:
+
+# --- UI -------------------------------------------------------------------------------------------------------------
+
+font:
+  - file: "gfonts://Roboto"
+    id: roboto_14
+    size: 14
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Roboto@500"
+    id: roboto_20
+    size: 20
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Roboto@500"
+    id: roboto_40
+    size: 40
+    bpp: 4
+    glyphs: "0123456789:.,-+×÷±Fehlr "
+  - file:
+      type: web
+      url: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf
+    id: mdi_40
+    size: 40
+    bpp: 4
+    glyphs:
+      - "\U000F07D0"
+      - "\U000F1064"
+      - "\U000F0814"
+      - "\U000F02DC"
+      - "\U000F004D"
+      - "\U000F07AE"
+      - "\U000F06A9"
+      - "\U000F0B6C"
+      - "\U000F1A73"
+      - "\U000F0A1A"
+      - "\U000F1253"
+      - "\U000F03D8"
+      - "\U000F0142"
+      - "\U000F0141"
+      - "\U000F0150"
+      - "\U000F051B"
+      - "\U000F0020"
+      - "\U000F0E17"
+      - "\U000F00EC"
+      - "\U000F01F0"
+      - "\U000F0FA9"
+      - "\U000F036D"
+      - "\U000F04FE"
+      - "\U000F09ED"
+      - "\U000F0241"
+      - "\U000F0084"
+      - "\U000F1480"
+      - "\U000F040A"
+      - "\U000F03E4"
+      - "\U000F0709"
+      - "\U000F14C9"
+      - "\U000F01FC"
+      - "\U000F015A"
+
+lvgl:
+  id: lvgl_ui
+  displays: [keys_display]
+  buffer_size: 25%
+  byte_order: big_endian
+  default_font: roboto_14
+  bg_color: 0x000000
+  text_color: 0xFFFFFF
+  theme:
+    button:
+      bg_color: 0x1E2530
+      radius: 14
+      shadow_width: 0
+      text_color: 0xFFFFFF
+      pressed:
+        bg_color: 0x3A4A5E
+      checked:
+        bg_color: 0x1E5AA8
+    label:
+      text_color: 0xFFFFFF
+  top_layer:
+    widgets:
+      - button:
+          id: host_btn_1
+          x: 4
+          y: 4
+          width: 120
+          height: 120
+          widgets:
+            - label:
+                align: top_mid
+                y: 8
+                text_font: mdi_40
+                text: "\U000F07D0"
+            - label:
+                align: bottom_mid
+                y: -12
+                text: "Home Assistant"
+      - button:
+          id: host_btn_2
+          x: 132
+          y: 4
+          width: 120
+          height: 120
+          widgets:
+            - label:
+                align: top_mid
+                y: 8
+                text_font: mdi_40
+                text: "\U000F1064"
+            - label:
+                align: bottom_mid
+                y: -12
+                text: "Tools"
+      - button:
+          id: host_btn_3
+          x: 260
+          y: 4
+          width: 120
+          height: 120
+          widgets:
+            - label:
+                align: top_mid
+                y: 8
+                text_font: mdi_40
+                text: "\U000F0814"
+            - label:
+                align: bottom_mid
+                y: -12
+                text: "Work"
+      - button:
+          id: host_btn_4
+          x: 388
+          y: 4
+          width: 120
+          height: 120
+          widgets:
+            - label:
+                id: host_ico_4
+                align: top_mid
+                y: 8
+                text_font: mdi_40
+                text: "\U000F02DC"
+            - label:
+                id: host_cap_4
+                align: bottom_mid
+                y: -12
+                text: "Start"
+  pages:
+    - id: menu_page
+      bg_color: 0x000000
+      widgets:
+        - button:
+            id: tile_s1
+            x: 516
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: ico_s1
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: ""
+              - label:
+                  id: cap_s1
+                  align: center
+                  y: 12
+                  text: ""
+              - label:
+                  id: val_s1
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: ""
+                  width: 112
+                  long_mode: dot
+                  text_align: center
+        - button:
+            id: tile_s2
+            x: 644
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: ico_s2
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: ""
+              - label:
+                  id: cap_s2
+                  align: center
+                  y: 12
+                  text: ""
+              - label:
+                  id: val_s2
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: ""
+                  width: 112
+                  long_mode: dot
+                  text_align: center
+        - button:
+            id: tile_s3
+            x: 772
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: ico_s3
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: ""
+              - label:
+                  id: cap_s3
+                  align: center
+                  y: 12
+                  text: ""
+              - label:
+                  id: val_s3
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: ""
+                  width: 112
+                  long_mode: dot
+                  text_align: center
+        - button:
+            id: tile_s4
+            x: 900
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: ico_s4
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: ""
+              - label:
+                  id: cap_s4
+                  align: center
+                  y: 12
+                  text: ""
+              - label:
+                  id: val_s4
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: ""
+                  width: 112
+                  long_mode: dot
+                  text_align: center
+        - button:
+            id: tile_s5
+            x: 1028
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: ico_s5
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: ""
+              - label:
+                  id: cap_s5
+                  align: center
+                  y: 12
+                  text: ""
+              - label:
+                  id: val_s5
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: ""
+                  width: 112
+                  long_mode: dot
+                  text_align: center
+    - id: ev_page
+      bg_color: 0x000000
+      widgets:
+        - button:
+            id: ev_t1
+            x: 516
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - arc:
+                  id: ev_soc_arc
+                  align: center
+                  width: 104
+                  height: 104
+                  min_value: 0
+                  max_value: 100
+                  value: 0
+                  adjustable: false
+                  arc_width: 8
+                  indicator:
+                    arc_color: 0x00C853
+                    arc_width: 8
+              - label:
+                  id: ev_soc_val
+                  align: center
+                  text_font: roboto_20
+                  text: "-- %"
+              - label:
+                  align: bottom_mid
+                  y: -6
+                  text: "Akku"
+        - button:
+            id: ev_t2
+            x: 644
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F0241"
+              - label:
+                  align: center
+                  y: 12
+                  text: "Leistung"
+              - label:
+                  id: ev_power_val
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: "--"
+        - button:
+            id: ev_t3
+            x: 772
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F0084"
+              - label:
+                  id: ev_charge_cap
+                  align: center
+                  y: 12
+                  text: "Laden"
+              - label:
+                  id: ev_charge_val
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: ""
+        - button:
+            id: ev_t4
+            x: 900
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F1480"
+              - label:
+                  align: center
+                  y: 12
+                  text: "Ladestrom"
+              - label:
+                  id: ev_current_val
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: "-- A"
+        - button:
+            id: ev_t5
+            x: 1028
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F1A73"
+              - label:
+                  align: center
+                  y: 12
+                  text: "PV-Laden"
+              - label:
+                  id: ev_pv_val
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: ""
+    - id: timer_page
+      bg_color: 0x000000
+      widgets:
+        - button:
+            id: tm_t1
+            x: 516
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: tm_time
+                  align: center
+                  y: -10
+                  text_font: roboto_40
+                  text: "05:00"
+              - label:
+                  id: tm_state
+                  align: bottom_mid
+                  y: -10
+                  text: "bereit"
+        - button:
+            id: tm_t2
+            x: 644
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: tm_play_ico
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F040A"
+              - label:
+                  id: tm_play_cap
+                  align: bottom_mid
+                  y: -12
+                  text: "Start"
+        - button:
+            id: tm_t3
+            x: 772
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F0709"
+              - label:
+                  align: bottom_mid
+                  y: -12
+                  text: "Reset"
+        - button:
+            id: tm_t4
+            x: 900
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F14C9"
+              - label:
+                  align: center
+                  y: 12
+                  text: "Minuten"
+              - label:
+                  id: tm_minutes
+                  align: bottom_mid
+                  y: -8
+                  text_font: roboto_20
+                  text: "5 min"
+        - button:
+            id: tm_t5
+            x: 1028
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F04FE"
+              - label:
+                  align: bottom_mid
+                  y: -12
+                  text: "Fokus 25"
+    - id: calc_page
+      bg_color: 0x000000
+      widgets:
+        - button:
+            id: calc_t1
+            x: 516
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: calc_expr
+                  align: top_mid
+                  y: 10
+                  text: ""
+                  width: 112
+                  long_mode: dot
+                  text_align: center
+              - label:
+                  id: calc_val
+                  align: bottom_mid
+                  y: -10
+                  text_font: roboto_40
+                  text: "0"
+                  width: 112
+                  long_mode: dot
+                  text_align: center
+        - button:
+            id: calc_t2
+            x: 644
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: calc_op_lbl
+                  align: center
+                  y: -10
+                  text_font: roboto_40
+                  text: "+"
+              - label:
+                  align: bottom_mid
+                  y: -12
+                  text: "Operator"
+        - button:
+            id: calc_t3
+            x: 772
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F01FC"
+              - label:
+                  align: bottom_mid
+                  y: -12
+                  text: "Ergebnis"
+        - button:
+            id: calc_t4
+            x: 900
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_40
+                  text: "\U000F015A"
+              - label:
+                  align: bottom_mid
+                  y: -12
+                  text: "Löschen"
+        - button:
+            id: calc_t5
+            x: 1028
+            y: 4
+            width: 120
+            height: 120
+            widgets:
+              - label:
+                  id: calc_step_lbl
+                  align: center
+                  y: -10
+                  text_font: roboto_40
+                  text: "±1"
+              - label:
+                  align: bottom_mid
+                  y: -12
+                  text: "Schritt"

@@ -39,6 +39,17 @@ enum Device : uint8_t {
   DEVICE_COUNT = 2,
 };
 
+enum LedEffect : uint8_t {
+  LED_EFFECT_OFF = 0,
+  LED_EFFECT_SOLID = 1,
+  LED_EFFECT_BLINK = 2,
+  LED_EFFECT_FADE = 3,
+};
+
+static constexpr uint8_t NUM_LEDS = 14;
+/// Each key has two WS2812 LEDs: key 1 = LED 0+1, key 2 = 3+4, ... key 5 = 12+13 (STM32 firmware).
+constexpr uint16_t key_led_mask(uint8_t key) { return 0b11 << ((key - 1) * 3); }
+
 enum LedMode : uint8_t {
   LED_MODE_NORMAL = 0x01,
   LED_MODE_FREE = 0x02,
@@ -82,9 +93,17 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
   void deselect_all();
 
   void set_led_mode(Device device, uint8_t mode);
-  /// Free mode LED control: hue 0..360, saturation/brightness as raw register values.
-  /// led_mask: bits 0..5 go to LED_CONTROL_1, bits 6..13 to LED_CONTROL_2.
-  void set_leds(Device device, uint16_t led_mask, uint16_t hue, uint8_t saturation, uint8_t brightness);
+  /// Free mode LED control: hue 0..360, saturation/brightness 0..100. Bit i of led_mask = LED i (0..13).
+  /// With clear all other LEDs of the module are switched off.
+  void set_leds(Device device, uint16_t led_mask, uint16_t hue, uint8_t saturation, uint8_t brightness,
+                bool clear = true);
+
+  /// Per-key LED with an effect, animated by the hub. Switches the module to free LED mode.
+  /// period_ms: blink/fade cycle.
+  void set_key_led(Device device, uint8_t key, LedEffect effect, uint16_t hue = 0, uint8_t saturation = 100,
+                   uint8_t brightness = 50, uint16_t period_ms = 1000);
+  void clear_key_leds(Device device);
+  void set_led_update_interval(uint32_t ms) { this->led_update_interval_ = ms; }
 
   /// Called before user automations, used by the display to re-initialise panels.
   void add_on_connection_internal_callback(ConnectionCallback &&callback) {
@@ -104,6 +123,18 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
 #endif
 
  protected:
+  struct KeyLed {
+    LedEffect effect{LED_EFFECT_OFF};
+    uint16_t hue{0};
+    uint8_t saturation{0};
+    uint8_t brightness{0};
+    uint16_t period{1000};
+    // Last values sent; brightness 0xFF = unknown
+    uint16_t sent_hue{0};
+    uint8_t sent_saturation{0};
+    uint8_t sent_brightness{0xFF};
+  };
+
   struct DeviceState {
     bool connected{false};
     bool cs_known{false};
@@ -112,6 +143,12 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
     uint8_t failures{0};
     uint8_t firmware_version{0};
     uint32_t first_seen{0};
+    bool key_leds_used{false};
+    // Current HSV registers of the STM32, -1 = unknown
+    int16_t reg_hue{-1};
+    int16_t reg_saturation{-1};
+    int16_t reg_brightness{-1};
+    std::array<KeyLed, MAX_PANELS> key_leds{};
   };
 
   i2c::I2CDevice &dev_(Device device) { return device == DEVICE_HOST ? *this : this->slave_; }
@@ -121,6 +158,10 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
   void set_connected_(Device device, bool connected);
   void publish_keys_(Device device);
   void record_failure_(Device device);
+  bool write_hsv_(Device device, uint16_t hue, uint8_t saturation, uint8_t brightness);
+  bool write_led_mask_(Device device, uint16_t led_mask);
+  void enter_key_led_mode_(Device device);
+  void update_key_leds_();
 
   i2c::I2CDevice slave_;
   uint8_t slave_address_{0x02};
@@ -133,6 +174,8 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
   uint32_t read_delay_us_{0};
   uint32_t last_key_poll_{0};
   uint32_t last_presence_check_{0};
+  uint32_t led_update_interval_{50};
+  uint32_t last_led_update_{0};
   int16_t led_mode_on_connect_{-1};
   int16_t led_brightness_on_connect_{-1};
 
@@ -172,10 +215,30 @@ template<typename... Ts> class SetLedsAction : public Action<Ts...>, public Pare
   TEMPLATABLE_VALUE(uint16_t, hue)
   TEMPLATABLE_VALUE(uint8_t, saturation)
   TEMPLATABLE_VALUE(uint8_t, brightness)
+  TEMPLATABLE_VALUE(bool, clear)
 
   void play(const Ts &...x) override {
     this->parent_->set_leds(static_cast<Device>(this->device_.value(x...)), this->leds_.value(x...),
-                            this->hue_.value(x...), this->saturation_.value(x...), this->brightness_.value(x...));
+                            this->hue_.value(x...), this->saturation_.value(x...), this->brightness_.value(x...),
+                            this->clear_.value(x...));
+  }
+};
+
+template<typename... Ts> class SetKeyLedAction : public Action<Ts...>, public Parented<TKeyboardS3Pro> {
+ public:
+  TEMPLATABLE_VALUE(uint8_t, device)
+  TEMPLATABLE_VALUE(uint8_t, key)
+  TEMPLATABLE_VALUE(uint8_t, effect)
+  TEMPLATABLE_VALUE(uint16_t, hue)
+  TEMPLATABLE_VALUE(uint8_t, saturation)
+  TEMPLATABLE_VALUE(uint8_t, brightness)
+  TEMPLATABLE_VALUE(uint16_t, period)
+
+  void play(const Ts &...x) override {
+    this->parent_->set_key_led(static_cast<Device>(this->device_.value(x...)), this->key_.value(x...),
+                               static_cast<LedEffect>(this->effect_.value(x...)), this->hue_.value(x...),
+                               this->saturation_.value(x...), this->brightness_.value(x...),
+                               this->period_.value(x...));
   }
 };
 

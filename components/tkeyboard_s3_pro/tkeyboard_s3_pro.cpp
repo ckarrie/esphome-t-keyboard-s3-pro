@@ -53,6 +53,10 @@ void TKeyboardS3Pro::loop() {
     this->last_key_poll_ = now;
     this->poll_keys_();
   }
+  if (now - this->last_led_update_ >= this->led_update_interval_) {
+    this->last_led_update_ = now;
+    this->update_key_leds_();
+  }
   if (now - this->last_presence_check_ >= this->presence_interval_) {
     this->last_presence_check_ = now;
     this->check_presence_();
@@ -134,23 +138,144 @@ void TKeyboardS3Pro::deselect_all() {
 }
 
 void TKeyboardS3Pro::set_led_mode(Device device, uint8_t mode) {
+  // Leaving free mode hands the LEDs back to the STM32, so the key LED effects stop
+  if (mode != LED_MODE_FREE)
+    this->devices_[device].key_leds_used = false;
   if (this->is_connected(device))
     this->write_register(device, REG_LED_MODE, mode);
 }
 
+bool TKeyboardS3Pro::write_hsv_(Device device, uint16_t hue, uint8_t saturation, uint8_t brightness) {
+  auto &state = this->devices_[device];
+  hue = std::min<uint16_t>(hue, 360);
+  saturation = std::min<uint8_t>(saturation, 100);
+  brightness = std::min<uint8_t>(brightness, 100);
+  // Only send registers that changed, the STM32 queues every command (max. 100)
+  if (state.reg_hue != hue) {
+    if (!this->write_register(device, REG_LED_HUE_H, hue >> 8) ||
+        !this->write_register(device, REG_LED_HUE_L, hue & 0xFF))
+      return false;
+    state.reg_hue = hue;
+  }
+  if (state.reg_saturation != saturation) {
+    if (!this->write_register(device, REG_LED_SATURATION, saturation))
+      return false;
+    state.reg_saturation = saturation;
+  }
+  if (state.reg_brightness != brightness) {
+    if (!this->write_register(device, REG_LED_BRIGHTNESS, brightness))
+      return false;
+    state.reg_brightness = brightness;
+  }
+  return true;
+}
+
+bool TKeyboardS3Pro::write_led_mask_(Device device, uint16_t led_mask) {
+  // LED_CONTROL_1: bit 5 = LED 0 ... bit 0 = LED 5; LED_CONTROL_2: bit 7 = LED 6 ... bit 0 = LED 13
+  uint8_t control_1 = 0;
+  uint8_t control_2 = 0;
+  for (uint8_t led = 0; led != NUM_LEDS; led++) {
+    if (!(led_mask & (1 << led)))
+      continue;
+    if (led < 6) {
+      control_1 |= 1 << (5 - led);
+    } else {
+      control_2 |= 1 << (13 - led);
+    }
+  }
+  if (control_1 != 0 && !this->write_register(device, REG_LED_CONTROL_1, control_1))
+    return false;
+  if (control_2 != 0 && !this->write_register(device, REG_LED_CONTROL_2, control_2))
+    return false;
+  return true;
+}
+
 void TKeyboardS3Pro::set_leds(Device device, uint16_t led_mask, uint16_t hue, uint8_t saturation,
-                              uint8_t brightness) {
+                              uint8_t brightness, bool clear) {
   if (!this->is_connected(device))
     return;
-  hue = std::min<uint16_t>(hue, 360);
-  // Same sequence as the LilyGO examples: set colour, clear selection, select LEDs, show
-  this->write_register(device, REG_LED_HUE_H, hue >> 8) && this->write_register(device, REG_LED_HUE_L, hue & 0xFF) &&
-      this->write_register(device, REG_LED_SATURATION, saturation) &&
-      this->write_register(device, REG_LED_BRIGHTNESS, brightness) &&
-      this->write_register(device, REG_LED_CONTROL_1, LED_CONTROL_CLEAR) &&
-      this->write_register(device, REG_LED_CONTROL_1, led_mask & 0x3F) &&
-      this->write_register(device, REG_LED_CONTROL_2, (led_mask >> 6) & 0xFF) &&
+  // Sequence of the LilyGO examples: set colour, (clear), select LEDs, show
+  if (!this->write_hsv_(device, hue, saturation, brightness))
+    return;
+  if (clear && !this->write_register(device, REG_LED_CONTROL_1, LED_CONTROL_CLEAR))
+    return;
+  if (this->write_led_mask_(device, led_mask))
+    this->write_register(device, REG_LED_CONTROL_1, LED_CONTROL_SHOW);
+}
+
+void TKeyboardS3Pro::enter_key_led_mode_(Device device) {
+  auto &state = this->devices_[device];
+  state.key_leds_used = true;
+  for (auto &led : state.key_leds)
+    led.sent_brightness = 0xFF;
+  if (this->is_connected(device)) {
+    this->write_register(device, REG_LED_MODE, LED_MODE_FREE);
+    this->write_register(device, REG_LED_CONTROL_1, LED_CONTROL_CLEAR | LED_CONTROL_SHOW);
+  }
+}
+
+void TKeyboardS3Pro::set_key_led(Device device, uint8_t key, LedEffect effect, uint16_t hue, uint8_t saturation,
+                                 uint8_t brightness, uint16_t period_ms) {
+  if (key < 1 || key > MAX_PANELS)
+    return;
+  auto &state = this->devices_[device];
+  if (!state.key_leds_used)
+    this->enter_key_led_mode_(device);
+  auto &led = state.key_leds[key - 1];
+  led.effect = effect;
+  led.hue = hue;
+  led.saturation = saturation;
+  led.brightness = std::min<uint8_t>(brightness, 100);
+  led.period = std::max<uint16_t>(period_ms, 2 * this->led_update_interval_);
+}
+
+void TKeyboardS3Pro::clear_key_leds(Device device) {
+  for (uint8_t key = 1; key <= MAX_PANELS; key++)
+    this->set_key_led(device, key, LED_EFFECT_OFF);
+}
+
+void TKeyboardS3Pro::update_key_leds_() {
+  const uint32_t now = millis();
+  for (uint8_t i = 0; i != DEVICE_COUNT; i++) {
+    auto device = static_cast<Device>(i);
+    auto &state = this->devices_[device];
+    if (!state.connected || !state.key_leds_used)
+      continue;
+    bool changed = false;
+    for (uint8_t key = 1; key <= MAX_PANELS; key++) {
+      auto &led = state.key_leds[key - 1];
+      uint8_t level = 0;
+      switch (led.effect) {
+        case LED_EFFECT_SOLID:
+          level = led.brightness;
+          break;
+        case LED_EFFECT_BLINK:
+          level = (now % led.period) < led.period / 2 ? led.brightness : 0;
+          break;
+        case LED_EFFECT_FADE: {
+          // Triangle wave in 10 steps, which keeps the number of I2C writes low
+          const uint32_t phase = (now % led.period) * 20 / led.period;  // 0..19
+          const uint32_t step = phase < 10 ? phase : 20 - phase;        // 0..10
+          level = led.brightness * step / 10;
+          break;
+        }
+        default:
+          break;
+      }
+      const bool same_colour = led.sent_hue == led.hue && led.sent_saturation == led.saturation;
+      if (led.sent_brightness == level && (same_colour || level == 0))
+        continue;
+      if (!this->write_hsv_(device, led.hue, led.saturation, level) ||
+          !this->write_led_mask_(device, key_led_mask(key)))
+        break;
+      led.sent_hue = led.hue;
+      led.sent_saturation = led.saturation;
+      led.sent_brightness = level;
+      changed = true;
+    }
+    if (changed)
       this->write_register(device, REG_LED_CONTROL_1, LED_CONTROL_SHOW);
+  }
 }
 
 void TKeyboardS3Pro::poll_keys_() {
@@ -202,6 +327,7 @@ void TKeyboardS3Pro::set_connected_(Device device, bool connected) {
   state.failures = 0;
   state.first_seen = 0;
   state.cs_known = false;
+  state.reg_hue = state.reg_saturation = state.reg_brightness = -1;
   ESP_LOGI(TAG, "%s module %s", device == DEVICE_HOST ? "Host" : "Slave", connected ? "connected" : "disconnected");
 
   if (connected) {
@@ -211,8 +337,11 @@ void TKeyboardS3Pro::set_connected_(Device device, bool connected) {
     this->publish_keys_(device);
     if (this->led_brightness_on_connect_ >= 0)
       this->write_register(device, REG_LED_BRIGHTNESS, this->led_brightness_on_connect_);
-    if (this->led_mode_on_connect_ >= 0)
+    if (state.key_leds_used) {
+      this->enter_key_led_mode_(device);
+    } else if (this->led_mode_on_connect_ >= 0) {
       this->write_register(device, REG_LED_MODE, this->led_mode_on_connect_);
+    }
     if (device == DEVICE_HOST)
       this->status_clear_warning();
   } else {

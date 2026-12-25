@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [example.yaml, example-hid.yaml]
+        example: [example.yaml, example-hid.yaml, examples/daily-work/daily-work.yaml]
     steps:
       - uses: actions/checkout@v4
 
@@ -29,18 +29,22 @@ jobs:
             ~/.platformio
             ~/.espressif
             .esphome-ci/.esphome
-          key: esphome-${{ runner.os }}-${{ matrix.example }}-${{ hashFiles(matrix.example) }}
-          restore-keys: esphome-${{ runner.os }}-${{ matrix.example }}-
+          key: esphome-${{ runner.os }}-${{ hashFiles(matrix.example) }}
+          restore-keys: esphome-${{ runner.os }}-
 
       - name: Prepare ${{ matrix.example }} with local component
         run: |
+          # Copy the example with its directory (e.g. menu.h), use the component from this checkout
           mkdir -p .esphome-ci
-          sed "s#- source: github://ckarrie/esphome-t-keyboard-s3-pro#- source: {type: local, path: $GITHUB_WORKSPACE/components}#" \
-            ${{ matrix.example }} > .esphome-ci/${{ matrix.example }}
+          DIR="$(dirname '${{ matrix.example }}')"
+          if [ "$DIR" = "." ]; then cp '${{ matrix.example }}' .esphome-ci/; else cp -r "$DIR/." .esphome-ci/; fi
+          CONFIG=".esphome-ci/$(basename '${{ matrix.example }}')"
+          sed -i "s#- source: github://ckarrie/esphome-t-keyboard-s3-pro#- source: {type: local, path: $GITHUB_WORKSPACE/components}#" "$CONFIG"
           printf 'wifi_ssid: "ci"\nwifi_password: "ci-password"\n' > .esphome-ci/secrets.yaml
+          echo "CONFIG=$CONFIG" >> "$GITHUB_ENV"
 
       - name: Validate config
-        run: esphome config .esphome-ci/${{ matrix.example }} > /dev/null
+        run: esphome config "$CONFIG" > /dev/null
 
       - name: Compile
-        run: esphome compile .esphome-ci/${{ matrix.example }}
+        run: esphome compile "$CONFIG"
