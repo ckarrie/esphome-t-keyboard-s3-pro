@@ -581,14 +581,14 @@ script:
           };
           char buf[64];
           const auto fmt_mmss = [&](int s) { snprintf(buf, sizeof(buf), "%02d:%02d", s / 60, s % 60); return buf; };
-          const uint8_t view = id(view);
+          const uint8_t cur_view = id(view);
           const Category active = screen_category(id(screen));
 
           // Host keys: categories + start/back
           lv_obj_t *host[3] = {id(host_btn_1), id(host_btn_2), id(host_btn_3)};
           for (int i = 0; i < 3; i++)
             lv_obj_set_state(host[i], LV_STATE_CHECKED, active == i + 1);
-          bool at_start = view == VIEW_MENU && id(screen) == START;
+          bool at_start = cur_view == VIEW_MENU && id(screen) == START;
           set_text(id(host_ico_4), at_start ? "\U000F02DC" : "\U000F004D");
           set_text(id(host_cap_4), at_start ? "Start" : "Zurück");
 
