@@ -309,12 +309,12 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 | Start (nach dem Boot) | Uhrzeit | Timer | E-Auto | Energie | nächster Termin |
 | Home Assistant 1/2 | Kameras | Automation | E-Auto › | Energie | Mehr › |
 | Home Assistant 2/2 | Schalter | Leuchten | Szenen | – | ‹ Zurück |
-| Tools | Uhrzeit | Timer › | Wecker | Termine | Rechner › |
+| Tools | Uhrzeit | Rechner › | Timer › | Wecker | Termine |
 | Work | E-Mails | Zeiterfassung | Teams Mute (HID) | Fokus 25 | Signatur (HID) |
 
 **Bedienung**
 
-- **Kategorie wählen:** H1–H3. Die Funktionen erscheinen auf S1–S5, die aktive Kategorie leuchtet dezent blau. Ein zweiter Druck oder H4 führt zurück zur Startseite. Taschenrechner = **H2, dann S5**.
+- **Kategorie wählen:** H1–H3. Die Funktionen erscheinen auf S1–S5, die aktive Kategorie leuchtet dezent blau. Ein zweiter Druck oder H4 führt zurück zur Startseite. Taschenrechner = **H2, dann S2**.
 - **Kacheln zeigen Live-Werte** (Uhrzeit, Akkustand, PV-Leistung, ungelesene Mails, Termin, an/aus). Ein Druck schaltet oder öffnet die Funktion.
 - **Unteransichten** (mit ›) belegen S1–S5 neu, H4 führt zurück:
   - **E-Auto:** Akku (Ring), Leistung, Laden starten/stoppen, **Ladestrom per Drehgeber**, PV-Überschussladen.

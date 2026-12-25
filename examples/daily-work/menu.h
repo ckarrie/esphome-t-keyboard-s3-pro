@@ -82,7 +82,7 @@ inline const Item *screen_items(uint8_t screen) {
       /* START */ {CLOCK, TIMER, EV, ENERGY, CALENDAR},
       /* HA_1  */ {CAMERAS, AUTOMATIONS, EV, ENERGY, MORE_HA},
       /* HA_2  */ {SWITCHES, LIGHTS, SCENES, NONE, BACK_HA},
-      /* TOOLS */ {CLOCK, TIMER, ALARM, CALENDAR, CALC},
+      /* TOOLS */ {CLOCK, CALC, TIMER, ALARM, CALENDAR},
       /* WORK  */ {MAIL, TIME_TRACKING, TEAMS_MUTE, FOCUS, SNIPPET},
   };
   return SCREENS[screen < SCREEN_COUNT ? screen : START];
