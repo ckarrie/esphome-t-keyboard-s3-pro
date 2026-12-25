@@ -633,7 +633,7 @@ script:
           };
 
           // Slave keys
-          if (view == VIEW_MENU) {
+          if (cur_view == VIEW_MENU) {
             lv_obj_t *tiles[5] = {id(tile_s1), id(tile_s2), id(tile_s3), id(tile_s4), id(tile_s5)};
             lv_obj_t *icons[5] = {id(ico_s1), id(ico_s2), id(ico_s3), id(ico_s4), id(ico_s5)};
             lv_obj_t *captions[5] = {id(cap_s1), id(cap_s2), id(cap_s3), id(cap_s4), id(cap_s5)};
@@ -649,7 +649,7 @@ script:
               set_text(captions[i], info(item).name);
               set_text(values[i], value(item));
             }
-          } else if (view == VIEW_EV) {
+          } else if (cur_view == VIEW_EV) {
             float soc = id(ev_soc).state;
             lv_arc_set_value(id(ev_soc_arc), std::isnan(soc) ? 0 : (int) soc);
             snprintf(buf, sizeof(buf), std::isnan(soc) ? "-- %%" : "%.0f %%", soc);
@@ -661,14 +661,14 @@ script:
             snprintf(buf, sizeof(buf), "%d A", id(ev_current));
             set_text(id(ev_current_val), buf);
             set_text(id(ev_pv_val), id(ev_pv_mode).state ? "an" : "aus");
-          } else if (view == VIEW_TIMER) {
+          } else if (cur_view == VIEW_TIMER) {
             set_text(id(tm_time), fmt_mmss(id(timer_remaining)));
             set_text(id(tm_state), id(timer_done) ? "fertig!" : id(timer_running) ? "läuft" : "bereit");
             set_text(id(tm_play_ico), id(timer_running) ? "\U000F03E4" : "\U000F040A");
             set_text(id(tm_play_cap), id(timer_running) ? "Pause" : "Start");
             snprintf(buf, sizeof(buf), "%d min", id(timer_minutes));
             set_text(id(tm_minutes), buf);
-          } else if (view == VIEW_CALC) {
+          } else if (cur_view == VIEW_CALC) {
             static const char *OPS[] = {"", "+", "-", "×", "÷"};
             if (id(calc_op) != 0) snprintf(buf, sizeof(buf), "%g %s", id(calc_a), OPS[id(calc_op)]);
             else buf[0] = '\0';
@@ -701,7 +701,7 @@ script:
           // Slave
           for (int i = 0; i < 5; i++) {
             const uint8_t key = i + 1;
-            if (view == VIEW_MENU) {
+            if (cur_view == VIEW_MENU) {
               Item item = screen_items(id(screen))[i];
               uint32_t pending = item == MORE_HA ? screen_notify(HA_2)
                                  : item == BACK_HA ? screen_notify(HA_1)
@@ -717,11 +717,11 @@ script:
               } else {
                 kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_OFF);
               }
-            } else if (view == VIEW_EV) {
+            } else if (cur_view == VIEW_EV) {
               if (i == 2 && id(ev_charging).state) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 120, 100, 40, 3000);
               else if (i == 3) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_SOLID, 210, 100, 10);  // knob target
               else kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_OFF);
-            } else if (view == VIEW_TIMER) {
+            } else if (cur_view == VIEW_TIMER) {
               if (i == 0 && id(timer_done)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_BLINK, 0, 100, 80, 500);
               else if (i == 0 && id(timer_running)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 210, 100, 30, 2000);
               else if (i == 3 && !id(timer_running)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_SOLID, 210, 100, 10);
