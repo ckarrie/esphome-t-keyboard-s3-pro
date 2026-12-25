@@ -5,7 +5,10 @@
 #
 # - Start page: the slave keys show a dashboard (clock, timer, EV, energy, next appointment).
 # - Category key -> its functions appear on the slave keys; pressing the category key again -> start page.
-# - Some functions open a detail view (EV/wallbox, timer, calculator); the knob changes the highlighted value.
+# - Some functions open a detail view (EV/wallbox, timer, calculator); the knob changes the highlighted value,
+#   pressing the knob triggers the main action of the view (charge on/off, timer start/pause, "=", start page).
+# - Do not press the knob while powering on: it is also BOOT0 of the host STM32 (same for S5 when plugging in
+#   the slave). If that happened, the keys stop responding until the power is disconnected.
 # - Notifications (e.g. "EV charged") make the LED of the category blink; inside the category the LED of the
 #   function blinks. Opening the function clears the notification.
 #   From Home Assistant: action `esphome.<name>_notify_key` with item: ev | timer | mail | calendar | ...
@@ -344,6 +347,12 @@ binary_sensor:
       - script.execute: {id: on_key, key: 9}
     on_release:
       - script.execute: {id: key_visual, key: 9, pressed: false}
+  - platform: tkeyboard_s3_pro
+    id: knob_button
+    internal: true
+    key: knob
+    on_press:
+      - script.execute: on_knob_press
 
 # --- State ----------------------------------------------------------------------------------------------------------
 
@@ -543,6 +552,18 @@ script:
               break;
           }
           id(render).execute();
+
+  # Knob pressed: main action of the current view
+  - id: on_knob_press
+    then:
+      - lambda: |-
+          using namespace menu;
+          switch (id(view)) {
+            case VIEW_EV: id(on_key)->execute(7); break;     // S3: start/stop charging
+            case VIEW_TIMER: id(on_key)->execute(6); break;  // S2: start/pause
+            case VIEW_CALC: id(on_key)->execute(7); break;   // S3: "="
+            default: id(on_key)->execute(4); break;          // H4: back / start page
+          }
 
   # Visual feedback while a key is held
   - id: key_visual

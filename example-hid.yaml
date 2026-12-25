@@ -1,5 +1,5 @@
 # USB-HID macro keyboard: LilyGO T-Keyboard-S3-Pro host + slave as a PC keyboard (via tinyusb_keyboard).
-# Host:  [Play/Pause][Teams mute][Copy][Paste], knob = volume
+# Host:  [Play/Pause][Teams mute][Copy][Paste], knob = volume, knob press = mute
 # Slave: [F13][F14][Desktop <][Desktop >][types a text snippet]
 #
 # USB is used for HID, so logs go to USB_SERIAL_JTAG (or use the API/WiFi logs).
@@ -103,6 +103,14 @@ sensor:
       - tinyusb_keyboard.media_release:
 
 binary_sensor:
+  # Knob push button (host KEY5, also BOOT0 of the host STM32: do not hold it while powering on)
+  - platform: tkeyboard_s3_pro
+    name: Knob button
+    key: knob
+    on_press:
+      - tinyusb_keyboard.media_press: {usage: 0xE2}
+      - delay: 20ms
+      - tinyusb_keyboard.media_release:
   - platform: tinyusb_keyboard
     capslock:
       name: Caps Lock

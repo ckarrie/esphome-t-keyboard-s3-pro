@@ -232,15 +232,6 @@ async def set_leds_to_code(config, action_id, template_arg, args):
     return var
 
 
-def _key_led_schema(config):
-    if not isinstance(config.get(CONF_DEVICE), cv.Lambda) and not isinstance(
-        config.get(CONF_KEY), cv.Lambda
-    ):
-        if config[CONF_DEVICE] == DEVICE_INDEX["host"] and config[CONF_KEY] > 4:
-            raise cv.Invalid("The host module only has 4 keys")
-    return config
-
-
 @automation.register_action(
     "tkeyboard_s3_pro.set_key_led",
     SetKeyLedAction,
@@ -251,6 +242,7 @@ def _key_led_schema(config):
                 cv.Optional(CONF_DEVICE, default="host"): cv.templatable(
                     _device_index
                 ),
+                # Host key 5 = LEDs 12/13 near the knob button
                 cv.Required(CONF_KEY): cv.templatable(cv.int_range(min=1, max=5)),
                 cv.Optional(CONF_EFFECT, default="solid"): cv.templatable(
                     cv.enum(LED_EFFECTS, lower=True)
@@ -272,7 +264,6 @@ def _key_led_schema(config):
                 ),
             }
         ),
-        _key_led_schema,
     ),
     synchronous=True,
 )

@@ -1,5 +1,6 @@
 # Example for LilyGO T-Keyboard-S3-Pro host (4 keys + knob) with the optional slave (5 keys).
 # Layout "row": [H1 H2 H3 H4][S1 S2 S3 S4 S5] -> canvas 1152x128 px.
+# Do not press the knob while powering on (it is BOOT0 of the host STM32), nor S5 while plugging in the slave.
 
 esphome:
   name: t-keyboard-s3-pro
@@ -90,6 +91,14 @@ sensor:
             args: [x]
 
 binary_sensor:
+  # Knob push button = host KEY5. It is also BOOT0 of the host STM32: do not hold it while powering on.
+  - platform: tkeyboard_s3_pro
+    name: Knob button
+    key: knob
+    on_press:
+      - sensor.rotary_encoder.set_value:
+          id: knob
+          value: 0
   - platform: tkeyboard_s3_pro
     name: Slave connected
     type: connected

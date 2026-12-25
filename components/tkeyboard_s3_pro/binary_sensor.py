@@ -10,23 +10,31 @@ DEPENDENCIES = ["tkeyboard_s3_pro"]
 TYPE_KEY = "key"
 TYPE_CONNECTED = "connected"
 
-HOST_KEYS = 4
+# Host key 5 is the push button of the knob (KEY5, shared with BOOT0 of the host STM32)
 SLAVE_KEYS = 5
+KNOB_KEY = 5
+
+
+def _knob_alias(config):
+    """`key: knob` is host key 5."""
+    if isinstance(config, dict) and str(config.get(CONF_KEY, "")).lower() == "knob":
+        if str(config.get(CONF_DEVICE, "host")).lower() != "host":
+            raise cv.Invalid("The knob button belongs to the host module")
+        config = {**config, CONF_DEVICE: "host", CONF_KEY: KNOB_KEY}
+    return config
 
 
 def _validate(config):
     if config[CONF_TYPE] == TYPE_KEY:
         if CONF_KEY not in config:
             raise cv.Invalid("'key' is required for type: key")
-        limit = HOST_KEYS if config[CONF_DEVICE] == "host" else SLAVE_KEYS
-        if config[CONF_KEY] > limit:
-            raise cv.Invalid(f"The {config[CONF_DEVICE]} module only has {limit} keys")
     elif CONF_KEY in config:
         raise cv.Invalid("'key' is only valid for type: key")
     return config
 
 
 CONFIG_SCHEMA = cv.All(
+    _knob_alias,
     binary_sensor.binary_sensor_schema().extend(
         {
             cv.GenerateID(CONF_TKEYBOARD_S3_PRO_ID): cv.use_id(TKeyboardS3Pro),

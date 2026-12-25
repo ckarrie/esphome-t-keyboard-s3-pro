@@ -27,7 +27,11 @@ void TKeyboardS3Pro::setup() {
     }
   }
   if (!this->is_connected(DEVICE_HOST)) {
-    ESP_LOGE(TAG, "Host STM32 (0x%02X) not responding", this->address_);
+    // KEY5 (knob button) doubles as BOOT0 of the STM32: held at power-on, the STM32 starts its ROM bootloader
+    ESP_LOGE(TAG,
+             "Host STM32 (0x%02X) not responding. If the knob was pressed during power-on, the STM32 is in its "
+             "bootloader (KEY5 = BOOT0): disconnect power and start again without pressing the knob",
+             this->address_);
     this->status_set_warning();
   }
 }
