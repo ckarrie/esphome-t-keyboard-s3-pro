@@ -1,6 +1,6 @@
-# Example for LilyGO T-Keyboard-S3-Pro host (4 keys + knob) with the optional slave (5 keys).
-# Layout "row": [H1 H2 H3 H4][S1 S2 S3 S4 S5] -> canvas 1152x128 px.
-# Do not press the knob while powering on (it is BOOT0 of the host STM32), nor S5 while plugging in the slave.
+# Example for LilyGO T-Keyboard-S3-Pro host (4 keys + knob) with the optional extension module (5 keys).
+# Layout "row": [H1 H2 H3 H4][E1 E2 E3 E4 E5] -> canvas 1152x128 px.
+# Do not press the knob while powering on (it is BOOT0 of the host STM32), nor E5 while plugging in the extension.
 
 esphome:
   name: t-keyboard-s3-pro
@@ -44,8 +44,8 @@ spi:
 tkeyboard_s3_pro:
   id: keyboard
   led_mode: normal
-  on_slave_connected:
-    # The slave panels were just initialised (black), let LVGL draw everything again
+  on_ext_connected:
+    # The extension panels were just initialised (black), let LVGL draw everything again
     - lvgl.widget.redraw:
 
 output:
@@ -100,9 +100,9 @@ binary_sensor:
           id: knob
           value: 0
   - platform: tkeyboard_s3_pro
-    name: Slave connected
+    name: Extension connected
     type: connected
-    device: slave
+    device: ext
   - platform: tkeyboard_s3_pro
     name: Host key 1
     device: host
@@ -143,45 +143,45 @@ binary_sensor:
     on_release:
       lvgl.widget.update: {id: btn_h4, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 1
-    device: slave
+    name: Extension key 1
+    device: ext
     key: 1
     on_press:
-      lvgl.widget.update: {id: btn_s1, state: {pressed: true}}
+      lvgl.widget.update: {id: btn_e1, state: {pressed: true}}
     on_release:
-      lvgl.widget.update: {id: btn_s1, state: {pressed: false}}
+      lvgl.widget.update: {id: btn_e1, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 2
-    device: slave
+    name: Extension key 2
+    device: ext
     key: 2
     on_press:
-      lvgl.widget.update: {id: btn_s2, state: {pressed: true}}
+      lvgl.widget.update: {id: btn_e2, state: {pressed: true}}
     on_release:
-      lvgl.widget.update: {id: btn_s2, state: {pressed: false}}
+      lvgl.widget.update: {id: btn_e2, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 3
-    device: slave
+    name: Extension key 3
+    device: ext
     key: 3
     on_press:
-      lvgl.widget.update: {id: btn_s3, state: {pressed: true}}
+      lvgl.widget.update: {id: btn_e3, state: {pressed: true}}
     on_release:
-      lvgl.widget.update: {id: btn_s3, state: {pressed: false}}
+      lvgl.widget.update: {id: btn_e3, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 4
-    device: slave
+    name: Extension key 4
+    device: ext
     key: 4
     on_press:
-      lvgl.widget.update: {id: btn_s4, state: {pressed: true}}
+      lvgl.widget.update: {id: btn_e4, state: {pressed: true}}
     on_release:
-      lvgl.widget.update: {id: btn_s4, state: {pressed: false}}
+      lvgl.widget.update: {id: btn_e4, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 5
-    device: slave
+    name: Extension key 5
+    device: ext
     key: 5
     on_press:
-      lvgl.widget.update: {id: btn_s5, state: {pressed: true}}
+      lvgl.widget.update: {id: btn_e5, state: {pressed: true}}
     on_release:
-      lvgl.widget.update: {id: btn_s5, state: {pressed: false}}
+      lvgl.widget.update: {id: btn_e5, state: {pressed: false}}
 
 lvgl:
   displays: [keys_display]
@@ -245,7 +245,7 @@ lvgl:
                   align: center
                   text: "H4"
         - button:
-            id: btn_s1
+            id: btn_e1
             x: 516
             y: 4
             width: 120
@@ -253,9 +253,9 @@ lvgl:
             widgets:
               - label:
                   align: center
-                  text: "S1"
+                  text: "E1"
         - button:
-            id: btn_s2
+            id: btn_e2
             x: 644
             y: 4
             width: 120
@@ -263,9 +263,9 @@ lvgl:
             widgets:
               - label:
                   align: center
-                  text: "S2"
+                  text: "E2"
         - button:
-            id: btn_s3
+            id: btn_e3
             x: 772
             y: 4
             width: 120
@@ -273,9 +273,9 @@ lvgl:
             widgets:
               - label:
                   align: center
-                  text: "S3"
+                  text: "E3"
         - button:
-            id: btn_s4
+            id: btn_e4
             x: 900
             y: 4
             width: 120
@@ -283,9 +283,9 @@ lvgl:
             widgets:
               - label:
                   align: center
-                  text: "S4"
+                  text: "E4"
         - button:
-            id: btn_s5
+            id: btn_e5
             x: 1028
             y: 4
             width: 120
@@ -293,4 +293,4 @@ lvgl:
             widgets:
               - label:
                   align: center
-                  text: "S5"
+                  text: "E5"

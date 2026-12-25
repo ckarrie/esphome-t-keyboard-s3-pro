@@ -24,7 +24,7 @@ struct Panel {
   int16_t y;
 };
 
-/// One virtual canvas spanning all 128x128 panels of host and slave. LVGL (or a lambda) draws onto the canvas,
+/// One virtual canvas spanning all 128x128 panels of host and extension. LVGL (or a lambda) draws onto the canvas,
 /// the driver routes every block to the panels it overlaps, switching the panel chip select via the STM32.
 class TKeyboardDisplay : public display::Display,
                          public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW,

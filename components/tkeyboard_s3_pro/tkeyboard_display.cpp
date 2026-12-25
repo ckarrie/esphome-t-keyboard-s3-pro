@@ -112,7 +112,7 @@ void TKeyboardDisplay::setup() {
   }
 
   if (this->reset_pin_ != nullptr) {
-    // The reset line is shared by all panels of the host and the slave
+    // The reset line is shared by all panels of the host and the extension
     this->reset_pin_->setup();
     this->reset_pin_->digital_write(true);
     delay(10);
@@ -158,7 +158,7 @@ void TKeyboardDisplay::dump_config() {
                 model_name(this->model_), this->width_, this->height_, this->rotation_index_ * 90,
                 YESNO(this->invert_colors_), static_cast<unsigned>(this->panels_.size()));
   for (const auto &panel : this->panels_) {
-    ESP_LOGCONFIG(TAG, "    %s %u at %d,%d", panel.device == DEVICE_HOST ? "host " : "slave", panel.index, panel.x,
+    ESP_LOGCONFIG(TAG, "    %s %u at %d,%d", panel.device == DEVICE_HOST ? "host" : "ext ", panel.index, panel.x,
                   panel.y);
   }
   LOG_PIN("  DC Pin: ", this->dc_pin_);
@@ -168,7 +168,7 @@ void TKeyboardDisplay::dump_config() {
 void TKeyboardDisplay::update() { this->do_update_(); }
 
 void TKeyboardDisplay::init_device_(Device device, bool software_reset) {
-  ESP_LOGD(TAG, "Initialising panels of the %s module", device == DEVICE_HOST ? "host" : "slave");
+  ESP_LOGD(TAG, "Initialising panels of the %s module", device == DEVICE_HOST ? "host" : "ext");
   if (!this->hub_->select_panels(device, ALL_PANELS_MASK))
     return;
   if (software_reset) {

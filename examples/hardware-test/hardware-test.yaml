@@ -1,0 +1,677 @@
+# Hardware test for the LilyGO T-Keyboard-S3-Pro host + extension module, without USB-HID.
+#
+# - USB stays free for flashing and logs: `esphome run hardware-test.yaml` / `esphome logs hardware-test.yaml`
+# - Page 1 "keys": every panel shows its name (H1-H4, E1-E5) with a white 2 px border. If a border is missing
+#   on one side, the panel offsets are wrong. Each key press highlights the tile, counts up, lights the LEDs
+#   of the key and is logged.
+# - Page 2 "colors": red/green/blue/white stripes on every panel. Red and blue swapped -> color_order: RGB,
+#   inverted colours -> invert_colors: false, nothing at all -> try model: GC9107.
+# - Knob: turning changes the value on H1, pressing switches between the pages.
+# - Home Assistant / web: tune cs_delay and read_delay live, LED test modes, STM32 firmware versions.
+#
+# Do not press the knob while powering on (it is BOOT0 of the host STM32), nor E5 while plugging in the
+# extension module (BOOT0 of its STM32). Otherwise keys, LEDs and panels stay dead until power is removed.
+
+esphome:
+  name: t-keyboard-test
+  friendly_name: T-Keyboard Test
+
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source: github://ckarrie/esphome-t-keyboard-s3-pro
+    components: [tkeyboard_s3_pro]
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG # logs over the USB-C port, no USB-HID in this test
+
+api:
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap: {} # fallback hotspot if the WiFi is not reachable
+
+web_server:
+  port: 80
+
+i2c:
+  sda: GPIO42
+  scl: GPIO2
+  frequency: 400kHz
+  scan: false
+
+spi:
+  clk_pin: GPIO41
+  mosi_pin: GPIO40
+
+tkeyboard_s3_pro:
+  id: keyboard
+  led_mode: free
+  on_ext_connected:
+    - logger.log: "Extension module connected"
+    - lvgl.widget.redraw:
+  on_ext_disconnected:
+    - logger.log: "Extension module disconnected"
+
+output:
+  - platform: ledc
+    id: backlight_output
+    pin: GPIO1
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Backlight
+    output: backlight_output
+    restore_mode: ALWAYS_ON
+
+display:
+  - platform: tkeyboard_s3_pro
+    id: keys_display
+    model: ST7735 # older units use GC9107
+    dc_pin: GPIO39
+    reset_pin: GPIO38
+    layout: row
+
+globals:
+  - id: press_count
+    type: int[10]
+
+script:
+  # idx: 0-3 = H1-H4, 4 = knob button, 5-9 = E1-E5
+  - id: key_event
+    mode: queued
+    parameters:
+      idx: int
+      pressed: bool
+    then:
+      - lambda: |-
+          using namespace esphome::tkeyboard_s3_pro;
+          static const char *const NAMES[10] = {"H1", "H2", "H3", "H4", "Knopf", "E1", "E2", "E3", "E4", "E5"};
+          static const uint16_t HUES[10] = {0, 40, 80, 120, 200, 160, 200, 240, 280, 320};
+          lv_obj_t *tiles[10] = {id(tile_h1), id(tile_h2), id(tile_h3), id(tile_h4), nullptr,
+                                 id(tile_e1), id(tile_e2), id(tile_e3), id(tile_e4), id(tile_e5)};
+          lv_obj_t *counts[10] = {id(cnt_h1), id(cnt_h2), id(cnt_h3), id(cnt_h4), nullptr,
+                                  id(cnt_e1), id(cnt_e2), id(cnt_e3), id(cnt_e4), id(cnt_e5)};
+          if (pressed)
+            id(press_count)[idx]++;
+          ESP_LOGI("test", "%s %s (%d x)", NAMES[idx], pressed ? "pressed" : "released", id(press_count)[idx]);
+          if (tiles[idx] != nullptr) {
+            if (pressed) lv_obj_add_state(tiles[idx], LV_STATE_PRESSED);
+            else lv_obj_remove_state(tiles[idx], LV_STATE_PRESSED);
+            lv_label_set_text_fmt(counts[idx], "%dx", id(press_count)[idx]);
+          }
+          const Device device = idx < 5 ? DEVICE_HOST : DEVICE_EXT;
+          const uint8_t key = idx < 5 ? idx + 1 : idx - 4;
+          id(keyboard).set_key_led(device, key, pressed ? LED_EFFECT_SOLID : LED_EFFECT_OFF, HUES[idx], 100, 60);
+
+sensor:
+  - platform: rotary_encoder
+    id: knob
+    name: Knob
+    pin_a:
+      number: GPIO4
+      mode: INPUT_PULLUP
+    pin_b:
+      number: GPIO5
+      mode: INPUT_PULLUP
+    on_value:
+      - logger.log:
+          format: "Knob: %.0f"
+          args: [x]
+      - lvgl.label.update:
+          id: knob_lbl
+          text:
+            format: "Knopf: %.0f"
+            args: [x]
+  - platform: template
+    name: Host STM32 firmware
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: return id(keyboard).get_firmware_version(esphome::tkeyboard_s3_pro::DEVICE_HOST);
+  - platform: template
+    name: Ext STM32 firmware
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: return id(keyboard).get_firmware_version(esphome::tkeyboard_s3_pro::DEVICE_EXT);
+
+number:
+  # Tune the I2C timing live; write the working values into your config afterwards
+  - platform: template
+    name: CS delay
+    unit_of_measurement: ms
+    min_value: 0
+    max_value: 50
+    step: 1
+    initial_value: 10
+    optimistic: true
+    entity_category: config
+    set_action:
+      - lambda: id(keyboard).set_cs_delay(x);
+      - lvgl.widget.redraw:
+  - platform: template
+    name: Read delay
+    unit_of_measurement: µs
+    min_value: 0
+    max_value: 20000
+    step: 100
+    initial_value: 0
+    optimistic: true
+    entity_category: config
+    set_action:
+      - lambda: id(keyboard).set_read_delay(x);
+
+button:
+  - platform: template
+    name: Redraw displays
+    on_press:
+      - lvgl.widget.redraw:
+  - platform: template
+    name: LED test 1
+    on_press:
+      - tkeyboard_s3_pro.set_led_mode: {device: host, mode: test_1}
+      - tkeyboard_s3_pro.set_led_mode: {device: ext, mode: test_1}
+  - platform: template
+    name: LED test 2
+    on_press:
+      - tkeyboard_s3_pro.set_led_mode: {device: host, mode: test_2}
+      - tkeyboard_s3_pro.set_led_mode: {device: ext, mode: test_2}
+  - platform: template
+    name: LED free mode
+    on_press:
+      - tkeyboard_s3_pro.set_led_mode: {device: host, mode: free}
+      - tkeyboard_s3_pro.set_led_mode: {device: ext, mode: free}
+  - platform: restart
+    name: Restart
+
+binary_sensor:
+  - platform: tkeyboard_s3_pro
+    name: Extension connected
+    type: connected
+    device: ext
+  - platform: tkeyboard_s3_pro
+    name: Host key 1
+    device: host
+    key: 1
+    on_press:
+      - script.execute: {id: key_event, idx: 0, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 0, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Host key 2
+    device: host
+    key: 2
+    on_press:
+      - script.execute: {id: key_event, idx: 1, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 1, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Host key 3
+    device: host
+    key: 3
+    on_press:
+      - script.execute: {id: key_event, idx: 2, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 2, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Host key 4
+    device: host
+    key: 4
+    on_press:
+      - script.execute: {id: key_event, idx: 3, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 3, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Knob button
+    key: knob
+    on_press:
+      - script.execute: {id: key_event, idx: 4, pressed: true}
+      - lvgl.page.next:
+    on_release:
+      - script.execute: {id: key_event, idx: 4, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Ext key 1
+    device: ext
+    key: 1
+    on_press:
+      - script.execute: {id: key_event, idx: 5, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 5, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Ext key 2
+    device: ext
+    key: 2
+    on_press:
+      - script.execute: {id: key_event, idx: 6, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 6, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Ext key 3
+    device: ext
+    key: 3
+    on_press:
+      - script.execute: {id: key_event, idx: 7, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 7, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Ext key 4
+    device: ext
+    key: 4
+    on_press:
+      - script.execute: {id: key_event, idx: 8, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 8, pressed: false}
+  - platform: tkeyboard_s3_pro
+    name: Ext key 5
+    device: ext
+    key: 5
+    on_press:
+      - script.execute: {id: key_event, idx: 9, pressed: true}
+    on_release:
+      - script.execute: {id: key_event, idx: 9, pressed: false}
+
+lvgl:
+  displays: [keys_display]
+  buffer_size: 25%
+  byte_order: big_endian
+  bg_color: 0x000000
+  text_color: 0xFFFFFF
+  pages:
+    - id: keys_page
+      bg_color: 0x000000
+      scrollable: false
+      widgets:
+        - obj:
+            id: tile_h1
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "H1"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_h1
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+              - label:
+                  id: knob_lbl
+                  align: bottom_mid
+                  y: -6
+                  text: "Knopf: 0"
+                  text_font: montserrat_14
+        - obj:
+            id: tile_h2
+            x: 128
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "H2"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_h2
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+        - obj:
+            id: tile_h3
+            x: 256
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "H3"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_h3
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+        - obj:
+            id: tile_h4
+            x: 384
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "H4"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_h4
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+        - obj:
+            id: tile_e1
+            x: 512
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "E1"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_e1
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+        - obj:
+            id: tile_e2
+            x: 640
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "E2"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_e2
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+        - obj:
+            id: tile_e3
+            x: 768
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "E3"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_e3
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+        - obj:
+            id: tile_e4
+            x: 896
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "E4"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_e4
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+        - obj:
+            id: tile_e5
+            x: 1024
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 2
+            border_color: 0xFFFFFF
+            bg_color: 0x101820
+            scrollable: false
+            pressed:
+              bg_color: 0x2F80ED
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 10
+                  text: "E5"
+                  text_font: montserrat_48
+              - label:
+                  id: cnt_e5
+                  align: center
+                  y: 22
+                  text: "0x"
+                  text_font: montserrat_14
+    - id: colors_page
+      bg_color: 0x000000
+      scrollable: false
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "H1 W", text_color: 0x000000}]}
+        - obj:
+            x: 128
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "H2 W", text_color: 0x000000}]}
+        - obj:
+            x: 256
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "H3 W", text_color: 0x000000}]}
+        - obj:
+            x: 384
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "H4 W", text_color: 0x000000}]}
+        - obj:
+            x: 512
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "E1 W", text_color: 0x000000}]}
+        - obj:
+            x: 640
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "E2 W", text_color: 0x000000}]}
+        - obj:
+            x: 768
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "E3 W", text_color: 0x000000}]}
+        - obj:
+            x: 896
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "E4 W", text_color: 0x000000}]}
+        - obj:
+            x: 1024
+            y: 0
+            width: 128
+            height: 128
+            radius: 0
+            pad_all: 0
+            border_width: 0
+            bg_color: 0x000000
+            scrollable: false
+            widgets:
+              - obj: {x: 0, y: 0, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFF0000, widgets: [label: {align: center, text: "R", text_color: 0x000000}]}
+              - obj: {x: 0, y: 32, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x00FF00, widgets: [label: {align: center, text: "G", text_color: 0x000000}]}
+              - obj: {x: 0, y: 64, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0x0000FF, widgets: [label: {align: center, text: "B", text_color: 0xFFFFFF}]}
+              - obj: {x: 0, y: 96, width: 128, height: 32, radius: 0, border_width: 0, bg_color: 0xFFFFFF, widgets: [label: {align: center, text: "E5 W", text_color: 0x000000}]}

@@ -16,7 +16,7 @@ DEPENDENCIES = ["i2c"]
 MULTI_CONF = False
 
 CONF_TKEYBOARD_S3_PRO_ID = "tkeyboard_s3_pro_id"
-CONF_SLAVE_ADDRESS = "slave_address"
+CONF_EXT_ADDRESS = "ext_address"
 CONF_KEY_POLL_INTERVAL = "key_poll_interval"
 CONF_PRESENCE_INTERVAL = "presence_interval"
 CONF_CONNECT_DELAY = "connect_delay"
@@ -24,8 +24,8 @@ CONF_CS_DELAY = "cs_delay"
 CONF_READ_DELAY = "read_delay"
 CONF_LED_MODE = "led_mode"
 CONF_LED_BRIGHTNESS = "led_brightness"
-CONF_ON_SLAVE_CONNECTED = "on_slave_connected"
-CONF_ON_SLAVE_DISCONNECTED = "on_slave_disconnected"
+CONF_ON_EXT_CONNECTED = "on_ext_connected"
+CONF_ON_EXT_DISCONNECTED = "on_ext_disconnected"
 CONF_LEDS = "leds"
 CONF_HUE = "hue"
 CONF_SATURATION = "saturation"
@@ -74,9 +74,9 @@ HID_SCHEMA = cv.Schema(
 Device = tkeyboard_ns.enum("Device")
 DEVICES = {
     "host": Device.DEVICE_HOST,
-    "slave": Device.DEVICE_SLAVE,
+    "ext": Device.DEVICE_EXT,
 }
-DEVICE_INDEX = {"host": 0, "slave": 1}
+DEVICE_INDEX = {"host": 0, "ext": 1}
 
 LED_MODES = {
     "normal": 0x01,
@@ -91,7 +91,7 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(TKeyboardS3Pro),
-            cv.Optional(CONF_SLAVE_ADDRESS, default=0x02): cv.i2c_address,
+            cv.Optional(CONF_EXT_ADDRESS, default=0x02): cv.i2c_address,
             cv.Optional(
                 CONF_KEY_POLL_INTERVAL, default="20ms"
             ): cv.positive_time_period_milliseconds,
@@ -115,10 +115,10 @@ CONFIG_SCHEMA = (
                 cv.positive_time_period_milliseconds,
                 cv.Range(min=cv.TimePeriod(milliseconds=20)),
             ),
-            cv.Optional(CONF_ON_SLAVE_CONNECTED): automation.validate_automation(
+            cv.Optional(CONF_ON_EXT_CONNECTED): automation.validate_automation(
                 {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ConnectionTrigger)}
             ),
-            cv.Optional(CONF_ON_SLAVE_DISCONNECTED): automation.validate_automation(
+            cv.Optional(CONF_ON_EXT_DISCONNECTED): automation.validate_automation(
                 {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ConnectionTrigger)}
             ),
             cv.Optional(CONF_HID): HID_SCHEMA,
@@ -134,7 +134,7 @@ async def to_code(config):
     await cg.register_component(var, config)
     await i2c.register_i2c_device(var, config)
 
-    cg.add(var.set_slave_address(config[CONF_SLAVE_ADDRESS]))
+    cg.add(var.set_ext_address(config[CONF_EXT_ADDRESS]))
     cg.add(var.set_key_poll_interval(config[CONF_KEY_POLL_INTERVAL]))
     cg.add(var.set_presence_interval(config[CONF_PRESENCE_INTERVAL]))
     cg.add(var.set_connect_delay(config[CONF_CONNECT_DELAY]))
@@ -147,12 +147,12 @@ async def to_code(config):
         cg.add(var.set_led_brightness_on_connect(config[CONF_LED_BRIGHTNESS]))
 
     for conf_key, connected in (
-        (CONF_ON_SLAVE_CONNECTED, True),
-        (CONF_ON_SLAVE_DISCONNECTED, False),
+        (CONF_ON_EXT_CONNECTED, True),
+        (CONF_ON_EXT_DISCONNECTED, False),
     ):
         for conf in config.get(conf_key, []):
             trigger = cg.new_Pvariable(
-                conf[CONF_TRIGGER_ID], var, DEVICES["slave"], connected
+                conf[CONF_TRIGGER_ID], var, DEVICES["ext"], connected
             )
             await automation.build_automation(trigger, [], conf)
 

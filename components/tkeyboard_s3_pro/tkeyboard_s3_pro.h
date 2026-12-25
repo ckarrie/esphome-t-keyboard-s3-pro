@@ -35,7 +35,7 @@ static constexpr uint8_t ALL_PANELS_MASK = 0x1F;
 
 enum Device : uint8_t {
   DEVICE_HOST = 0,
-  DEVICE_SLAVE = 1,
+  DEVICE_EXT = 1,
   DEVICE_COUNT = 2,
 };
 
@@ -69,7 +69,7 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  void set_slave_address(uint8_t address) { this->slave_address_ = address; }
+  void set_ext_address(uint8_t address) { this->ext_address_ = address; }
   void set_key_poll_interval(uint32_t ms) { this->key_poll_interval_ = ms; }
   void set_presence_interval(uint32_t ms) { this->presence_interval_ = ms; }
   void set_connect_delay(uint32_t ms) { this->connect_delay_ = ms; }
@@ -151,7 +151,7 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
     std::array<KeyLed, MAX_PANELS> key_leds{};
   };
 
-  i2c::I2CDevice &dev_(Device device) { return device == DEVICE_HOST ? *this : this->slave_; }
+  i2c::I2CDevice &dev_(Device device) { return device == DEVICE_HOST ? *this : this->ext_; }
   bool probe_(Device device);
   void poll_keys_();
   void check_presence_();
@@ -163,8 +163,8 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
   void enter_key_led_mode_(Device device);
   void update_key_leds_();
 
-  i2c::I2CDevice slave_;
-  uint8_t slave_address_{0x02};
+  i2c::I2CDevice ext_;
+  uint8_t ext_address_{0x02};
   std::array<DeviceState, DEVICE_COUNT> devices_{};
 
   uint32_t key_poll_interval_{20};

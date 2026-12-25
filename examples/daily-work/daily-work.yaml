@@ -1,14 +1,14 @@
-# Daily work console for the LilyGO T-Keyboard-S3-Pro (host + slave)
+# Daily work console for the LilyGO T-Keyboard-S3-Pro (host + extension)
 #
 #   H1 Home Assistant | H2 Tools | H3 Work | H4 Start/Back   <- host: categories (always visible)
-#   S1 .. S5                                                  <- slave: functions of the selected category
+#   E1 .. E5                                                  <- ext: functions of the selected category
 #
-# - Start page: the slave keys show a dashboard (clock, timer, EV, energy, next appointment).
-# - Category key -> its functions appear on the slave keys; pressing the category key again -> start page.
+# - Start page: the extension keys show a dashboard (clock, timer, EV, energy, next appointment).
+# - Category key -> its functions appear on the extension keys; pressing the category key again -> start page.
 # - Some functions open a detail view (EV/wallbox, timer, calculator); the knob changes the highlighted value,
 #   pressing the knob triggers the main action of the view (charge on/off, timer start/pause, "=", start page).
-# - Do not press the knob while powering on: it is also BOOT0 of the host STM32 (same for S5 when plugging in
-#   the slave). If that happened, the keys stop responding until the power is disconnected.
+# - Do not press the knob while powering on: it is also BOOT0 of the host STM32 (same for E5 when plugging in
+#   the extension). If that happened, the keys stop responding until the power is disconnected.
 # - Notifications (e.g. "EV charged") make the LED of the category blink; inside the category the LED of the
 #   function blinks. Opening the function clears the notification.
 #   From Home Assistant: action `esphome.<name>_notify_key` with item: ev | timer | mail | calendar | ...
@@ -125,10 +125,10 @@ tkeyboard_s3_pro:
     id: typer
     keyboard_id: usb_keyboard
     keyboard_layout: de
-  on_slave_connected:
+  on_ext_connected:
     - lvgl.widget.redraw:
     - script.execute: render
-  on_slave_disconnected:
+  on_ext_disconnected:
     - lambda: |-
         id(screen) = menu::START;
         id(view) = menu::VIEW_MENU;
@@ -256,7 +256,7 @@ binary_sensor:
     on_state:
       - script.execute: render
 
-  # --- Keys: 1-4 = host H1..H4, 5-9 = slave S1..S5 ---
+  # --- Keys: 1-4 = host H1..H4, 5-9 = extension E1..E5 ---
   - platform: tkeyboard_s3_pro
     id: key_1
     internal: true
@@ -300,7 +300,7 @@ binary_sensor:
   - platform: tkeyboard_s3_pro
     id: key_5
     internal: true
-    device: slave
+    device: ext
     key: 1
     on_press:
       - script.execute: {id: key_visual, key: 5, pressed: true}
@@ -310,7 +310,7 @@ binary_sensor:
   - platform: tkeyboard_s3_pro
     id: key_6
     internal: true
-    device: slave
+    device: ext
     key: 2
     on_press:
       - script.execute: {id: key_visual, key: 6, pressed: true}
@@ -320,7 +320,7 @@ binary_sensor:
   - platform: tkeyboard_s3_pro
     id: key_7
     internal: true
-    device: slave
+    device: ext
     key: 3
     on_press:
       - script.execute: {id: key_visual, key: 7, pressed: true}
@@ -330,7 +330,7 @@ binary_sensor:
   - platform: tkeyboard_s3_pro
     id: key_8
     internal: true
-    device: slave
+    device: ext
     key: 4
     on_press:
       - script.execute: {id: key_visual, key: 8, pressed: true}
@@ -340,7 +340,7 @@ binary_sensor:
   - platform: tkeyboard_s3_pro
     id: key_9
     internal: true
-    device: slave
+    device: ext
     key: 5
     on_press:
       - script.execute: {id: key_visual, key: 9, pressed: true}
@@ -357,7 +357,7 @@ binary_sensor:
 # --- State ----------------------------------------------------------------------------------------------------------
 
 globals:
-  - id: screen # menu::Screen shown on the slave keys
+  - id: screen # menu::Screen shown on the extension keys
     type: uint8_t
     initial_value: "0"
   - id: view # menu::View
@@ -437,7 +437,7 @@ script:
             return;
           }
 
-          const int slot = key - 5;  // slave S1..S5
+          const int slot = key - 5;  // extension E1..E5
           double &operand = id(calc_op) == 0 ? id(calc_a) : id(calc_b);
           switch (id(view)) {
             case VIEW_MENU: {
@@ -559,9 +559,9 @@ script:
       - lambda: |-
           using namespace menu;
           switch (id(view)) {
-            case VIEW_EV: id(on_key)->execute(7); break;     // S3: start/stop charging
-            case VIEW_TIMER: id(on_key)->execute(6); break;  // S2: start/pause
-            case VIEW_CALC: id(on_key)->execute(7); break;   // S3: "="
+            case VIEW_EV: id(on_key)->execute(7); break;     // E3: start/stop charging
+            case VIEW_TIMER: id(on_key)->execute(6); break;  // E2: start/pause
+            case VIEW_CALC: id(on_key)->execute(7); break;   // E3: "="
             default: id(on_key)->execute(4); break;          // H4: back / start page
           }
 
@@ -573,8 +573,8 @@ script:
     then:
       - lambda: |-
           lv_obj_t *host[4] = {id(host_btn_1), id(host_btn_2), id(host_btn_3), id(host_btn_4)};
-          lv_obj_t *slave[4][5] = {
-              {id(tile_s1), id(tile_s2), id(tile_s3), id(tile_s4), id(tile_s5)},
+          lv_obj_t *ext_keys[4][5] = {
+              {id(tile_e1), id(tile_e2), id(tile_e3), id(tile_e4), id(tile_e5)},
               {id(ev_t1), id(ev_t2), id(ev_t3), id(ev_t4), id(ev_t5)},
               {id(tm_t1), id(tm_t2), id(tm_t3), id(tm_t4), id(tm_t5)},
               {id(calc_t1), id(calc_t2), id(calc_t3), id(calc_t4), id(calc_t5)},
@@ -582,10 +582,10 @@ script:
           if (key <= 4) {
             lv_obj_set_state(host[key - 1], LV_STATE_PRESSED, pressed);
           } else if (pressed) {
-            lv_obj_set_state(slave[id(view)][key - 5], LV_STATE_PRESSED, true);
+            lv_obj_set_state(ext_keys[id(view)][key - 5], LV_STATE_PRESSED, true);
           } else {
             // The view may have changed while the key was held
-            for (auto &row : slave)
+            for (auto &row : ext_keys)
               lv_obj_set_state(row[key - 5], LV_STATE_PRESSED, false);
           }
 
@@ -653,12 +653,12 @@ script:
             return id(notify) & mask & ~bit(NONE);
           };
 
-          // Slave keys
+          // Extension keys
           if (cur_view == VIEW_MENU) {
-            lv_obj_t *tiles[5] = {id(tile_s1), id(tile_s2), id(tile_s3), id(tile_s4), id(tile_s5)};
-            lv_obj_t *icons[5] = {id(ico_s1), id(ico_s2), id(ico_s3), id(ico_s4), id(ico_s5)};
-            lv_obj_t *captions[5] = {id(cap_s1), id(cap_s2), id(cap_s3), id(cap_s4), id(cap_s5)};
-            lv_obj_t *values[5] = {id(val_s1), id(val_s2), id(val_s3), id(val_s4), id(val_s5)};
+            lv_obj_t *tiles[5] = {id(tile_e1), id(tile_e2), id(tile_e3), id(tile_e4), id(tile_e5)};
+            lv_obj_t *icons[5] = {id(ico_e1), id(ico_e2), id(ico_e3), id(ico_e4), id(ico_e5)};
+            lv_obj_t *captions[5] = {id(cap_e1), id(cap_e2), id(cap_e3), id(cap_e4), id(cap_e5)};
+            lv_obj_t *values[5] = {id(val_e1), id(val_e2), id(val_e3), id(val_e4), id(val_e5)};
             for (int i = 0; i < 5; i++) {
               Item item = screen_items(id(screen))[i];
               if (item == NONE) {
@@ -719,7 +719,7 @@ script:
           }
           kb->set_key_led(DEVICE_HOST, 4, LED_EFFECT_OFF);
 
-          // Slave
+          // Extension
           for (int i = 0; i < 5; i++) {
             const uint8_t key = i + 1;
             if (cur_view == VIEW_MENU) {
@@ -728,27 +728,27 @@ script:
                                  : item == BACK_HA ? screen_notify(HA_1)
                                  : id(notify) & bit(item) & ~bit(NONE);
               if (pending != 0) {
-                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_BLINK, info(static_cast<Item>(__builtin_ctz(pending))).hue, 100, 60, 800);
+                kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_BLINK, info(static_cast<Item>(__builtin_ctz(pending))).hue, 100, 60, 800);
               } else if (item == TIMER && id(timer_running)) {
-                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 210, 100, 30, 2000);
+                kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_FADE, 210, 100, 30, 2000);
               } else if (item == TIME_TRACKING && id(tracking_on).state) {
-                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_SOLID, 120, 100, 10);
+                kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_SOLID, 120, 100, 10);
               } else if (item == EV && id(ev_charging).state) {
-                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 120, 100, 30, 3000);
+                kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_FADE, 120, 100, 30, 3000);
               } else {
-                kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_OFF);
+                kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_OFF);
               }
             } else if (cur_view == VIEW_EV) {
-              if (i == 2 && id(ev_charging).state) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 120, 100, 40, 3000);
-              else if (i == 3) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_SOLID, 210, 100, 10);  // knob target
-              else kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_OFF);
+              if (i == 2 && id(ev_charging).state) kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_FADE, 120, 100, 40, 3000);
+              else if (i == 3) kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_SOLID, 210, 100, 10);  // knob target
+              else kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_OFF);
             } else if (cur_view == VIEW_TIMER) {
-              if (i == 0 && id(timer_done)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_BLINK, 0, 100, 80, 500);
-              else if (i == 0 && id(timer_running)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_FADE, 210, 100, 30, 2000);
-              else if (i == 3 && !id(timer_running)) kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_SOLID, 210, 100, 10);
-              else kb->set_key_led(DEVICE_SLAVE, key, LED_EFFECT_OFF);
+              if (i == 0 && id(timer_done)) kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_BLINK, 0, 100, 80, 500);
+              else if (i == 0 && id(timer_running)) kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_FADE, 210, 100, 30, 2000);
+              else if (i == 3 && !id(timer_running)) kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_SOLID, 210, 100, 10);
+              else kb->set_key_led(DEVICE_EXT, key, LED_EFFECT_OFF);
             } else {
-              kb->set_key_led(DEVICE_SLAVE, key, i == 0 ? LED_EFFECT_SOLID : LED_EFFECT_OFF, 210, 100, 10);
+              kb->set_key_led(DEVICE_EXT, key, i == 0 ? LED_EFFECT_SOLID : LED_EFFECT_OFF, 210, 100, 10);
             }
           }
 
@@ -943,25 +943,25 @@ lvgl:
       bg_color: 0x000000
       widgets:
         - button:
-            id: tile_s1
+            id: tile_e1
             x: 516
             y: 4
             width: 120
             height: 120
             widgets:
               - label:
-                  id: ico_s1
+                  id: ico_e1
                   align: top_mid
                   y: 8
                   text_font: mdi_40
                   text: ""
               - label:
-                  id: cap_s1
+                  id: cap_e1
                   align: center
                   y: 12
                   text: ""
               - label:
-                  id: val_s1
+                  id: val_e1
                   align: bottom_mid
                   y: -8
                   text_font: roboto_20
@@ -970,25 +970,25 @@ lvgl:
                   long_mode: dot
                   text_align: center
         - button:
-            id: tile_s2
+            id: tile_e2
             x: 644
             y: 4
             width: 120
             height: 120
             widgets:
               - label:
-                  id: ico_s2
+                  id: ico_e2
                   align: top_mid
                   y: 8
                   text_font: mdi_40
                   text: ""
               - label:
-                  id: cap_s2
+                  id: cap_e2
                   align: center
                   y: 12
                   text: ""
               - label:
-                  id: val_s2
+                  id: val_e2
                   align: bottom_mid
                   y: -8
                   text_font: roboto_20
@@ -997,25 +997,25 @@ lvgl:
                   long_mode: dot
                   text_align: center
         - button:
-            id: tile_s3
+            id: tile_e3
             x: 772
             y: 4
             width: 120
             height: 120
             widgets:
               - label:
-                  id: ico_s3
+                  id: ico_e3
                   align: top_mid
                   y: 8
                   text_font: mdi_40
                   text: ""
               - label:
-                  id: cap_s3
+                  id: cap_e3
                   align: center
                   y: 12
                   text: ""
               - label:
-                  id: val_s3
+                  id: val_e3
                   align: bottom_mid
                   y: -8
                   text_font: roboto_20
@@ -1024,25 +1024,25 @@ lvgl:
                   long_mode: dot
                   text_align: center
         - button:
-            id: tile_s4
+            id: tile_e4
             x: 900
             y: 4
             width: 120
             height: 120
             widgets:
               - label:
-                  id: ico_s4
+                  id: ico_e4
                   align: top_mid
                   y: 8
                   text_font: mdi_40
                   text: ""
               - label:
-                  id: cap_s4
+                  id: cap_e4
                   align: center
                   y: 12
                   text: ""
               - label:
-                  id: val_s4
+                  id: val_e4
                   align: bottom_mid
                   y: -8
                   text_font: roboto_20
@@ -1051,25 +1051,25 @@ lvgl:
                   long_mode: dot
                   text_align: center
         - button:
-            id: tile_s5
+            id: tile_e5
             x: 1028
             y: 4
             width: 120
             height: 120
             widgets:
               - label:
-                  id: ico_s5
+                  id: ico_e5
                   align: top_mid
                   y: 8
                   text_font: mdi_40
                   text: ""
               - label:
-                  id: cap_s5
+                  id: cap_e5
                   align: center
                   y: 12
                   text: ""
               - label:
-                  id: val_s5
+                  id: val_e5
                   align: bottom_mid
                   y: -8
                   text_font: roboto_20

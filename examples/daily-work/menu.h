@@ -37,7 +37,7 @@ enum Item : uint8_t {
   ITEM_COUNT,
 };
 
-// Screens of the 5 slave keys (S1..S5); the host keys H1..H4 always show the categories
+// Screens of the 5 extension keys (E1..E5); the host keys H1..H4 always show the categories
 enum Screen : uint8_t { START = 0, HA_1, HA_2, TOOLS, WORK, SCREEN_COUNT };
 
 // Detail views with their own LVGL page

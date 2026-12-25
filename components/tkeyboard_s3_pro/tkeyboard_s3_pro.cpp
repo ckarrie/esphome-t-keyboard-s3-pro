@@ -8,11 +8,11 @@ namespace esphome::tkeyboard_s3_pro {
 static const char *const TAG = "tkeyboard_s3_pro";
 static constexpr uint8_t MAX_FAILURES = 3;
 
-static const char *device_name(Device device) { return device == DEVICE_HOST ? "host" : "slave"; }
+static const char *device_name(Device device) { return device == DEVICE_HOST ? "host" : "ext"; }
 
 void TKeyboardS3Pro::setup() {
-  this->slave_.set_i2c_bus(this->bus_);
-  this->slave_.set_i2c_address(this->slave_address_);
+  this->ext_.set_i2c_bus(this->bus_);
+  this->ext_.set_i2c_address(this->ext_address_);
 
   for (uint8_t i = 0; i != DEVICE_COUNT; i++) {
     auto device = static_cast<Device>(i);
@@ -40,14 +40,14 @@ void TKeyboardS3Pro::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "T-Keyboard-S3-Pro:\n"
                 "  Host address: 0x%02X (%s, firmware 0x%02X)\n"
-                "  Slave address: 0x%02X (%s, firmware 0x%02X)\n"
+                "  Extension address: 0x%02X (%s, firmware 0x%02X)\n"
                 "  Key poll interval: %" PRIu32 " ms\n"
                 "  Presence interval: %" PRIu32 " ms\n"
                 "  CS delay: %" PRIu32 " ms",
                 this->address_, this->is_connected(DEVICE_HOST) ? "connected" : "missing",
-                this->devices_[DEVICE_HOST].firmware_version, this->slave_address_,
-                this->is_connected(DEVICE_SLAVE) ? "connected" : "missing",
-                this->devices_[DEVICE_SLAVE].firmware_version, this->key_poll_interval_, this->presence_interval_,
+                this->devices_[DEVICE_HOST].firmware_version, this->ext_address_,
+                this->is_connected(DEVICE_EXT) ? "connected" : "missing",
+                this->devices_[DEVICE_EXT].firmware_version, this->key_poll_interval_, this->presence_interval_,
                 this->cs_delay_);
 }
 
@@ -128,7 +128,7 @@ bool TKeyboardS3Pro::set_lcd_cs(Device device, uint8_t mask) {
 }
 
 bool TKeyboardS3Pro::select_panels(Device device, uint8_t mask) {
-  auto other = device == DEVICE_HOST ? DEVICE_SLAVE : DEVICE_HOST;
+  auto other = device == DEVICE_HOST ? DEVICE_EXT : DEVICE_HOST;
   if (this->is_connected(other))
     this->set_lcd_cs(other, 0);
   return this->set_lcd_cs(device, mask);
@@ -332,7 +332,7 @@ void TKeyboardS3Pro::set_connected_(Device device, bool connected) {
   state.first_seen = 0;
   state.cs_known = false;
   state.reg_hue = state.reg_saturation = state.reg_brightness = -1;
-  ESP_LOGI(TAG, "%s module %s", device == DEVICE_HOST ? "Host" : "Slave", connected ? "connected" : "disconnected");
+  ESP_LOGI(TAG, "%s module %s", device == DEVICE_HOST ? "Host" : "Extension", connected ? "connected" : "disconnected");
 
   if (connected) {
     // Unknown chip select state after power-up, start with all panels deselected

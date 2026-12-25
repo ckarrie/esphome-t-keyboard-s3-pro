@@ -1,6 +1,6 @@
-# USB-HID macro keyboard: LilyGO T-Keyboard-S3-Pro host + slave as a PC keyboard (via tinyusb_keyboard).
+# USB-HID macro keyboard: LilyGO T-Keyboard-S3-Pro host + extension as a PC keyboard (via tinyusb_keyboard).
 # Host:  [Play/Pause][Teams mute][Copy][Paste], knob = volume, knob press = mute
-# Slave: [F13][F14][Desktop <][Desktop >][types a text snippet]
+# Ext:   [F13][F14][Desktop <][Desktop >][types a text snippet]
 #
 # USB is used for HID, so logs go to USB_SERIAL_JTAG (or use the API/WiFi logs).
 # Flashing over USB: hold BOOT while plugging in; afterwards use OTA.
@@ -61,7 +61,7 @@ tkeyboard_s3_pro:
     keyboard_id: usb_keyboard
     keyboard_layout: de # layout configured on the PC: us | de
     key_delay: 20ms
-  on_slave_connected:
+  on_ext_connected:
     - lvgl.widget.redraw:
 
 output:
@@ -163,58 +163,58 @@ binary_sensor:
     on_release:
       - lvgl.widget.update: {id: btn_h4, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 1
-    device: slave
+    name: Extension key 1
+    device: ext
     key: 1
     on_press:
-      - lvgl.widget.update: {id: btn_s1, state: {pressed: true}}
+      - lvgl.widget.update: {id: btn_e1, state: {pressed: true}}
       - tinyusb_keyboard.press: {key: 0x68, modifiers: 0}
       - delay: 20ms
       - tinyusb_keyboard.release:
     on_release:
-      - lvgl.widget.update: {id: btn_s1, state: {pressed: false}}
+      - lvgl.widget.update: {id: btn_e1, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 2
-    device: slave
+    name: Extension key 2
+    device: ext
     key: 2
     on_press:
-      - lvgl.widget.update: {id: btn_s2, state: {pressed: true}}
+      - lvgl.widget.update: {id: btn_e2, state: {pressed: true}}
       - tinyusb_keyboard.press: {key: 0x69, modifiers: 0}
       - delay: 20ms
       - tinyusb_keyboard.release:
     on_release:
-      - lvgl.widget.update: {id: btn_s2, state: {pressed: false}}
+      - lvgl.widget.update: {id: btn_e2, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 3
-    device: slave
+    name: Extension key 3
+    device: ext
     key: 3
     on_press:
-      - lvgl.widget.update: {id: btn_s3, state: {pressed: true}}
+      - lvgl.widget.update: {id: btn_e3, state: {pressed: true}}
       - tinyusb_keyboard.press: {key: 0x50, modifiers: 0x09}
       - delay: 20ms
       - tinyusb_keyboard.release:
     on_release:
-      - lvgl.widget.update: {id: btn_s3, state: {pressed: false}}
+      - lvgl.widget.update: {id: btn_e3, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 4
-    device: slave
+    name: Extension key 4
+    device: ext
     key: 4
     on_press:
-      - lvgl.widget.update: {id: btn_s4, state: {pressed: true}}
+      - lvgl.widget.update: {id: btn_e4, state: {pressed: true}}
       - tinyusb_keyboard.press: {key: 0x4F, modifiers: 0x09}
       - delay: 20ms
       - tinyusb_keyboard.release:
     on_release:
-      - lvgl.widget.update: {id: btn_s4, state: {pressed: false}}
+      - lvgl.widget.update: {id: btn_e4, state: {pressed: false}}
   - platform: tkeyboard_s3_pro
-    name: Slave key 5
-    device: slave
+    name: Extension key 5
+    device: ext
     key: 5
     on_press:
-      - lvgl.widget.update: {id: btn_s5, state: {pressed: true}}
+      - lvgl.widget.update: {id: btn_e5, state: {pressed: true}}
       - tkeyboard_s3_pro.type_text: "Viele Grüße\n"
     on_release:
-      - lvgl.widget.update: {id: btn_s5, state: {pressed: false}}
+      - lvgl.widget.update: {id: btn_e5, state: {pressed: false}}
 
 lvgl:
   displays: [keys_display]
@@ -291,7 +291,7 @@ lvgl:
                   text_align: center
                   text: "Paste"
         - button:
-            id: btn_s1
+            id: btn_e1
             x: 516
             y: 4
             width: 120
@@ -302,7 +302,7 @@ lvgl:
                   text_align: center
                   text: "F13"
         - button:
-            id: btn_s2
+            id: btn_e2
             x: 644
             y: 4
             width: 120
@@ -313,7 +313,7 @@ lvgl:
                   text_align: center
                   text: "F14"
         - button:
-            id: btn_s3
+            id: btn_e3
             x: 772
             y: 4
             width: 120
@@ -324,7 +324,7 @@ lvgl:
                   text_align: center
                   text: "Desktop\n<"
         - button:
-            id: btn_s4
+            id: btn_e4
             x: 900
             y: 4
             width: 120
@@ -335,7 +335,7 @@ lvgl:
                   text_align: center
                   text: "Desktop\n>"
         - button:
-            id: btn_s5
+            id: btn_e5
             x: 1028
             y: 4
             width: 120

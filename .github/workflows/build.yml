@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [example.yaml, example-hid.yaml, examples/daily-work/daily-work.yaml]
+        example: [example.yaml, example-hid.yaml, examples/daily-work/daily-work.yaml, examples/hardware-test/hardware-test.yaml]
     steps:
       - uses: actions/checkout@v4
 

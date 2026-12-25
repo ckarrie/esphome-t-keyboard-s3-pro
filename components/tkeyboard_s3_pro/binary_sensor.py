@@ -11,7 +11,7 @@ TYPE_KEY = "key"
 TYPE_CONNECTED = "connected"
 
 # Host key 5 is the push button of the knob (KEY5, shared with BOOT0 of the host STM32)
-SLAVE_KEYS = 5
+EXT_KEYS = 5
 KNOB_KEY = 5
 
 
@@ -42,7 +42,7 @@ CONFIG_SCHEMA = cv.All(
                 TYPE_KEY, TYPE_CONNECTED, lower=True
             ),
             cv.Optional(CONF_DEVICE, default="host"): validate_device,
-            cv.Optional(CONF_KEY): cv.int_range(min=1, max=SLAVE_KEYS),
+            cv.Optional(CONF_KEY): cv.int_range(min=1, max=EXT_KEYS),
         }
     ),
     _validate,

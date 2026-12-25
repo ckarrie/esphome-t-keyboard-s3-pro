@@ -33,7 +33,7 @@ CONF_PANEL_ROTATION = "panel_rotation"
 
 PANEL_SIZE = 128
 HOST_PANELS = 4
-SLAVE_PANELS = 5
+EXT_PANELS = 5
 
 TKeyboardDisplay = tkeyboard_ns.class_(
     "TKeyboardDisplay",
@@ -56,19 +56,19 @@ def _row(device, count, x0, y0):
 
 # Preset arrangements of the 9 panels on the canvas. Adjust with `panels:` if your modules are arranged differently.
 LAYOUTS = {
-    # host and slave side by side: [H1 H2 H3 H4][S1 S2 S3 S4 S5]
+    # host and extension side by side: [H1 H2 H3 H4][E1 E2 E3 E4 E5]
     "row": _row("host", HOST_PANELS, 0, 0)
-    + _row("slave", SLAVE_PANELS, HOST_PANELS * PANEL_SIZE, 0),
-    # slave below the host:  [H1 H2 H3 H4]
-    #                        [S1 S2 S3 S4 S5]
-    "stacked": _row("host", HOST_PANELS, 0, 0) + _row("slave", SLAVE_PANELS, 0, PANEL_SIZE),
+    + _row("ext", EXT_PANELS, HOST_PANELS * PANEL_SIZE, 0),
+    # extension below the host:  [H1 H2 H3 H4]
+    #                            [E1 E2 E3 E4 E5]
+    "stacked": _row("host", HOST_PANELS, 0, 0) + _row("ext", EXT_PANELS, 0, PANEL_SIZE),
     # host only
     "host": _row("host", HOST_PANELS, 0, 0),
 }
 
 
 def _validate_panel(config):
-    limit = HOST_PANELS if config[CONF_DEVICE] == "host" else SLAVE_PANELS
+    limit = HOST_PANELS if config[CONF_DEVICE] == "host" else EXT_PANELS
     if config[CONF_INDEX] > limit:
         raise cv.Invalid(f"The {config[CONF_DEVICE]} module only has {limit} panels")
     return config
@@ -77,8 +77,8 @@ def _validate_panel(config):
 PANEL_SCHEMA = cv.All(
     cv.Schema(
         {
-            cv.Required(CONF_DEVICE): cv.one_of("host", "slave", lower=True),
-            cv.Required(CONF_INDEX): cv.int_range(min=1, max=SLAVE_PANELS),
+            cv.Required(CONF_DEVICE): cv.one_of("host", "ext", lower=True),
+            cv.Required(CONF_INDEX): cv.int_range(min=1, max=EXT_PANELS),
             cv.Required(CONF_X): cv.int_range(min=0, max=4096),
             cv.Required(CONF_Y): cv.int_range(min=0, max=4096),
         }

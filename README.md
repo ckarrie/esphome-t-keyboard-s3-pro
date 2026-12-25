@@ -1,14 +1,21 @@
 # ESPHome für LilyGO T-Keyboard-S3-Pro
 
-[ESPHome](https://esphome.io)-External-Component für das [LilyGO T-Keyboard-S3-Pro](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro). Unterstützt das Host-Modul (ESP32-S3, 4 Tasten mit Display, Drehgeber mit Drucktaster) und das optionale Slave-Modul (STM32G030, 5 Tasten mit Display). Die Komponente stellt bereit:
+[ESPHome](https://esphome.io)-External-Component für das [LilyGO T-Keyboard-S3-Pro](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro). Unterstützt das Host-Modul (ESP32-S3, 4 Tasten mit Display, Drehgeber mit Drucktaster) und das optionale Erweiterungsmodul (in der Konfiguration `ext`; STM32G030, 5 Tasten E1–E5 mit Display). Die Komponente stellt bereit:
 
-- **Display für [LVGL](https://esphome.io/components/lvgl/)**: alle 128×128-Displays von Host und Slave als *eine* virtuelle Fläche. Die Anordnung ist frei wählbar, z. B. eine Reihe oder zwei Reihen übereinander.
-- **Hot-Plug des Slaves**: An- und Abstecken wird erkannt. Die Displays werden neu initialisiert, und ein Trigger erlaubt ein LVGL-Neuzeichnen.
-- **Tasten** als `binary_sensor`, dazu ein `connected`-Sensor für den Slave.
+- **Display für [LVGL](https://esphome.io/components/lvgl/)**: alle 128×128-Displays von Host und Erweiterungsmodul als *eine* virtuelle Fläche. Die Anordnung ist frei wählbar, z. B. eine Reihe oder zwei Reihen übereinander.
+- **Hot-Plug des Erweiterungsmoduls**: An- und Abstecken wird erkannt. Die Displays werden neu initialisiert, und ein Trigger erlaubt ein LVGL-Neuzeichnen.
+- **Tasten** als `binary_sensor`, dazu ein `connected`-Sensor für das Erweiterungsmodul.
 - **Tasten-LEDs**: pro Taste Farbe mit Effekt (an, blinken, pulsieren) als Rückmeldung, z. B. bei Home-Assistant-Ereignissen.
 - **USB-HID (Makro-Tastatur)**: zusammen mit ESPHomes `tinyusb_keyboard` Shortcuts, Medientasten und mit `type_text` ganze Texte senden, inklusive deutschem Layout mit Umlauten.
 
 > ⚠️ **Status: experimentell.** Der Code kompiliert, wurde aber noch **nicht auf echter Hardware getestet**. Das I²C-Protokoll der STM32-Firmware ist nicht offiziell dokumentiert. Es wurde aus den [LilyGO-Beispielen](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro/tree/arduino-esp32-libs_V2.0.14/examples) nachgebaut. Rückmeldungen und PRs sind willkommen.
+
+## Bezeichnungen
+
+| Modul | Konfiguration | Tasten | Hinweis |
+|---|---|---|---|
+| Host-Modul (ESP32-S3 + STM32) | `device: host` | H1–H4, Knopf (`key: knob`) | läuft auch allein |
+| Erweiterungsmodul (STM32G030) | `device: ext` | E1–E5 | per Hot-Plug an- und absteckbar |
 
 ## Wie die Hardware funktioniert
 
@@ -17,13 +24,13 @@
 ESP32-S3 ───────────────┬──────────────────────────────┐
    │                    │                              │
    │ I²C (SDA 42,       ▼                              ▼
-   │      SCL 2)   Host-Displays 1–4             Slave-Displays 1–5
+   │      SCL 2)   Host-Displays 1–4             Ext-Displays 1–5
    ├──► STM32 Host  (0x01): CS der Host-Displays, Tasten, LEDs
-   └──► STM32 Slave (0x02): CS der Slave-Displays, Tasten, LEDs
+   └──► STM32 Ext   (0x02): CS der Ext-Displays, Tasten, LEDs
 ```
 
 - **Drehgeber:** Drehen läuft direkt an den ESP32 (GPIO4/GPIO5, `rotary_encoder`). Der **Drucktaster des Knopfs** hängt dagegen am Host-STM32 als `KEY5`. Du liest ihn wie eine Taste: `key: knob` (= Host-Taste 5).
-- ⚠️ **KEY5 ist zugleich BOOT0 des STM32** (Pin `PA14-BOOT0`, 10 kΩ Pull-up; den internen Pull-up setzt die STM32-Firmware). Hältst du den Knopf beim Einschalten gedrückt, startet der **Host-STM32** in seinen ROM-Bootloader. Dann reagieren Tasten, LEDs und Displays nicht mehr, bis du den Strom trennst. Auf dem Slave gilt dasselbe für **S5** (ebenfalls KEY5): beim Anstecken nicht drücken. Der ESP32 ist nicht betroffen, sein BOOT-Taster ist GPIO0. Die Komponente meldet einen nicht antwortenden Host im Log mit diesem Hinweis.
+- ⚠️ **KEY5 ist zugleich BOOT0 des STM32** (Pin `PA14-BOOT0`, 10 kΩ Pull-up; den internen Pull-up setzt die STM32-Firmware). Hältst du den Knopf beim Einschalten gedrückt, startet der **Host-STM32** in seinen ROM-Bootloader. Dann reagieren Tasten, LEDs und Displays nicht mehr, bis du den Strom trennst. Auf dem Erweiterungsmodul gilt dasselbe für **E5** (ebenfalls KEY5): beim Anstecken nicht drücken. Der ESP32 ist nicht betroffen, sein BOOT-Taster ist GPIO0. Die Komponente meldet einen nicht antwortenden Host im Log mit diesem Hinweis.
 - **LEDs:** 14 WS2812C pro Modul, 2 je Taste: Taste 1 = LED 0+1, Taste 2 = 3+4, Taste 3 = 6+7, Taste 4 = 9+10, Taste 5 = 12+13 (laut STM32-Firmware). Die LEDs 2, 5, 8 und 11 liegen zwischen den Tasten.
 
 - Alle Displays hängen am **selben SPI-Bus**. Welches Display Daten annimmt, legt der zuständige STM32 über seine Chip-Select-Leitungen fest (I²C-Register `0x01`).
@@ -42,6 +49,7 @@ Vollständige, in CI kompilierte Konfigurationen:
 
 - [`example.yaml`](example.yaml): LVGL-Kacheln, Drehgeber, LEDs, Hot-Plug
 - [`example-hid.yaml`](example-hid.yaml): USB-Makro-Tastatur mit Medientasten, Shortcuts, F13/F14, Textbaustein und Lautstärke per Drehgeber
+- [`examples/hardware-test/`](examples/hardware-test/): **Erster Test auf echter Hardware**, ohne USB-HID (USB bleibt frei für Flashen und Logs), siehe [unten](#erster-hardware-test)
 - [`examples/daily-work/`](examples/daily-work/): Bedienpult für den Arbeitsalltag mit Kategorien (Home Assistant, Tools, Work), Unteransichten (E-Auto, Timer, Rechner), Werte per Drehgeber und Benachrichtigungen per LED, siehe [unten](#beispiel-arbeitsalltag-menü-mit-kategorien)
 
 Das Minimum:
@@ -69,7 +77,7 @@ spi:
 
 tkeyboard_s3_pro:
   id: keyboard
-  on_slave_connected:
+  on_ext_connected:
     - lvgl.widget.redraw:
 
 display:
@@ -88,6 +96,36 @@ lvgl:
 
 Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst du die Standard-Komponenten `ledc` + `light` bzw. `rotary_encoder` (siehe [`example.yaml`](example.yaml)).
 
+## Erster Hardware-Test
+
+[`examples/hardware-test/hardware-test.yaml`](examples/hardware-test/hardware-test.yaml) prüft alle Funktionen ohne USB-HID. Der USB-C-Port bleibt dadurch frei für Flashen und Logs (`logger.hardware_uart: USB_SERIAL_JTAG`).
+
+1. `secrets.yaml` mit `wifi_ssid` und `wifi_password` neben die YAML legen. WLAN ist optional, ohne erreichbares WLAN öffnet das Gerät einen Hotspot.
+2. Host und Erweiterungsmodul zusammenstecken. Dabei weder den Knopf noch E5 drücken (BOOT0 der STM32).
+3. Per USB flashen und Logs ansehen:
+
+   ```bash
+   esphome run examples/hardware-test/hardware-test.yaml   # flashen + Logs
+   esphome logs examples/hardware-test/hardware-test.yaml  # nur Logs
+   ```
+
+   Startet das Flashen nicht, weil z. B. die Werks-Firmware den USB-Port als HID-Tastatur belegt, bringst du den ESP32 einmalig von Hand in den Download-Modus. Laut LilyGO hältst du dazu die „BOOT-0“-Taste beim Anstecken gedrückt. Danach klappt das Flashen automatisch.
+
+**Was du prüfst:**
+
+| Test | Erwartet | Wenn nicht |
+|---|---|---|
+| Log nach dem Start (`dump_config`) | Host `0x01` und Ext `0x02` „connected“, Firmware-Versionen | Host fehlt: Strom trennen, Knopf beim Einschalten nicht drücken. Ext fehlt: neu anstecken, E5 nicht drücken |
+| Seite „keys“: jedes Display zeigt H1–H4 bzw. E1–E5 mit weißem 2-px-Rahmen | Reihenfolge passt, Rahmen auf allen vier Seiten sichtbar | Reihenfolge falsch: `panels:` anpassen. Rahmen fehlt an einer Seite: Offsets bzw. `model` prüfen |
+| Taste drücken | Kachel wird blau, Zähler steigt, die LEDs der Taste leuchten, Log `E3 pressed (1 x)` | Keine Reaktion: `Read delay` erhöhen (siehe unten) |
+| Knopf drehen | Wert auf H1 und im Log | Richtung falsch: `pin_a`/`pin_b` tauschen |
+| Knopf drücken | Wechsel auf Seite „colors“ | – |
+| Seite „colors“: Streifen R, G, B, W | Rot oben, dann Grün, Blau, Weiß | Rot und Blau vertauscht: `color_order: RGB`. Farben invertiert: `invert_colors: false`. Alles schwarz/weiß/Rauschen: `model: GC9107` |
+| Erweiterungsmodul abziehen und wieder anstecken | Log „disconnected“/„connected“, die Displays zeigen wieder ihren Inhalt | Log und `Extension connected`-Sensor prüfen |
+| Buttons „LED test 1/2“ | LED-Testmuster der STM32-Firmware | – |
+
+**Live-Tuning** (Home Assistant oder Webserver auf Port 80): Mit `CS delay` (Standard 10 ms) und `Read delay` (Standard 0 µs) stellst du das I²C-Timing ein, ohne neu zu flashen. Bildfehler oder Inhalte auf dem falschen Display: `CS delay` erhöhen. Bleibt das Bild sauber, kannst du ihn senken; das macht das Neuzeichnen schneller. Die funktionierenden Werte trägst du danach in deine Konfiguration ein (`cs_delay`, `read_delay`). Über Rückmeldungen dazu freue ich mich (Issue).
+
 ## Konfiguration
 
 ### Hub `tkeyboard_s3_pro`
@@ -95,17 +133,17 @@ Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst d
 | Option | Standard | Beschreibung |
 |---|---|---|
 | `address` | `0x01` | I²C-Adresse des Host-STM32 |
-| `slave_address` | `0x02` | I²C-Adresse des Slave-STM32 |
+| `ext_address` | `0x02` | I²C-Adresse des STM32 im Erweiterungsmodul |
 | `key_poll_interval` | `20ms` | Abfrageintervall der Tasten |
 | `presence_interval` | `500ms` | Intervall der Präsenzprüfung (Hot-Plug) |
-| `connect_delay` | `300ms` | So lange muss ein angesteckter Slave stabil antworten, bevor er verwendet wird (Entprellen des Steckers) |
+| `connect_delay` | `300ms` | So lange muss ein angestecktes Erweiterungsmodul stabil antworten, bevor er verwendet wird (Entprellen des Steckers) |
 | `cs_delay` | `10ms` | Wartezeit nach einem CS-Wechsel. Kleiner = schneller; falls Bildfehler auftreten, wieder erhöhen |
 | `read_delay` | `0us` | Wartezeit zwischen Register-Schreiben und -Lesen (manche LilyGO-Beispiele nutzen 20 ms) |
 | `led_mode` | – | Beim Verbinden setzen: `normal`, `free`, `test_1`, `test_2` |
 | `led_brightness` | – | LED-Helligkeit (0–100), die beim Verbinden gesetzt wird |
 | `led_update_interval` | `50ms` | Takt der Tasten-LED-Effekte (`set_key_led`) |
-| `on_slave_connected` | – | Automation, wenn der Slave angesteckt wurde. Seine Displays sind dann bereits initialisiert (schwarz) |
-| `on_slave_disconnected` | – | Automation, wenn der Slave abgezogen wurde |
+| `on_ext_connected` | – | Automation, wenn das Erweiterungsmodul angesteckt wurde. Seine Displays sind dann bereits initialisiert (schwarz) |
+| `on_ext_disconnected` | – | Automation, wenn das Erweiterungsmodul abgezogen wurde |
 | `hid` | – | USB-HID-Textausgabe: `keyboard_id`, `keyboard_layout` (`us`/`de`), `key_delay` (Standard `20ms`). Siehe [USB-HID](#usb-hid-makro-tastatur) |
 
 ### Display `platform: tkeyboard_s3_pro`
@@ -127,19 +165,19 @@ Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst d
 
 | `layout` | Anordnung | Fläche |
 |---|---|---|
-| `row` | `[H1 H2 H3 H4][S1 S2 S3 S4 S5]` | 1152×128 |
-| `stacked` | `[H1 H2 H3 H4]` über `[S1 S2 S3 S4 S5]` | 640×256 |
-| `host` | `[H1 H2 H3 H4]` (ohne Slave) | 512×128 |
+| `row` | `[H1 H2 H3 H4][E1 E2 E3 E4 E5]` | 1152×128 |
+| `stacked` | `[H1 H2 H3 H4]` über `[E1 E2 E3 E4 E5]` | 640×256 |
+| `host` | `[H1 H2 H3 H4]` (ohne Erweiterungsmodul) | 512×128 |
 
-Eigene Anordnung, z. B. Slave links vom Host:
+Eigene Anordnung, z. B. Erweiterungsmodul links vom Host:
 
 ```yaml
     panels:
-      - {device: slave, index: 1, x: 0,    y: 0}
-      - {device: slave, index: 2, x: 128,  y: 0}
-      - {device: slave, index: 3, x: 256,  y: 0}
-      - {device: slave, index: 4, x: 384,  y: 0}
-      - {device: slave, index: 5, x: 512,  y: 0}
+      - {device: ext, index: 1, x: 0,    y: 0}
+      - {device: ext, index: 2, x: 128,  y: 0}
+      - {device: ext, index: 3, x: 256,  y: 0}
+      - {device: ext, index: 4, x: 384,  y: 0}
+      - {device: ext, index: 5, x: 512,  y: 0}
       - {device: host,  index: 1, x: 640,  y: 0}
       - {device: host,  index: 2, x: 768,  y: 0}
       - {device: host,  index: 3, x: 896,  y: 0}
@@ -154,29 +192,29 @@ Index 1 ist das Display, dessen CS/Taste auf Bit 4 liegt (bei LilyGO „Screen 1
 binary_sensor:
   - platform: tkeyboard_s3_pro
     name: Host key 1
-    device: host     # host (Tasten 1–4, 5 = Knopf) | slave (Tasten 1–5)
+    device: host     # host (Tasten 1–4, 5 = Knopf) | ext (Tasten 1–5)
     key: 1
   - platform: tkeyboard_s3_pro
     name: Knob button
     key: knob        # Drucktaster des Drehgebers = Host-Taste 5 (KEY5/BOOT0)
   - platform: tkeyboard_s3_pro
-    name: Slave connected
+    name: Extension connected
     type: connected
-    device: slave
+    device: ext
 ```
 
-Beim Abziehen des Slaves gehen seine Tasten auf `OFF`.
+Beim Abziehen des Erweiterungsmoduls gehen seine Tasten auf `OFF`.
 
 ### LED-Aktionen
 
 ```yaml
 - tkeyboard_s3_pro.set_led_mode:
-    device: host      # host | slave
+    device: host      # host | ext
     mode: normal      # normal | free | test_1 | test_2
 
 # Pro Taste mit Effekt (schaltet das Modul automatisch in den Free Mode)
 - tkeyboard_s3_pro.set_key_led:
-    device: slave
+    device: ext
     key: 3            # 1–5 (Host-Taste 5 = LEDs am Knopf)
     effect: blink     # off | solid | blink | fade, templatable
     hue: 0            # 0–360: 0 rot, 30 orange, 120 grün, 210 blau
@@ -186,7 +224,7 @@ Beim Abziehen des Slaves gehen seine Tasten auf `OFF`.
 
 # Roh: beliebige LEDs gleichzeitig in einer Farbe (Free Mode)
 - tkeyboard_s3_pro.set_leds:
-    device: slave
+    device: ext
     hue: 200
     saturation: 100
     brightness: 50
@@ -194,31 +232,31 @@ Beim Abziehen des Slaves gehen seine Tasten auf `OFF`.
     clear: true       # übrige LEDs ausschalten
 ```
 
-Aus Lambdas: `id(keyboard).set_key_led(DEVICE_SLAVE, 3, LED_EFFECT_FADE, 120, 100, 40, 3000);` (Namespace `esphome::tkeyboard_s3_pro`).
+Aus Lambdas: `id(keyboard).set_key_led(DEVICE_EXT, 3, LED_EFFECT_FADE, 120, 100, 40, 3000);` (Namespace `esphome::tkeyboard_s3_pro`).
 
 Die Effekte berechnet der Hub alle `led_update_interval` und schickt nur Änderungen. Das ist wichtig: Der STM32 arbeitet I²C-Befehle aus einer Warteschlange mit max. 100 Einträgen ab, und zu viele LED-Befehle würden die Display-Umschaltung verzögern. Bei `normal`/`test_*` per `set_led_mode` übernimmt wieder der STM32 die LEDs (in `normal` leuchtet die gedrückte Taste kurz).
 
-## Hot-Plug: An- und Abstecken des Slaves
+## Hot-Plug: An- und Abstecken des Erweiterungsmoduls
 
-0. **S5 beim Anstecken nicht drücken** (KEY5 = BOOT0 des Slave-STM32, siehe oben).
-1. Der Hub prüft alle `presence_interval`, ob der Slave per I²C antwortet. Schlägt das Lesen der Tasten mehrfach fehl, gilt der Slave sofort als getrennt.
-2. **Abstecken:** Slave-Displays werden beim Zeichnen übersprungen, seine Tasten gehen auf `OFF`, und `on_slave_disconnected` wird ausgelöst.
-3. **Anstecken:** Nach `connect_delay` werden alle Slave-Displays per Software-Reset neu initialisiert und schwarz gefüllt. Danach wird `on_slave_connected` ausgelöst. LVGL weiß nichts vom neuen Display, deshalb sorgt `lvgl.widget.redraw:` dafür, dass alles neu gezeichnet wird.
+0. **E5 beim Anstecken nicht drücken** (KEY5 = BOOT0 des STM32 im Erweiterungsmodul, siehe oben).
+1. Der Hub prüft alle `presence_interval`, ob das Erweiterungsmodul per I²C antwortet. Schlägt das Lesen der Tasten mehrfach fehl, gilt es sofort als getrennt.
+2. **Abstecken:** Seine Displays werden beim Zeichnen übersprungen, seine Tasten gehen auf `OFF`, und `on_ext_disconnected` wird ausgelöst.
+3. **Anstecken:** Nach `connect_delay` werden alle Displays des Erweiterungsmoduls per Software-Reset neu initialisiert und schwarz gefüllt. Danach wird `on_ext_connected` ausgelöst. LVGL weiß nichts vom neuen Display, deshalb sorgt `lvgl.widget.redraw:` dafür, dass alles neu gezeichnet wird.
 
 Je nach Zustand kannst du auch andere LVGL-Seiten zeigen:
 
 ```yaml
 tkeyboard_s3_pro:
-  on_slave_connected:
+  on_ext_connected:
     - lvgl.page.show: page_9_keys
     - lvgl.widget.redraw:
-  on_slave_disconnected:
+  on_ext_disconnected:
     - lvgl.page.show: page_4_keys
 ```
 
 ## Ausrichtung / Layout zur Laufzeit wechseln
 
-Ein Register, das die Lage des Slaves (horizontal/vertikal) meldet, gibt es in LilyGOs öffentlichem Code nicht. Zur Laufzeit lassen sich aber Anordnung und Drehung ändern, z. B. über einen Schalter in Home Assistant:
+Ein Register, das die Lage des Erweiterungsmoduls (horizontal/vertikal) meldet, gibt es in LilyGOs öffentlichem Code nicht. Zur Laufzeit lassen sich aber Anordnung und Drehung ändern, z. B. über einen Schalter in Home Assistant:
 
 ```yaml
 select:
@@ -231,7 +269,7 @@ select:
           using namespace esphome::tkeyboard_s3_pro;
           bool stacked = x == "stacked";
           for (uint8_t i = 1; i <= 5; i++)
-            id(keys_display).set_panel_position(DEVICE_SLAVE, i,
+            id(keys_display).set_panel_position(DEVICE_EXT, i,
                 stacked ? (i - 1) * 128 : 512 + (i - 1) * 128, stacked ? 128 : 0);
       - lvgl.widget.redraw:
 ```
@@ -272,7 +310,7 @@ binary_sensor:
       - delay: 20ms
       - tinyusb_keyboard.release:
   - platform: tkeyboard_s3_pro
-    device: slave
+    device: ext
     key: 5
     on_press:
       - tkeyboard_s3_pro.type_text: "Viele Grüße\n"
@@ -297,14 +335,14 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 
 ## Beispiel: Arbeitsalltag (Menü mit Kategorien)
 
-[`examples/daily-work/`](examples/daily-work/) ist ein vollständiges Bedienpult für Host + Slave:
+[`examples/daily-work/`](examples/daily-work/) ist ein vollständiges Bedienpult für Host + Erweiterungsmodul:
 
 ```
- Host (immer sichtbar)                         Slave (Inhalt der gewählten Kategorie)
-[H1 Home Assistant][H2 Tools][H3 Work][H4 Start/Zurück]   [S1][S2][S3][S4][S5]
+ Host (immer sichtbar)                         Erweiterung (Inhalt der gewählten Kategorie)
+[H1 Home Assistant][H2 Tools][H3 Work][H4 Start/Zurück]   [E1][E2][E3][E4][E5]
 ```
 
-| Ansicht | S1 | S2 | S3 | S4 | S5 |
+| Ansicht | E1 | E2 | E3 | E4 | E5 |
 |---|---|---|---|---|---|
 | Start (nach dem Boot) | Uhrzeit | Timer | E-Auto | Energie | nächster Termin |
 | Home Assistant 1/2 | Kameras | Automation | E-Auto › | Energie | Mehr › |
@@ -314,17 +352,17 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 
 **Bedienung**
 
-- **Kategorie wählen:** H1–H3. Die Funktionen erscheinen auf S1–S5, die aktive Kategorie leuchtet dezent blau. Ein zweiter Druck oder H4 führt zurück zur Startseite. Taschenrechner = **H2, dann S2**.
+- **Kategorie wählen:** H1–H3. Die Funktionen erscheinen auf E1–E5, die aktive Kategorie leuchtet dezent blau. Ein zweiter Druck oder H4 führt zurück zur Startseite. Taschenrechner = **H2, dann E2**.
 - **Kacheln zeigen Live-Werte** (Uhrzeit, Akkustand, PV-Leistung, ungelesene Mails, Termin, an/aus). Ein Druck schaltet oder öffnet die Funktion.
-- **Unteransichten** (mit ›) belegen S1–S5 neu, H4 führt zurück:
+- **Unteransichten** (mit ›) belegen E1–E5 neu, H4 führt zurück:
   - **E-Auto:** Akku (Ring), Leistung, Laden starten/stoppen, **Ladestrom per Drehgeber**, PV-Überschussladen.
   - **Timer:** Restzeit, Start/Pause, Reset, **Minuten per Drehgeber** bzw. +5, Fokus-25-Preset.
-  - **Rechner:** **Zahl per Drehgeber**, S2 Operator (+ − × ÷), S3 „=“, S4 Löschen, S5 Schrittweite (±1/10/100/0,1).
+  - **Rechner:** **Zahl per Drehgeber**, E2 Operator (+ − × ÷), E3 „=“, E4 Löschen, E5 Schrittweite (±1/10/100/0,1).
 - **Knopf drücken** = Hauptaktion der Ansicht (Laden an/aus, Timer Start/Pause, „=“, sonst Startseite). Die Taste, deren Wert der Drehgeber ändert, leuchtet blau.
 
 **Benachrichtigungen per LED**
 
-Ist z. B. das E-Auto fertig geladen, **blinkt H1** (Home Assistant). Nach dem Druck auf H1 **blinkt S3** (E-Auto). Öffnest du die Funktion, ist die Meldung quittiert. Liegt die Funktion auf der zweiten HA-Seite, blinkt „Mehr ›“. Laufende Dinge pulsieren: der Timer, ein ladendes Auto. Eine aktive Zeiterfassung leuchtet grün. Der abgelaufene Timer blinkt rot.
+Ist z. B. das E-Auto fertig geladen, **blinkt H1** (Home Assistant). Nach dem Druck auf H1 **blinkt E3** (E-Auto). Öffnest du die Funktion, ist die Meldung quittiert. Liegt die Funktion auf der zweiten HA-Seite, blinkt „Mehr ›“. Laufende Dinge pulsieren: der Timer, ein ladendes Auto. Eine aktive Zeiterfassung leuchtet grün. Der abgelaufene Timer blinkt rot.
 
 Benachrichtigungen kommen aus drei Quellen: aus HA-Entitäten im YAML (`ev_charged`, neue Mails), vom Timer oder aus beliebigen HA-Automationen über die Aktion `notify_key`:
 
@@ -361,7 +399,15 @@ automation:
 7. **Zeiterfassung mit Projekten:** Projekt per Drehgeber wählen, Start/Stopp schreibt in ein HA-`input_select` / `counter` oder per Webhook in Toggl/Clockify.
 8. **Quittieren per Knopf:** Ein langer Knopfdruck quittiert alle Benachrichtigungen. Die LED der zuletzt gemeldeten Taste blinkt dann einmal grün.
 9. **Bildschirmschoner/Nachtmodus:** Nach X Minuten ohne Tastendruck Displays dimmen (`light.turn_on backlight`), LEDs aus. Nachts nur Meldungen zeigen.
-10. **Host-only-Modus:** Ohne Slave (`on_slave_disconnected`) zeigt H1–H3 direkt die wichtigsten Funktionen, die Navigation wechselt auf den Drehgeber.
+10. **Host-only-Modus:** Ohne Erweiterungsmodul (`on_ext_disconnected`) zeigt H1–H3 direkt die wichtigsten Funktionen, die Navigation wechselt auf den Drehgeber.
+11. **Mehrfach-Tippen statt Kategorien:** Eine Taste zeigt einen Task (z. B. „VS Code“) mit seinen Unterfunktionen. Jeder weitere Druck hebt die nächste hervor, nach kurzer Pause wird sie ausgeführt. Das geht mit `on_multi_click` oder einem Zähler plus `delay`.
+12. **Listen per Drehgeber:** Termine, ungelesene Mails oder To-dos erscheinen als Liste über mehrere Displays. Der Drehgeber scrollt, ein Knopfdruck öffnet bzw. hakt ab.
+13. **PC-Monitor:** CPU, RAM, GPU-Temperatur und laufendes Meeting kommen per HASS.Agent auf eine Taste. Bei hoher Last pulsiert sie orange.
+14. **Kamera bei Klingeln:** Ein Snapshot der Türkamera erscheint verkleinert auf einem Display (`online_image`). Ein Druck öffnet die Tür oder schaltet die Gegensprechanlage stumm.
+15. **Verbrauchswarnung:** Übersteigt der Netzbezug einen Schwellwert, blinkt „Energie“. Ein Druck zeigt die größten Verbraucher.
+16. **Quick-Notes:** Ein Druck legt eine Notiz in einer HA-To-do-Liste an (Text per Drehgeber aus Vorlagen wählen). Nützlich für „Später anrufen“ oder „Einkaufen: Milch“.
+17. **Feierabend-Taste:** Zeiterfassung stoppen, PC sperren (mit USB-HID), Licht im Büro aus, Status „abwesend“ – alles mit einem Druck.
+18. **Tageszusammenfassung:** Morgens zeigen die Erweiterungstasten nacheinander Wetter, ersten Termin, Pendelzeit und Müllabfuhr; danach geht es auf die normale Startseite.
 
 ## Ideen und Anwendungsfälle
 
@@ -376,7 +422,7 @@ automation:
 7. **Sicherheitszentrale:** Alarmanlage scharf/unscharf, Fenster- und Türstatus, Kamera-Snapshot beim Klingeln. Das Garagentor braucht einen Doppeldruck als Bestätigung.
 8. **Küchen- und Pomodoro-Timer-Hub:** Mehrere parallele Timer, jeder mit einem Display als Fortschrittsring. Zeit per Drehgeber einstellen, bei Ablauf blinkt die LED.
 9. **Familien- und Agenda-Board:** Müllabfuhr, nächste Termine, Wetter, ÖPNV-Abfahrten. Aufgaben per Taste in HA-To-do-Listen abhaken.
-10. **Modulares Bedienpult:** Der Host läuft allein mit 4 Funktionen. Steckst du den Slave an, erscheint automatisch eine erweiterte Seite mit 9 Tasten (`on_slave_connected` + `lvgl.page.show`).
+10. **Modulares Bedienpult:** Der Host läuft allein mit 4 Funktionen. Steckst du das Erweiterungsmodul an, erscheint automatisch eine erweiterte Seite mit 9 Tasten (`on_ext_connected` + `lvgl.page.show`).
 
 ### Als USB-Makro-Tastatur (HID)
 
@@ -385,7 +431,7 @@ automation:
 3. **Kontextabhängiges Pad:** Ein PC-Agent wie HASS.Agent oder IoTLink meldet das aktive Fenster an Home Assistant. Daraufhin wechseln die LVGL-Seite und die Tastenbelegung.
 4. **Profile per Drehgeber:** Durch Profile wie VS Code, Teams, OBS oder Photoshop blättern; die Displays zeigen die passenden Icons.
 5. **Teams/Zoom-Mute** per Strg+Umschalt+M (Teams) bzw. Alt+A (Zoom), dazu eine rote LED, solange du stummgeschaltet bist (Status über HA).
-6. **Fenster-Management:** Auf dem Slave liegen Win+Pfeil, Strg+Win+Links/Rechts (virtuelle Desktops) und Win+Tab.
+6. **Fenster-Management:** Auf dem Erweiterungsmodul liegen Win+Pfeil, Strg+Win+Links/Rechts (virtuelle Desktops) und Win+Tab.
 7. **Hybrid-Belegung:** Mit PC senden die Tasten HID-Befehle, ohne PC lösen sie Home-Assistant-Aktionen aus (Bedingung `tinyusb.is_mounted`).
 8. **Auto-Lock:** Verlässt du laut Home Assistant das Haus, sendet das Gerät Win+L an den PC.
 9. **Lock-Status:** Caps-, Num- und Scroll-Lock des PCs als Icon oder LED-Farbe (`binary_sensor` von `tinyusb_keyboard`).
