@@ -103,6 +103,8 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
   void set_key_led(Device device, uint8_t key, LedEffect effect, uint16_t hue = 0, uint8_t saturation = 100,
                    uint8_t brightness = 50, uint16_t period_ms = 1000);
   void clear_key_leds(Device device);
+  // Sends pending key LED changes now, e.g. before a blocking action delays the next loop
+  void flush_key_leds() { this->update_key_leds_(); }
   void set_led_update_interval(uint32_t ms) { this->led_update_interval_ = ms; }
 
   /// Called before user automations, used by the display to re-initialise panels.

@@ -92,7 +92,7 @@ static const uint8_t GC9107_INIT[] = {
 
 // Column/row offsets as in pin_config.h: {col_offset_1, row_offset_1, col_offset_2, row_offset_2}
 static const uint8_t MODEL_OFFSETS[2][4] = {
-    {2, 3, 2, 3},  // ST7735
+    {2, 1, 2, 3},  // ST7735
     {2, 1, 0, 0},  // GC9107
 };
 
