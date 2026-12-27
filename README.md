@@ -50,6 +50,7 @@ Vollständige, in CI kompilierte Konfigurationen:
 - [`example.yaml`](example.yaml): LVGL-Kacheln, Drehgeber, LEDs, Hot-Plug
 - [`example-hid.yaml`](example-hid.yaml): USB-Makro-Tastatur mit Medientasten, Shortcuts, F13/F14, Textbaustein und Lautstärke per Drehgeber
 - [`examples/hardware-test/`](examples/hardware-test/): **Erster Test auf echter Hardware**, ohne USB-HID (USB bleibt frei für Flashen und Logs), siehe [unten](#erster-hardware-test)
+- [`examples/vlc-http/vlc-http.yaml`](examples/vlc-http/vlc-http.yaml): VLC-Lautstärke und Playlist per HTTP, ohne USB-HID (siehe [Einrichtung](#beispiel-vlc-per-http-steuern))
 - [`examples/daily-work/`](examples/daily-work/): Bedienpult für den Arbeitsalltag mit Kategorien (Home Assistant, Tools, Work), Unteransichten (E-Auto, Timer, Rechner), Werte per Drehgeber und Benachrichtigungen per LED, siehe [unten](#beispiel-arbeitsalltag-menü-mit-kategorien)
 
 Das Minimum:
@@ -332,6 +333,61 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 - **Timing:** Drücken und Loslassen in derselben Aktionsliste brauchen ein `delay: 20ms` dazwischen, sonst kann der Tastendruck verloren gehen. `type_text` reiht die Tasten in eine Warteschlange ein und arbeitet sie im Abstand von `key_delay` ab. Die Aktion kehrt sofort zurück, nachfolgende Aktionen warten also nicht, bis alles getippt ist.
 - **USB-Port:** TinyUSB belegt den USB-OTG-Port. Logs gehen dann über `USB_SERIAL_JTAG` oder WLAN. Beide teilen sich beim S3 aber den USB-PHY und die einzige Buchse. Ob serielle Logs neben HID ankommen, ist noch nicht auf Hardware geprüft; im Zweifel die Logs per WLAN/API lesen. Zum Flashen per Kabel das Gerät mit gedrückter BOOT-Taste anstecken. Danach geht es per OTA.
 - `tinyusb_keyboard` und `usb_cdc_acm` schließen sich gegenseitig aus. Eine Maus wird nicht unterstützt.
+
+## Beispiel: VLC per HTTP steuern
+
+Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Befehle direkt an VLC auf dem Laptop. USB dient nur für Strom, Flashen und Logs. Erweiterungsmodul, Home Assistant und USB-HID sind nicht nötig.
+
+- Drehregler im Uhrzeigersinn / gegen den Uhrzeigersinn: **VLC-Lautstärke** um ca. 5 Prozentpunkte erhöhen / senken.
+- **H1**: aktueller Titel (oder Dateiname) mit verstrichener Zeit, plus Gesamtdauer, falls VLC eine meldet (bei Streams ohne Zeitangabe zählt die Tastatur die Wiedergabezeit selbst ab Titelwechsel bzw. Start). Die Anzeige aktualisiert sich auch bei Änderungen direkt in VLC. Lange Titel werden gekürzt.
+- **H2**: vorheriger Titel. **H3**: nächster Titel. **H4**: Wiedergabe stoppen oder aus dem Stopp-Zustand starten. Das Symbol auf H4 folgt dem VLC-Status.
+- **Playlist-Auswahl:** Ein Druck auf **H1** lädt die VLC-Playlist und zeigt fünf Einträge pro Seite auf H1; der laufende Eintrag ist vorausgewählt und grün. H1 und der Drehregler leuchten dabei orange. Drehen wählt einen Eintrag (am Ende geht es vorn weiter), **H2/H3** blättern eine Seite zurück/vor, ein **Druck auf den Drehregler** startet den Eintrag. Ein weiterer Druck auf H1 oder 30 Sekunden ohne Bedienung schließen die Liste. Auch große Playlists (getestet mit ~2500 Einträgen / 600 kB JSON) werden blockweise gelesen und kompakt im PSRAM abgelegt ([`vlc_playlist.h`](examples/vlc-http/vlc_playlist.h)). Titel und Einträge nutzen Montserrat mit lateinischem Zeichensatz, Umlaute und Akzente werden also angezeigt.
+- Unter `http://t-keyboard-vlc.local/` lassen sich die **Displayhelligkeit** und die **gedimmte Helligkeit** einstellen; beide Werte bleiben nach einem Neustart erhalten. Nach zehn Minuten im Stopp-Zustand geht die Hintergrundbeleuchtung aus. Ein Druck auf eine Host-Taste oder den Drehregler weckt sie mit der letzten Helligkeit, ohne dabei einen VLC-Befehl zu senden.
+- Nach einer Minute ohne Tastendruck oder Drehbewegung sinkt die Hintergrundbeleuchtung auf „Helligkeit gedimmt“ (Standard 25 % der eingestellten, wahrgenommenen Helligkeit). Die nächste Bedienung stellt die eingestellte Helligkeit wieder her.
+- Die Tasten-LEDs zeigen den Status: H1 grün bei Wiedergabe, gelb bei Pause; H2/H3 leuchten gedimmt cyan, solange VLC erreichbar ist, und blitzen beim Drücken hell auf; H4 leuchtet passend zum Symbol grün oder korallrot. Der Drehregler leuchtet beim Drehen oder Drücken kurz warmweiß. Bei ausgeschalteter Hintergrundbeleuchtung bleiben die LEDs aus.
+
+1. In VLC **Werkzeuge → Einstellungen → Einstellungen anzeigen: Alle** öffnen. Unter **Interface → Hauptinterfaces** das **Web**-Interface aktivieren. Unter **Hauptinterfaces → Lua → Lua-HTTP** ein eigenes Passwort setzen. Speichern, VLC vollständig neu starten und mindestens zwei Titel in die Playlist laden.
+2. Im Browser auf dem Laptop `http://127.0.0.1:8080/requests/status.json` öffnen. Im Anmeldedialog:
+   - **Benutzername:** Feld leer lassen. Du brauchst weder ein VLC-Konto noch deinen Laptop-Benutzernamen.
+   - **Passwort:** Das in Schritt 1 gesetzte Lua-HTTP-Passwort eingeben.
+
+   Wenn der Browser JSON anzeigt, läuft die Schnittstelle. Laptop und Tastatur müssen im selben erreichbaren LAN sein. Falls die Firewall den Zugriff blockiert, TCP-Port 8080 nur für die Tastatur oder das vertrauenswürdige lokale Netz freigeben.
+3. In `examples/vlc-http/secrets.yaml` folgende Werte eintragen und die Beispiele ersetzen. `vlc_base_url` ist die **LAN-Adresse des Laptops**, ohne abschließenden Schrägstrich – nicht `localhost`.
+
+   ```yaml
+   wifi_ssid: "Mein WLAN"
+   wifi_password: "Mein WLAN-Passwort"
+   vlc_base_url: "http://192.168.1.50:8080"
+   vlc_authorization: "Basic HIER_BASE64_EINTRAGEN"
+   ota_password: "ein-langes-zufälliges-Passwort"
+   ```
+
+   `ota_password` schützt Firmware-Updates über WLAN; ein beliebiges langes Zufallspasswort genügt, z. B. aus `openssl rand -base64 24`.
+
+   Für die letzte Zeile in Bash den folgenden Block ausführen, das VLC-Passwort verdeckt eingeben und die gesamte ausgegebene Zeile als Wert für `vlc_authorization` verwenden. Der Doppelpunkt vor dem Passwort steht für den leeren Benutzernamen (`:Passwort`):
+
+   ```bash
+   read -r -s -p 'VLC-Passwort: ' vlc_password
+   printf '\nBasic '
+   printf ':%s' "$vlc_password" | base64 | tr -d '\n'
+   printf '\n'
+   unset vlc_password
+   ```
+
+   **Nur im vertrauenswürdigen LAN verwenden.** Base64 verschlüsselt das Passwort nicht; HTTP überträgt es unverschlüsselt. Port 8080 nicht ins Internet weiterleiten. Die Secrets-Datei nicht einchecken oder teilen.
+4. Tastatur per USB anschließen, dann flashen und die Logs geöffnet lassen:
+
+   ```bash
+   esphome run examples/vlc-http/vlc-http.yaml
+   ```
+
+   Nach dem ersten USB-Flash sind weitere Updates per WLAN möglich, ohne Kabel:
+
+   ```bash
+   esphome run examples/vlc-http/vlc-http.yaml --device t-keyboard-vlc.local
+   ```
+
+   VLC kann im Hintergrund laufen. Zum Testen einen Titel starten, am Knopf drehen, mit H3 und H2 den Titel wechseln und mit H4 stoppen. `HTTP 401` weist auf fehlende oder falsche Zugangsdaten hin; bei einem Verbindungsfehler LAN-Adresse, Firewall und Web-Interface prüfen.
 
 ## Beispiel: Arbeitsalltag (Menü mit Kategorien)
 

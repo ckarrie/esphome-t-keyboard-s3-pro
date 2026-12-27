@@ -1,0 +1,719 @@
+# VLC HTTP remote: turn the knob for volume, press H2/H3/H4 for previous/next/start or stop.
+# H1 shows the current title; pressing H1 opens the playlist, the knob selects and its push starts an entry.
+# No extension, USB-HID or Home Assistant is required.
+
+substitutions:
+  vlc_base_url: !secret vlc_base_url
+
+esphome:
+  name: t-keyboard-vlc
+  friendly_name: T-Keyboard VLC Remote
+  includes:
+    - vlc_playlist.h
+
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source: github://ckarrie/esphome-t-keyboard-s3-pro
+    components: [tkeyboard_s3_pro]
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+web_server:
+  port: 80
+  local: true
+
+http_request:
+  timeout: 1s
+  follow_redirects: false
+
+i2c:
+  sda: GPIO42
+  scl: GPIO2
+  frequency: 1MHz
+  scan: false
+
+spi:
+  clk_pin: GPIO41
+  mosi_pin: GPIO40
+
+tkeyboard_s3_pro:
+  id: keyboard
+  cs_delay: 20ms
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin:
+      number: GPIO1
+      inverted: true
+  - platform: template
+    id: backlight_output
+    type: float
+    write_action:
+      - output.set_level:
+          id: backlight_pwm
+          # The dim level is perceived brightness, so convert it with the light's gamma curve.
+          level: !lambda |-
+            if (!id(display_dimmed))
+              return state;
+            return state * powf(id(dim_level).state / 100.0f, id(backlight).get_gamma_correct());
+
+number:
+  - platform: template
+    id: dim_level
+    name: Helligkeit gedimmt
+    icon: mdi:brightness-4
+    unit_of_measurement: "%"
+    min_value: 5
+    max_value: 100
+    step: 5
+    initial_value: 25
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: |-
+          if (!id(display_dimmed))
+            return;
+          float level;
+          id(backlight).current_values_as_brightness(&level);
+          id(backlight_output).set_level(level);
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Displayhelligkeit
+    output: backlight_output
+    restore_mode: RESTORE_AND_ON
+    on_turn_on:
+      - script.execute: display_activity
+      - script.execute: refresh_leds
+      - if:
+          condition:
+            lambda: 'return id(vlc_stopped);'
+          then:
+            - script.execute: display_sleep
+    on_turn_off:
+      - script.stop: display_activity
+      - script.stop: navigation_feedback
+      - script.stop: knob_feedback
+      - script.execute: picker_close
+      - lambda: |-
+          id(knob_led_active) = false;
+          id(nav_flash_count) = {0, 0};
+          id(keyboard).clear_key_leds(esphome::tkeyboard_s3_pro::DEVICE_HOST);
+
+globals:
+  - id: vlc_stopped
+    type: bool
+    initial_value: 'false'
+  - id: playback_state
+    type: std::string
+  - id: display_dimmed
+    type: bool
+    initial_value: 'false'
+  - id: knob_led_active
+    type: bool
+    initial_value: 'false'
+  - id: picker_active
+    type: bool
+    initial_value: 'false'
+  - id: picker_loaded
+    type: bool
+    initial_value: 'false'
+  - id: picker_index
+    type: int
+    initial_value: '0'
+  # Pending press flashes for H2/H3; counters keep rapid repeat presses bright until the last one ends.
+  - id: nav_flash_count
+    type: std::array<uint8_t, 2>
+    initial_value: '{0, 0}'
+
+display:
+  - platform: tkeyboard_s3_pro
+    id: keys_display
+    model: ST7735 # older units use GC9107
+    data_rate: 4MHz
+    dc_pin: GPIO39
+    reset_pin: GPIO38
+    layout: host
+
+# Montserrat like the built-in LVGL fonts, but with Latin glyphs (umlauts, accents) for titles and playlist entries
+font:
+  - file: "gfonts://Montserrat@500"
+    id: text_14
+    size: 14
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Montserrat@500"
+    id: text_22
+    size: 22
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+
+lvgl:
+  displays: [keys_display]
+  buffer_size: 25%
+  byte_order: big_endian
+  bg_color: 0x000000
+  text_color: 0xFFFFFF
+  widgets:
+    - label:
+        id: host_title
+        x: 8
+        y: 24
+        width: 112
+        height: 70
+        long_mode: dot
+        text_font: text_22
+        text_align: center
+        text: "VLC: ..."
+    - label:
+        id: playback_time
+        x: 4
+        y: 99
+        width: 120
+        text_font: text_14
+        text_color: 0xABC4D2
+        text_align: center
+        text: ""
+    # Playlist picker on H1, drawn over title and time while open
+    - obj:
+        id: picker_list
+        x: 0
+        y: 0
+        width: 128
+        height: 128
+        pad_all: 0
+        radius: 0
+        border_width: 0
+        bg_color: 0x000000
+        bg_opa: COVER
+        scrollbar_mode: "OFF"
+        hidden: true
+        widgets:
+        - label:
+            id: picker_row_0
+            x: 2
+            y: 4
+            width: 124
+            height: 22
+            pad_left: 4
+            pad_right: 4
+            pad_top: 2
+            radius: 4
+            long_mode: dot
+            text_font: text_14
+            text: ""
+        - label:
+            id: picker_row_1
+            x: 2
+            y: 28
+            width: 124
+            height: 22
+            pad_left: 4
+            pad_right: 4
+            pad_top: 2
+            radius: 4
+            long_mode: dot
+            text_font: text_14
+            text: ""
+        - label:
+            id: picker_row_2
+            x: 2
+            y: 52
+            width: 124
+            height: 22
+            pad_left: 4
+            pad_right: 4
+            pad_top: 2
+            radius: 4
+            long_mode: dot
+            text_font: text_14
+            text: ""
+        - label:
+            id: picker_row_3
+            x: 2
+            y: 76
+            width: 124
+            height: 22
+            pad_left: 4
+            pad_right: 4
+            pad_top: 2
+            radius: 4
+            long_mode: dot
+            text_font: text_14
+            text: ""
+        - label:
+            id: picker_row_4
+            x: 2
+            y: 100
+            width: 124
+            height: 22
+            pad_left: 4
+            pad_right: 4
+            pad_top: 2
+            radius: 4
+            long_mode: dot
+            text_font: text_14
+            text: ""
+    - label:
+        x: 168
+        y: 43
+        width: 48
+        text_font: montserrat_48
+        transform_scale: 1.9
+        transform_pivot_x: 50%
+        transform_pivot_y: 50%
+        text_color: 0x68D9FF
+        text_align: center
+        text: "\uF048" # LV_SYMBOL_PREV
+    - label:
+        x: 296
+        y: 43
+        width: 48
+        text_font: montserrat_48
+        transform_scale: 1.9
+        transform_pivot_x: 50%
+        transform_pivot_y: 50%
+        text_color: 0x68D9FF
+        text_align: center
+        text: "\uF051" # LV_SYMBOL_NEXT
+    - label:
+        id: playback_icon
+        x: 424
+        y: 43
+        width: 48
+        text_font: montserrat_48
+        transform_scale: 1.9
+        transform_pivot_x: 50%
+        transform_pivot_y: 50%
+        text_color: 0xFF806D
+        text_align: center
+        text: "\uF04D" # LV_SYMBOL_STOP
+
+interval:
+  - interval: 2s
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              - not:
+                  script.is_running: vlc_command
+          then:
+            - script.execute: {id: vlc_command, query: ""}
+
+script:
+  - id: display_activity
+    mode: restart
+    then:
+      - lambda: |-
+          if (id(display_dimmed)) {
+            id(display_dimmed) = false;
+            float level;
+            id(backlight).current_values_as_brightness(&level);
+            id(backlight_output).set_level(level);
+          }
+      - delay: 1min
+      - lambda: |-
+          id(display_dimmed) = true;
+          float level;
+          id(backlight).current_values_as_brightness(&level);
+          id(backlight_output).set_level(level);
+  - id: refresh_leds
+    then:
+      - lambda: |-
+          using namespace esphome::tkeyboard_s3_pro;
+          const bool lit = id(backlight).remote_values.is_on();
+          const auto &state = id(playback_state);
+          auto led = [&](uint8_t key, bool active, uint16_t hue, uint8_t saturation, uint8_t brightness) {
+            id(keyboard).set_key_led(DEVICE_HOST, key, lit && active ? LED_EFFECT_SOLID : LED_EFFECT_OFF,
+                                     hue, saturation, brightness);
+          };
+          const bool picker = id(picker_active);
+          if (picker)
+            led(1, true, 28, 100, 70);
+          else
+            led(1, state == "playing" || state == "paused", state == "paused" ? 48 : 145, 100, 12);
+          for (uint8_t key = 2; key <= 3; key++) {
+            const bool flash = id(nav_flash_count)[key - 2] > 0;
+            led(key, flash || !state.empty(), 195, 100, flash ? 45 : 12);
+          }
+          led(4, !state.empty(), id(vlc_stopped) ? 145 : 12, 90, 12);
+          if (id(knob_led_active))
+            led(5, true, 42, 30, 40);
+          else
+            led(5, picker, 28, 100, 70);
+          id(keyboard).flush_key_leds();
+  - id: knob_feedback
+    mode: restart
+    then:
+      - lambda: 'id(knob_led_active) = true;'
+      - script.execute: refresh_leds
+      - delay: 200ms
+      - lambda: 'id(knob_led_active) = false;'
+      - script.execute: refresh_leds
+  - id: navigation_feedback
+    mode: parallel
+    max_runs: 4
+    parameters:
+      key: int
+    then:
+      - lambda: 'id(nav_flash_count)[key - 2]++;'
+      - script.execute: refresh_leds
+      - delay: 200ms
+      - lambda: |-
+          auto &count = id(nav_flash_count)[key - 2];
+          if (count > 0) count--;
+      - script.execute: refresh_leds
+  - id: picker_render
+    then:
+      - lambda: |-
+          lv_obj_t *rows[] = {id(picker_row_0), id(picker_row_1), id(picker_row_2), id(picker_row_3),
+                              id(picker_row_4)};
+          const auto &list = vlc_playlist::playlist();
+          const int first = id(picker_index) / 5 * 5;
+          for (int i = 0; i < 5; i++) {
+            const int index = first + i;
+            const bool selected = index == id(picker_index);
+            const char *text = "";
+            if (index < (int) list.size())
+              text = *list.name(index) ? list.name(index) : "(ohne Name)";
+            lv_label_set_text(rows[i], text);
+            uint32_t color = index == list.current() ? 0x66E096 : 0xFFFFFF;
+            if (selected)
+              color = 0x000000;
+            lv_obj_set_style_text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
+            lv_obj_set_style_bg_color(rows[i], lv_color_hex(0xFF8800), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+          }
+  - id: picker_message
+    parameters:
+      text: string
+    then:
+      - lambda: |-
+          lv_obj_t *rows[] = {id(picker_row_0), id(picker_row_1), id(picker_row_2), id(picker_row_3),
+                              id(picker_row_4)};
+          for (int i = 0; i < 5; i++) {
+            lv_label_set_text(rows[i], i == 2 ? text.c_str() : "");
+            lv_obj_set_style_text_color(rows[i], lv_color_hex(0xABC4D2), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(rows[i], LV_OPA_TRANSP, LV_PART_MAIN);
+          }
+  - id: picker_open
+    mode: single
+    then:
+      - lambda: |-
+          id(picker_active) = true;
+          id(picker_loaded) = false;
+          lv_obj_clear_flag(id(picker_list), LV_OBJ_FLAG_HIDDEN);
+      - script.execute: {id: picker_message, text: "Lade Playlist ..."}
+      - script.execute: refresh_leds
+      - script.execute: picker_timeout
+      # Draw the loading message before the download blocks the main loop
+      - delay: 50ms
+      - http_request.get:
+          url: ${vlc_base_url}/requests/playlist.json
+          request_headers:
+            Authorization: !secret vlc_authorization
+          capture_response: false
+          timeout: 5s
+          on_response:
+            then:
+              - lambda: |-
+                  if (!id(picker_active))
+                    return;
+                  if (response->status_code != 200) {
+                    ESP_LOGW("vlc_remote", "VLC playlist returned HTTP %d", response->status_code);
+                    id(picker_message).execute("Fehler HTTP " + std::to_string(response->status_code));
+                    id(picker_fail).execute();
+                    return;
+                  }
+                  const uint32_t start = millis();
+                  const bool complete = vlc_playlist::playlist().load(response.get());
+                  ESP_LOGI("vlc_remote", "Playlist: %u entries in %u ms%s", (unsigned) vlc_playlist::playlist().size(),
+                           (unsigned) (millis() - start), complete ? "" : " (incomplete)");
+                  if (vlc_playlist::playlist().size() == 0) {
+                    id(picker_message).execute(complete ? "Playlist leer" : "Playlist-Fehler");
+                    id(picker_fail).execute();
+                    return;
+                  }
+                  id(picker_loaded) = true;
+                  id(picker_index) = std::max(0, vlc_playlist::playlist().current());
+                  id(picker_render).execute();
+          on_error:
+            then:
+              - script.execute: {id: picker_message, text: "VLC nicht erreichbar"}
+              - script.execute: picker_fail
+  - id: picker_move
+    parameters:
+      delta: int
+    then:
+      - script.execute: display_activity
+      - script.execute: picker_timeout
+      - lambda: |-
+          const int count = vlc_playlist::playlist().size();
+          if (!id(picker_loaded) || count == 0)
+            return;
+          id(picker_index) = ((id(picker_index) + delta) % count + count) % count;
+          id(picker_render).execute();
+  - id: picker_close
+    then:
+      - script.stop: picker_timeout
+      - script.stop: picker_fail
+      - lambda: |-
+          id(picker_active) = false;
+          id(picker_loaded) = false;
+          lv_obj_add_flag(id(picker_list), LV_OBJ_FLAG_HIDDEN);
+      - script.execute: refresh_leds
+  - id: picker_timeout
+    mode: restart
+    then:
+      - delay: 30s
+      - script.execute: picker_close
+  - id: picker_fail
+    mode: restart
+    then:
+      - delay: 3s
+      - script.execute: picker_close
+  - id: display_sleep
+    mode: restart
+    then:
+      - delay: 10min
+      - light.turn_off: backlight
+  - id: host_key
+    parameters:
+      command: string
+      key: int
+    then:
+      - if:
+          condition:
+            light.is_off: backlight
+          then:
+            - light.turn_on: backlight
+          else:
+            - script.execute: display_activity
+            - if:
+                condition:
+                  lambda: 'return key == 2 || key == 3;'
+                then:
+                  - script.execute: {id: navigation_feedback, key: !lambda 'return key;'}
+            - if:
+                condition:
+                  lambda: 'return !command.empty();'
+                then:
+                  - script.execute: {id: vlc_command, query: !lambda 'return command;'}
+  - id: vlc_command
+    mode: queued
+    max_runs: 8
+    parameters:
+      query: string
+    then:
+      - http_request.get:
+          url: !lambda |-
+            std::string url = "${vlc_base_url}/requests/status.json";
+            if (!query.empty())
+              url += "?command=" + query;
+            return url;
+          request_headers:
+            Authorization: !secret vlc_authorization
+          capture_response: true
+          max_response_buffer_size: 16kB
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code != 200) {
+                    ESP_LOGW("vlc_remote", "VLC command %s returned HTTP %d", query.c_str(), response->status_code);
+                    return;
+                  }
+                  json::parse_json(body, [](JsonObject root) {
+                    const char *state = root["state"].as<const char *>();
+                    if (state == nullptr) {
+                      ESP_LOGW("vlc_remote", "VLC status is missing the playback state");
+                      return false;
+                    }
+                    const bool stopped = strcmp(state, "stopped") == 0;
+                    if (stopped != id(vlc_stopped)) {
+                      id(vlc_stopped) = stopped;
+                      lv_label_set_text(id(playback_icon), stopped ? LV_SYMBOL_PLAY : LV_SYMBOL_STOP);
+                      lv_obj_set_style_text_color(id(playback_icon), lv_color_hex(stopped ? 0x66E096 : 0xFF806D),
+                                                  LV_PART_MAIN);
+                      if (stopped && id(backlight).remote_values.is_on())
+                        id(display_sleep).execute();
+                      else
+                        id(display_sleep).stop();
+                    }
+                    if (id(playback_state) != state) {
+                      id(playback_state) = state;
+                      id(refresh_leds).execute();
+                    }
+                    JsonObjectConst meta = root["information"]["category"]["meta"].as<JsonObjectConst>();
+                    const char *title = meta["title"].as<const char *>();
+                    if (title == nullptr || *title == '\0')
+                      title = meta["filename"].as<const char *>();
+                    if (stopped)
+                      title = "Keine Wiedergabe";
+                    else if (title == nullptr || *title == '\0')
+                      title = "Unbekannter Titel";
+                    static std::string displayed_title;
+                    const bool title_changed = displayed_title != title;
+                    if (title_changed) {
+                      displayed_title = title;
+                      lv_label_set_text(id(host_title), title);
+                    }
+                    // Live streams report time and length as 0, so count their playing time locally.
+                    static uint32_t local_elapsed_ms = 0;
+                    static uint32_t last_poll_ms = millis();
+                    const uint32_t now = millis();
+                    if (stopped || title_changed)
+                      local_elapsed_ms = 0;
+                    else if (strcmp(state, "playing") == 0)
+                      local_elapsed_ms += now - last_poll_ms;
+                    last_poll_ms = now;
+                    char timing[32]{};
+                    int elapsed = root["time"] | 0;
+                    const int duration = root["length"] | 0;
+                    if (elapsed <= 0 && duration <= 0)
+                      elapsed = local_elapsed_ms / 1000;
+                    auto format_time = [](char *out, size_t size, int seconds) {
+                      if (seconds >= 3600)
+                        snprintf(out, size, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+                      else
+                        snprintf(out, size, "%d:%02d", seconds / 60, seconds % 60);
+                    };
+                    if (!stopped && elapsed >= 0) {
+                      format_time(timing, sizeof(timing), elapsed);
+                      if (duration > 0) {
+                        char total[12];
+                        format_time(total, sizeof(total), duration);
+                        strncat(timing, " / ", sizeof(timing) - strlen(timing) - 1);
+                        strncat(timing, total, sizeof(timing) - strlen(timing) - 1);
+                      }
+                    }
+                    if (strcmp(lv_label_get_text(id(playback_time)), timing) != 0)
+                      lv_label_set_text(id(playback_time), timing);
+                    return true;
+                  });
+          on_error:
+            then:
+              - logger.log:
+                  level: WARN
+                  tag: vlc_remote
+                  format: "Cannot reach VLC: check Wi-Fi, the laptop address and the VLC web interface"
+
+sensor:
+  - platform: rotary_encoder
+    id: volume_knob
+    pin_a:
+      number: GPIO4
+      mode: INPUT_PULLUP
+    pin_b:
+      number: GPIO5
+      mode: INPUT_PULLUP
+    on_clockwise:
+      - if:
+          condition:
+            lambda: 'return id(picker_active);'
+          then:
+            - script.execute: {id: picker_move, delta: 1}
+          else:
+            - script.execute: {id: host_key, key: 5, command: "volume&val=%2B13"}
+      - script.execute: knob_feedback
+    on_anticlockwise:
+      - if:
+          condition:
+            lambda: 'return id(picker_active);'
+          then:
+            - script.execute: {id: picker_move, delta: -1}
+          else:
+            - script.execute: {id: host_key, key: 5, command: "volume&val=-13"}
+      - script.execute: knob_feedback
+
+binary_sensor:
+  - platform: tkeyboard_s3_pro
+    id: display_wake
+    device: host
+    key: 1
+    on_press:
+      - if:
+          condition:
+            light.is_off: backlight
+          then:
+            - script.execute: {id: host_key, key: 1, command: ""}
+          else:
+            - script.execute: display_activity
+            - if:
+                condition:
+                  lambda: 'return id(picker_active);'
+                then:
+                  - script.execute: picker_close
+                else:
+                  - script.execute: picker_open
+  - platform: tkeyboard_s3_pro
+    id: knob_wake
+    key: knob
+    on_press:
+      - if:
+          condition:
+            lambda: 'return id(picker_active) && id(picker_loaded);'
+          then:
+            - script.execute: display_activity
+            - script.execute:
+                id: vlc_command
+                query: !lambda 'return "pl_play&id=" + std::to_string(vlc_playlist::playlist().id(id(picker_index)));'
+            - script.execute: picker_close
+          else:
+            - script.execute: {id: host_key, key: 5, command: ""}
+      - script.execute: knob_feedback
+  - platform: tkeyboard_s3_pro
+    id: vlc_previous
+    device: host
+    key: 2
+    on_press:
+      - if:
+          condition:
+            lambda: 'return id(picker_active);'
+          then:
+            - script.execute: {id: navigation_feedback, key: 2}
+            - script.execute: {id: picker_move, delta: -5}
+          else:
+            - script.execute: {id: host_key, key: 2, command: "pl_previous"}
+  - platform: tkeyboard_s3_pro
+    id: vlc_next
+    device: host
+    key: 3
+    on_press:
+      - if:
+          condition:
+            lambda: 'return id(picker_active);'
+          then:
+            - script.execute: {id: navigation_feedback, key: 3}
+            - script.execute: {id: picker_move, delta: 5}
+          else:
+            - script.execute: {id: host_key, key: 3, command: "pl_next"}
+  - platform: tkeyboard_s3_pro
+    id: vlc_play_stop
+    device: host
+    key: 4
+    on_press:
+      - script.execute:
+          id: host_key
+          key: 4
+          command: !lambda 'return id(vlc_stopped) ? "pl_play" : "pl_stop";'

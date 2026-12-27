@@ -11,7 +11,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [example.yaml, example-hid.yaml, examples/daily-work/daily-work.yaml, examples/hardware-test/hardware-test.yaml]
+        example:
+          - example.yaml
+          - example-hid.yaml
+          - examples/daily-work/daily-work.yaml
+          - examples/hardware-test/hardware-test.yaml
+          - examples/vlc-http/vlc-http.yaml
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +46,9 @@ jobs:
           CONFIG=".esphome-ci/$(basename '${{ matrix.example }}')"
           sed -i "s#- source: github://ckarrie/esphome-t-keyboard-s3-pro#- source: {type: local, path: $GITHUB_WORKSPACE/components}#" "$CONFIG"
           printf 'wifi_ssid: "ci"\nwifi_password: "ci-password"\n' > .esphome-ci/secrets.yaml
+          if [ "$CONFIG" = ".esphome-ci/vlc-http.yaml" ]; then
+            printf 'vlc_base_url: "http://192.0.2.1:8080"\nvlc_authorization: "Basic OmNp"\nota_password: "ci"\n' >> .esphome-ci/secrets.yaml
+          fi
           echo "CONFIG=$CONFIG" >> "$GITHUB_ENV"
 
       - name: Validate config
