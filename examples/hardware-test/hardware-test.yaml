@@ -50,7 +50,7 @@ web_server:
 i2c:
   sda: GPIO42
   scl: GPIO2
-  frequency: 400kHz
+  frequency: 1MHz
   scan: false
 
 spi:
@@ -60,6 +60,7 @@ spi:
 tkeyboard_s3_pro:
   id: keyboard
   led_mode: free
+  cs_delay: 20ms
   on_ext_connected:
     - logger.log: "Extension module connected"
     - lvgl.widget.redraw:
@@ -69,7 +70,9 @@ tkeyboard_s3_pro:
 output:
   - platform: ledc
     id: backlight_output
-    pin: GPIO1
+    pin:
+      number: GPIO1
+      inverted: true
 
 light:
   - platform: monochromatic
@@ -82,6 +85,7 @@ display:
   - platform: tkeyboard_s3_pro
     id: keys_display
     model: ST7735 # older units use GC9107
+    data_rate: 4MHz
     dc_pin: GPIO39
     reset_pin: GPIO38
     layout: row

@@ -122,24 +122,12 @@ void TKeyboardDisplay::setup() {
     delay(120);
   }
 
-  // Panels only accept commands while selected; initialise every panel of all connected modules at once
   auto *hub = this->hub_;
   for (uint8_t i = 0; i != DEVICE_COUNT; i++) {
     auto device = static_cast<Device>(i);
     if (hub->is_connected(device))
-      hub->set_lcd_cs(device, ALL_PANELS_MASK);
+      this->init_device_(device, true);
   }
-  if (this->reset_pin_ == nullptr) {
-    this->command_(CMD_SWRESET);
-    delay(150);
-  }
-  this->send_init_sequence_();
-  this->apply_rotation_();
-  this->enable();
-  this->set_window_(0, 0, PANEL_SIZE - 1, PANEL_SIZE - 1);
-  this->push_color_(0, PANEL_SIZE * PANEL_SIZE);
-  this->disable();
-  hub->deselect_all();
 
   hub->add_on_connection_internal_callback([this](Device device, bool connected) {
     if (connected && !this->is_failed())

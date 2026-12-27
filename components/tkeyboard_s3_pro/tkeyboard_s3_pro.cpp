@@ -119,6 +119,11 @@ bool TKeyboardS3Pro::set_lcd_cs(Device device, uint8_t mask) {
     return true;
   if (!this->write_register(device, REG_LCD_CS, mask))
     return false;
+  // A single acknowledged write can leave the previous panel selected.
+  if (this->cs_delay_ != 0)
+    delay(this->cs_delay_);
+  if (!this->write_register(device, REG_LCD_CS, mask))
+    return false;
   state.cs_known = true;
   state.cs_mask = mask;
   // The STM32 needs some time until the chip select lines have switched
@@ -129,8 +134,10 @@ bool TKeyboardS3Pro::set_lcd_cs(Device device, uint8_t mask) {
 
 bool TKeyboardS3Pro::select_panels(Device device, uint8_t mask) {
   auto other = device == DEVICE_HOST ? DEVICE_EXT : DEVICE_HOST;
-  if (this->is_connected(other))
-    this->set_lcd_cs(other, 0);
+  if (this->is_connected(other) && !this->set_lcd_cs(other, 0)) {
+    ESP_LOGW(TAG, "Could not deselect %s panels", device_name(other));
+    return false;
+  }
   return this->set_lcd_cs(device, mask);
 }
 
@@ -307,7 +314,7 @@ void TKeyboardS3Pro::check_presence_() {
     auto &state = this->devices_[device];
     if (state.connected) {
       // Key polling detects a removal quickly; this covers a key_poll_interval longer than presence_interval
-      if (!this->probe_(device))
+      if (this->dev_(device).write(nullptr, 0) != i2c::ERROR_OK)
         this->record_failure_(device);
       continue;
     }

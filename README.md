@@ -8,7 +8,7 @@
 - **Tasten-LEDs**: pro Taste Farbe mit Effekt (an, blinken, pulsieren) als Rückmeldung, z. B. bei Home-Assistant-Ereignissen.
 - **USB-HID (Makro-Tastatur)**: zusammen mit ESPHomes `tinyusb_keyboard` Shortcuts, Medientasten und mit `type_text` ganze Texte senden, inklusive deutschem Layout mit Umlauten.
 
-> ⚠️ **Status: experimentell.** Der Code kompiliert, wurde aber noch **nicht auf echter Hardware getestet**. Das I²C-Protokoll der STM32-Firmware ist nicht offiziell dokumentiert. Es wurde aus den [LilyGO-Beispielen](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro/tree/arduino-esp32-libs_V2.0.14/examples) nachgebaut. Rückmeldungen und PRs sind willkommen.
+> ⚠️ **Status: experimentell.** Die Hardware-Test-Oberfläche wurde auf einem Host mit ST7735-Displays und Erweiterung geprüft. Das I²C-Protokoll der STM32-Firmware wurde aus den [LilyGO-Beispielen](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro/tree/arduino-esp32-libs_V2.0.14/examples) nachgebaut. Rückmeldungen und PRs sind willkommen.
 
 ## Bezeichnungen
 
@@ -34,7 +34,7 @@ ESP32-S3 ───────────────┬───────�
 - **LEDs:** 14 WS2812C pro Modul, 2 je Taste: Taste 1 = LED 0+1, Taste 2 = 3+4, Taste 3 = 6+7, Taste 4 = 9+10, Taste 5 = 12+13 (laut STM32-Firmware). Die LEDs 2, 5, 8 und 11 liegen zwischen den Tasten.
 
 - Alle Displays hängen am **selben SPI-Bus**. Welches Display Daten annimmt, legt der zuständige STM32 über seine Chip-Select-Leitungen fest (I²C-Register `0x01`).
-- Die Komponente leitet jeden LVGL-Flush an die überlappenden Displays weiter. Dabei setzt sie jeweils das passende CS und wartet `cs_delay` (Standard 10 ms wie bei LilyGO). **Jeder Wechsel des Displays kostet also Zeit.** Am besten eignen sich ruhige UIs ohne Daueranimation über viele Displays.
+- Die Komponente leitet jeden LVGL-Flush an die überlappenden Displays weiter. Bei einem CS-Wechsel schreibt sie die Auswahl zweimal und wartet jeweils `cs_delay` (Standard 10 ms). Ein einzelner quittierter Schreibzugriff ließ im Hardware-Test das falsche Display ausgewählt. Am besten eignen sich daher ruhige UIs ohne Daueranimation über viele Displays.
 - LilyGO empfiehlt bei mehreren Modulen höchstens **10 MHz SPI** (Standard hier).
 
 ## Installation
@@ -137,7 +137,7 @@ Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst d
 | `key_poll_interval` | `20ms` | Abfrageintervall der Tasten |
 | `presence_interval` | `500ms` | Intervall der Präsenzprüfung (Hot-Plug) |
 | `connect_delay` | `300ms` | So lange muss ein angestecktes Erweiterungsmodul stabil antworten, bevor er verwendet wird (Entprellen des Steckers) |
-| `cs_delay` | `10ms` | Wartezeit nach einem CS-Wechsel. Kleiner = schneller; falls Bildfehler auftreten, wieder erhöhen |
+| `cs_delay` | `10ms` | Wartezeit nach jedem der beiden CS-Schreibzugriffe. Der Hardware-Test nutzt `20ms` |
 | `read_delay` | `0us` | Wartezeit zwischen Register-Schreiben und -Lesen (manche LilyGO-Beispiele nutzen 20 ms) |
 | `led_mode` | – | Beim Verbinden setzen: `normal`, `free`, `test_1`, `test_2` |
 | `led_brightness` | – | LED-Helligkeit (0–100), die beim Verbinden gesetzt wird |
@@ -152,7 +152,7 @@ Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst d
 |---|---|---|
 | `model` | `ST7735` | Display-Controller: `ST7735` oder `GC9107` (steht in LilyGOs `pin_config.h`) |
 | `dc_pin` | **erforderlich** | `GPIO39` |
-| `reset_pin` | – | `GPIO38`, gemeinsam für alle Displays. Ohne diesen Pin wird ein Software-Reset genutzt |
+| `reset_pin` | – | `GPIO38`, gemeinsamer Hardware-Reset. Jedes Modul erhält bei der Initialisierung zusätzlich einen Software-Reset |
 | `data_rate` | `10MHz` | SPI-Takt |
 | `invert_colors` | `true` | IPS-Displays brauchen Invertierung |
 | `color_order` | `BGR` | Auf `RGB` stellen, falls Rot und Blau vertauscht sind |
