@@ -476,14 +476,41 @@ inline void move_list(int delta) {
   changed();
 }
 
+// Internet radio streams from the YAML (add_station), listed before the Sonos favourites
+inline std::vector<Favourite> &stations() {
+  static std::vector<Favourite> list;
+  return list;
+}
+
+// url: plain MP3/AAC stream (http:// works best). Sonos plays it as a radio station without the app.
+inline void add_station(const std::string &title, const std::string &url) {
+  const size_t scheme = url.find("://");
+  Favourite station;
+  station.title = title;
+  station.uri = "x-rincon-mp3radio://" + (scheme == std::string::npos ? url : url.substr(scheme + 3));
+  station.metadata = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
+                     "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" "
+                     "xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" "
+                     "xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">"
+                     "<item id=\"R:0/0/0\" parentID=\"R:0/0\" restricted=\"true\"><dc:title>" +
+                     escape(title) +
+                     "</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class>"
+                     "<desc id=\"cdudn\" nameSpace=\"urn:schemas-rinconnetworks-com:metadata-1-0/\">"
+                     "SA_RINCON65031_</desc></item></DIDL-Lite>";
+  station.container = false;
+  stations().push_back(std::move(station));
+}
+
+// Sources: the stations right away, the playable Sonos favourites follow once loaded
 inline void open_favourites() {
   if (!has_room())
     return;
   auto &s = state();
   s.list = LIST_FAVOURITES;
-  s.list_loaded = false;
-  s.list_message = "Lade Favoriten ...";
-  s.favourites.clear();
+  s.favourites = stations();
+  s.list_loaded = !s.favourites.empty();
+  s.list_message = s.list_loaded ? "" : "Lade Quellen ...";
+  s.list_index = 0;
   enqueue(make_request(FAVOURITES, s.saved.ip, CONTENT_DIRECTORY, "Browse",
                        "<ObjectID>FV:2</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
                        "<Filter>dc:title,res,upnp:class,r:resMD</Filter><StartingIndex>0</StartingIndex>"
@@ -739,13 +766,17 @@ inline void parse_favourites(const std::string &body) {
     favourite.container = favourite.uri.rfind("x-rincon-cpcontainer:", 0) == 0 ||
                           favourite.uri.rfind("file:", 0) == 0 ||
                           element(favourite.metadata, "upnp:class").rfind("object.container", 0) == 0;
-    s.favourites.push_back(std::move(favourite));
     position = end;
+    // Shortcuts (e.g. Sonos Radio categories) have no address; only the Sonos app can open them
+    if (favourite.uri.empty()) {
+      ESP_LOGD(TAG, "Skipping favourite %s: only the Sonos app can play it", favourite.title.c_str());
+      continue;
+    }
+    s.favourites.push_back(std::move(favourite));
   }
-  ESP_LOGI(TAG, "Favourites: %u", (unsigned) s.favourites.size());
+  ESP_LOGI(TAG, "Sources: %u", (unsigned) s.favourites.size());
   s.list_loaded = !s.favourites.empty();
-  s.list_message = s.favourites.empty() ? "Keine Favoriten" : "";
-  s.list_index = 0;
+  s.list_message = s.favourites.empty() ? "Keine Quellen" : "";
   changed();
 }
 
@@ -775,7 +806,7 @@ inline void handle_failure(const Request &request, int status) {
   ESP_LOGW(TAG, "%s failed: %s", request.action.c_str(), status == 0 ? "no answer" : ("HTTP " + std::to_string(status)).c_str());
   if (request.purpose == TOPOLOGY)
     s.topology_pending = false;
-  if (request.purpose == FAVOURITES && s.list == LIST_FAVOURITES) {
+  if (request.purpose == FAVOURITES && s.list == LIST_FAVOURITES && !s.list_loaded) {
     s.list_message = "Sonos nicht erreichbar";
     changed();
   }

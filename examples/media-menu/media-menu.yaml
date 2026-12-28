@@ -3,14 +3,15 @@
 #
 #   Main menu:      H1 Media control, H2 Games, H4 Options
 #   Media control:  H1 VLC, H2 BT-Control, H3 Sonos
-#   VLC:            as examples/vlc-http: knob volume, H2/H3 previous/next, H4 start/stop,
+#   VLC:            as examples/vlc-http: knob volume, H2/H3 previous/next, H4 play/pause (hold: stop),
 #                   H1 opens the playlist; there the knob selects, H1 starts the entry, the knob press goes back
 #   BT-Control:     Bluetooth LE keyboard for media keys: H1 previous, H2 play/pause, H3 next, H4 mute,
 #                   knob volume. Pair "T-Keyboard" once in the PC's Bluetooth settings.
 #                   Holding H1 opens the host selection: the knob selects, H1 connects the host,
 #                   H2 starts pairing a new host, H3 (pressed twice) removes the selected host.
 #   Sonos:          local UPnP API of the speakers: knob (group) volume, H2/H3 previous/next, H4 play/pause,
-#                   H1 opens the Sonos favourites (H1 plays the selected one), holding H1 selects the room.
+#                   H1 opens the sources: radio stations (on_boot) and the playable Sonos favourites
+#                   (H1 plays the selected one), holding H1 selects the room.
 #   Games:          H1 ABC (letters without repetition), H2 numbers (1-6, 1-10 or 1-100, like a die),
 #                   H3 colours (six colours). In a game H1 draws (animated reveal), H2 shows the drawn values,
 #                   H3 changes the mode (ABC: without Q X Y, numbers: range), H4 starts a new round.
@@ -42,6 +43,16 @@ esphome:
     priority: -100
     then:
       - script.execute: bt_status
+      # Radio stations for Sonos (H1 in the Sonos view), listed before the playable Sonos favourites.
+      # Plain MP3/AAC stream addresses; http:// works best.
+      - lambda: |-
+          sonos::add_station("Deutschlandfunk", "http://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3");
+          sonos::add_station("SWR3", "http://liveradio.swr.de/sw282p3/swr3/play.mp3");
+          sonos::add_station("1LIVE", "http://wdr-1live-live.icecast.wdr.de/wdr/1live/live/mp3/128/stream.mp3");
+          sonos::add_station("hr3", "http://dispatcher.rndfnk.com/hr/hr3/live/mp3/high");
+          sonos::add_station("HIT RADIO FFH", "http://mp3.ffh.de/radioffh/hqlivestream.mp3");
+          sonos::add_station("sunshine live", "http://stream.sunshine-live.de/live/mp3-128");
+          sonos::add_station("Radio TEDDY", "http://streamtdy.ir-media-tec.com/live/mp3-128/web/play.mp3");
 
 esp32:
   variant: esp32s3
@@ -440,12 +451,6 @@ font:
     bpp: 4
     # wifi-strength-outline, -1, -2, -3, -4
     glyphs: ["\U000F092F", "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928"]
-  - file: *mdi_font
-    id: mdi_20
-    size: 20
-    bpp: 4
-    # gesture-tap-hold (marks keys with a long press)
-    glyphs: ["\U000F0D77"]
 
 # Pages in the order of media_menu::Screen; each 128x128 tile is one key display (H1 y=0 ... H4 y=384).
 # The extension displays (E1 y=512 ... E5 y=1024) live on the top layer and are filled by the script ext_render.
@@ -469,19 +474,19 @@ lvgl:
   # Covers all panels while the backlight is off (see script screen_saver).
   top_layer:
     widgets:
-      # Fills along the bottom of H1 while the key is held (script h1_hold)
+      # Fills along the bottom of the held key (script key_hold)
       - bar:
           id: hold_bar
           hidden: true
           x: 0
-          y: 123
+          y: 125
           width: 128
-          height: 5
+          height: 3
           min_value: 0
           max_value: 100
           value: 0
           radius: 0
-          bg_color: 0x2A3238
+          bg_color: 0x4A5A64
           bg_opa: COVER
           indicator:
             bg_color: 0xFFFFFF
@@ -1066,8 +1071,19 @@ lvgl:
                   id: playback_icon
                   align: center
                   text_font: mdi_96
-                  text_color: 0xFF806D
-                  text: "\U000F04DB" # mdi:stop
+                  text_color: 0x66E096
+                  text: "\U000F040A" # mdi:play
+              # Grey line: holding the key stops VLC (fills white while held, see key_hold)
+              - obj:
+                  id: vlc_hold_hint
+                  hidden: true
+                  x: 0
+                  y: 125
+                  width: 128
+                  height: 3
+                  styles: tile
+                  bg_color: 0x4A5A64
+                  bg_opa: COVER
     - id: page_bt
       bg_color: 0x000000
       widgets:
@@ -1094,15 +1110,16 @@ lvgl:
                   text_font: text_14
                   text_align: center
                   text: ""
-              # Hint: this key also supports a long press
-              - label:
+              # Grey line: this key also supports a long press (fills white while held, see key_hold)
+              - obj:
                   id: bt_hold_hint
-                  align: bottom_right
-                  x: -4
-                  y: -4
-                  text_font: mdi_20
-                  text_color: 0x7A8A94
-                  text: "\U000F0D77" # mdi:gesture-tap-hold
+                  x: 0
+                  y: 125
+                  width: 128
+                  height: 3
+                  styles: tile
+                  bg_color: 0x4A5A64
+                  bg_opa: COVER
         - obj:
             x: 0
             y: 128
@@ -1367,16 +1384,17 @@ lvgl:
                       text_color: 0xABC4D2
                       text_align: center
                       text: ""
-              # Hint: this key also supports a long press
-              - label:
+              # Grey line: this key also supports a long press (fills white while held, see key_hold)
+              - obj:
                   id: sonos_hold_hint
-                  align: bottom_right
-                  x: -4
-                  y: -4
-                  text_font: mdi_20
-                  text_color: 0x7A8A94
-                  text: "\U000F0D77" # mdi:gesture-tap-hold
-              # Favourites or rooms, drawn over the title while open
+                  x: 0
+                  y: 125
+                  width: 128
+                  height: 3
+                  styles: tile
+                  bg_color: 0x4A5A64
+                  bg_opa: COVER
+              # Sources or rooms, drawn over the title while open
               - obj:
                   id: sonos_list
                   x: 0
@@ -2200,7 +2218,7 @@ script:
                       else
                         id(vlc_command).execute(key == 2 ? "pl_previous" : "pl_next");
                     } else if (key == 4) {
-                      id(vlc_command).execute(id(vlc_stopped) ? "pl_play" : "pl_stop");
+                      id(vlc_command).execute(id(vlc_stopped) ? "pl_play" : "pl_pause");
                     }
                     break;
                   case SCREEN_BT: {
@@ -2532,13 +2550,16 @@ script:
             lambda: 'return id(current_screen) == media_menu::SCREEN_BT_DEVICES;'
           then:
             - script.execute: bt_devices_render
-  # Holding H1 opens the host selection in BT-Control and the room selection in Sonos; a short press keeps
-  # its normal function.
-  - id: h1_hold
+  # Holding H1 opens the host selection in BT-Control and the room selection in Sonos, holding H4 stops VLC;
+  # a short press keeps its normal function.
+  - id: key_hold
     mode: restart
+    parameters:
+      key: int
     then:
       - lambda: |-
           lv_obj_t *bar = id(hold_bar);
+          lv_obj_set_y(bar, (key - 1) * 128 + 125);
           lv_bar_set_value(bar, 0, LV_ANIM_OFF);
           lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
           lv_obj_set_style_anim_duration(bar, 550, LV_PART_MAIN);
@@ -2546,16 +2567,15 @@ script:
       - delay: 600ms
       - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
       - script.execute: display_activity
-      - if:
-          condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_BT;'
-          then:
-            - script.execute:
-                id: show_screen
-                target: !lambda 'return media_menu::SCREEN_BT_DEVICES;'
-          else:
-            - lambda: 'sonos::open_rooms();'
-            - script.execute: sonos_list_timeout
+      - lambda: |-
+          if (key == 4) {
+            id(vlc_command).execute("pl_stop");
+          } else if (id(current_screen) == media_menu::SCREEN_BT) {
+            id(show_screen).execute(media_menu::SCREEN_BT_DEVICES);
+          } else {
+            sonos::open_rooms();
+            id(sonos_list_timeout).execute();
+          }
   - id: display_activity
     mode: restart
     then:
@@ -2580,7 +2600,7 @@ script:
           condition:
             lambda: |-
               const int screen = id(current_screen);
-              const bool playing = (screen == media_menu::SCREEN_VLC && !id(vlc_stopped)) ||
+              const bool playing = (screen == media_menu::SCREEN_VLC && id(playback_state) == "playing") ||
                                    (screen == media_menu::SCREEN_SONOS && sonos::playing());
               return id(backlight).remote_values.is_on() && !playing && std::string(id(sleep_timeout).current_option()) != "Nie";
           then:
@@ -2699,9 +2719,6 @@ script:
                 } else {
                   const auto &entry = s.favourites[index];
                   text = entry.title.empty() ? "(ohne Name)" : entry.title;
-                  // Shortcuts (Sonos Radio, apps) have no address the local API can play
-                  if (entry.uri.empty())
-                    color = 0x7A8A94;
                 }
               }
               if (selected)
@@ -3198,7 +3215,7 @@ script:
                 leds[0] = {state == "playing" || state == "paused", uint16_t(state == "paused" ? 48 : 145), 100, 12};
               for (int key = 2; key <= 3; key++)
                 leds[key - 1] = {flash(key) || !state.empty(), 195, 100, uint8_t(flash(key) ? 45 : 12)};
-              leds[3] = {!state.empty(), uint16_t(id(vlc_stopped) ? 145 : 12), 90, 12};
+              leds[3] = {!state.empty(), uint16_t(state == "playing" ? 12 : 145), 90, 12};
               break;
             }
             case SCREEN_BT:
@@ -3588,10 +3605,15 @@ script:
                       return false;
                     }
                     const bool stopped = strcmp(state, "stopped") == 0;
-                    if (stopped != id(vlc_stopped)) {
-                      id(vlc_stopped) = stopped;
-                      lv_label_set_text(id(playback_icon), stopped ? "\U000F040A" : "\U000F04DB");
-                      lv_obj_set_style_text_color(id(playback_icon), lv_color_hex(stopped ? 0x66E096 : 0xFF806D),
+                    const bool playing = strcmp(state, "playing") == 0;
+                    id(vlc_stopped) = stopped;
+                    lv_obj_set_hidden(id(vlc_hold_hint), stopped);
+                    // H4: pause while playing, play otherwise
+                    static int shown_playing = -1;
+                    if (int(playing) != shown_playing) {
+                      shown_playing = playing;
+                      lv_label_set_text(id(playback_icon), playing ? "\U000F03E4" : "\U000F040A");
+                      lv_obj_set_style_text_color(id(playback_icon), lv_color_hex(playing ? 0xFF806D : 0x66E096),
                                                   LV_PART_MAIN);
                       id(sleep_check).execute();
                     }
@@ -3706,15 +3728,15 @@ binary_sensor:
                                       sonos::state().list == sonos::LIST_NONE;
               return (screen == media_menu::SCREEN_BT || sonos_hold) && id(backlight).remote_values.is_on();
           then:
-            - script.execute: h1_hold
+            - script.execute: {id: key_hold, key: 1}
           else:
             - script.execute: {id: key_press, key: 1}
     on_release:
       - if:
           condition:
-            script.is_running: h1_hold
+            script.is_running: key_hold
           then:
-            - script.stop: h1_hold
+            - script.stop: key_hold
             - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
             - script.execute: {id: key_press, key: 1}
   - platform: tkeyboard_s3_pro
@@ -3734,7 +3756,23 @@ binary_sensor:
     device: host
     key: 4
     on_press:
-      - script.execute: {id: key_press, key: 4}
+      - if:
+          condition:
+            lambda: |-
+              return id(current_screen) == media_menu::SCREEN_VLC && !id(vlc_stopped) &&
+                     id(backlight).remote_values.is_on();
+          then:
+            - script.execute: {id: key_hold, key: 4}
+          else:
+            - script.execute: {id: key_press, key: 4}
+    on_release:
+      - if:
+          condition:
+            script.is_running: key_hold
+          then:
+            - script.stop: key_hold
+            - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
+            - script.execute: {id: key_press, key: 4}
   - platform: tkeyboard_s3_pro
     id: key_knob
     key: knob
