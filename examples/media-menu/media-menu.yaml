@@ -1,0 +1,3118 @@
+# Menu for the host module (no extension module): main menu -> media control (VLC, BT-Control, Sonos) or games (ABC, numbers, colours).
+# H1–H4 open the entry shown on their display, pressing the knob returns to the previous view.
+#
+#   Main menu:      H1 Media control, H2 Games, H4 Options
+#   Media control:  H1 VLC, H2 BT-Control, H3 Sonos
+#   VLC:            as examples/vlc-http: knob volume, H2/H3 previous/next, H4 start/stop,
+#                   H1 opens the playlist; there the knob selects, H1 starts the entry, the knob press goes back
+#   BT-Control:     Bluetooth LE keyboard for media keys: H1 previous, H2 play/pause, H3 next, H4 mute,
+#                   knob volume. Pair "T-Keyboard" once in the PC's Bluetooth settings.
+#                   Holding H1 opens the host selection: the knob selects, H1 connects the host,
+#                   H2 starts pairing a new host, H3 (pressed twice) removes the selected host.
+#   Sonos:          local UPnP API of the speakers: knob (group) volume, H2/H3 previous/next, H4 play/pause,
+#                   H1 opens the Sonos favourites (H1 plays the selected one), holding H1 selects the room.
+#   Games:          H1 ABC (letters without repetition), H2 numbers (1-6, 1-10 or 1-100, like a die),
+#                   H3 colours (six colours). In a game H1 draws (animated reveal), H2 shows the drawn values,
+#                   H3 changes the mode (ABC: without Q X Y, numbers: range), H4 starts a new round.
+#   Options:        the knob or H1 selects a setting in the list on H1, H2 shows its value, H3/H4 lower/raise it.
+#                   Actions (reset the Sonos room, restart) run with H4 pressed twice.
+
+substitutions:
+  vlc_base_url: !secret vlc_base_url
+
+esphome:
+  name: t-keyboard-media
+  friendly_name: T-Keyboard Mediensteuerung
+  includes:
+    - media_menu.h
+    - ../vlc-http/vlc_playlist.h
+    - bt_devices.h
+    - sonos.h
+    - games.h
+  on_boot:
+    priority: -100
+    then:
+      - script.execute: bt_status
+
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      # GATT client for reading the name of the connected host (bt_devices.h)
+      CONFIG_BT_GATTC_ENABLE: y
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source: github://ckarrie/esphome-t-keyboard-s3-pro
+    components: [tkeyboard_s3_pro]
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+web_server:
+  port: 80
+  local: true
+
+http_request:
+  timeout: 1s
+  follow_redirects: false
+
+# BT-Control: HID over GATT with a single Consumer Control report (media keys only).
+# Just Works pairing with bonding, so the PC reconnects on its own.
+esp32_ble:
+  name: T-Keyboard
+  io_capability: none
+  auth_req_mode: sc_bond
+  use_psram: true
+
+esp32_ble_server:
+  id: ble_server
+  appearance: 0x03C1 # keyboard
+  manufacturer: LilyGO
+  model: T-Keyboard-S3-Pro
+  on_connect:
+    - lambda: |-
+        id(bt_connected) = true;
+        id(bt_playing) = false;
+    - script.execute: bt_status
+  on_disconnect:
+    - lambda: |-
+        id(bt_connected) = false;
+        id(bt_playing) = false;
+    - script.execute: bt_status
+  services:
+    - uuid: 0x1812 # Human Interface Device
+      advertise: true
+      characteristics:
+        - uuid: 0x2A4A # HID Information: HID 1.11, no country code, normally connectable
+          read: true
+          value: [0x11, 0x01, 0x00, 0x02]
+        - uuid: 0x2A4B # Report Map
+          read: true
+          read_encrypt: true
+          value: [
+            0x05, 0x0C,       # Usage Page (Consumer)
+            0x09, 0x01,       # Usage (Consumer Control)
+            0xA1, 0x01,       # Collection (Application)
+            0x85, 0x01,       #   Report ID (1)
+            0x15, 0x00,       #   Logical Minimum (0)
+            0x26, 0xFF, 0x03, #   Logical Maximum (0x3FF)
+            0x19, 0x00,       #   Usage Minimum (0)
+            0x2A, 0xFF, 0x03, #   Usage Maximum (0x3FF)
+            0x75, 0x10,       #   Report Size (16)
+            0x95, 0x01,       #   Report Count (1)
+            0x81, 0x00,       #   Input (Data, Array, Absolute)
+            0xC0,             # End Collection
+          ]
+        - uuid: 0x2A4C # HID Control Point (suspend/exit suspend, ignored)
+          write_no_response: true
+          write_encrypt: true
+          value: [0x00]
+        - id: hid_report
+          uuid: 0x2A4D # Report: pressed usage, little endian; 0 = released
+          read: true
+          notify: true
+          read_encrypt: true
+          value: [0x00, 0x00]
+          descriptors:
+            - uuid: 0x2908 # Report Reference: report ID 1, input
+              write: false
+              value: [0x01, 0x01]
+
+i2c:
+  sda: GPIO42
+  scl: GPIO2
+  frequency: 1MHz
+  scan: false
+
+spi:
+  clk_pin: GPIO41
+  mosi_pin: GPIO40
+
+tkeyboard_s3_pro:
+  id: keyboard
+  cs_delay: 20ms
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin:
+      number: GPIO1
+      inverted: true
+  - platform: template
+    id: backlight_output
+    type: float
+    write_action:
+      - output.set_level:
+          id: backlight_pwm
+          # The dim level is perceived brightness, so convert it with the light's gamma curve.
+          level: !lambda |-
+            if (!id(display_dimmed))
+              return state;
+            return state * powf(id(dim_level).state / 100.0f, id(backlight).get_gamma_correct());
+
+number:
+  - platform: template
+    id: dim_level
+    name: Helligkeit gedimmt
+    icon: mdi:brightness-4
+    unit_of_measurement: "%"
+    min_value: 5
+    max_value: 100
+    step: 5
+    initial_value: 25
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: |-
+          if (!id(display_dimmed))
+            return;
+          float level;
+          id(backlight).current_values_as_brightness(&level);
+          id(backlight_output).set_level(level);
+
+  - platform: template
+    id: led_level
+    name: Helligkeit Tasten-LEDs
+    icon: mdi:led-on
+    unit_of_measurement: "%"
+    min_value: 10
+    max_value: 100
+    step: 10
+    initial_value: 100
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: refresh_leds
+
+select:
+  - platform: template
+    id: sleep_timeout
+    name: Display abschalten nach
+    icon: mdi:timer-outline
+    options: ["1 min", "5 min", "10 min", "30 min", "Nie"]
+    initial_option: "10 min"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: sleep_check
+
+switch:
+  - platform: template
+    id: saver_enabled
+    name: Bildschirmschoner
+    icon: mdi:monitor-shimmer
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Displayhelligkeit
+    output: backlight_output
+    restore_mode: RESTORE_AND_ON
+    on_turn_on:
+      - script.stop: screen_saver
+      - lvgl.obj.update:
+          id: saver_layer
+          bg_color: 0x000000
+      - lvgl.widget.hide: saver_layer
+      - lvgl.resume:
+      - script.execute: display_activity
+      - script.execute: refresh_leds
+    on_turn_off:
+      - script.execute: screen_saver
+      - script.stop: display_activity
+      - script.stop: display_sleep
+      - script.stop: navigation_feedback
+      - script.stop: knob_feedback
+      - script.execute: picker_close
+      - lambda: |-
+          id(knob_led_active) = false;
+          id(nav_flash_count) = {};
+          id(keyboard).clear_key_leds(esphome::tkeyboard_s3_pro::DEVICE_HOST);
+          sonos::close_list();
+
+globals:
+  - id: current_screen
+    type: int
+    initial_value: media_menu::SCREEN_MAIN
+  - id: bt_connected
+    type: bool
+    initial_value: 'false'
+  # The PC reports no playback state over HID, so this only follows the Play/Pause presses (assumes paused at connect).
+  - id: bt_playing
+    type: bool
+    initial_value: 'false'
+  - id: vlc_stopped
+    type: bool
+    initial_value: 'false'
+  - id: playback_state
+    type: std::string
+  - id: display_dimmed
+    type: bool
+    initial_value: 'false'
+  - id: knob_led_active
+    type: bool
+    initial_value: 'false'
+  - id: picker_active
+    type: bool
+    initial_value: 'false'
+  - id: picker_loaded
+    type: bool
+    initial_value: 'false'
+  - id: picker_index
+    type: int
+    initial_value: '0'
+  # BT-Control hosts: the host allowed to connect (0: all) and the connected one
+  - id: bt_selected
+    type: uint64_t
+    restore_value: true
+    initial_value: '0'
+  - id: bt_peer
+    type: uint64_t
+    initial_value: '0'
+  - id: bt_cursor
+    type: int
+    initial_value: '0'
+  # millis() when pairing mode ends, 0 while off
+  - id: bt_pairing_until
+    type: uint32_t
+    initial_value: '0'
+  # Host connected in pairing mode, selected once its bond is stored
+  - id: bt_pairing_new
+    type: uint64_t
+    initial_value: '0'
+  - id: bt_remove_armed
+    type: bool
+    initial_value: 'false'
+  # Pending press flashes for H1–H4; counters keep rapid repeat presses bright until the last one ends.
+  # Options: selected entry and an armed action (H4 pressed once)
+  - id: option_index
+    type: int
+    initial_value: '0'
+  - id: option_armed
+    type: bool
+    initial_value: 'false'
+  # LED test (options): open, selected test and the values of the adjustable tests
+  - id: led_test_active
+    type: bool
+    initial_value: 'false'
+  - id: led_test_mode
+    type: int
+    initial_value: '0'
+  - id: led_test_led
+    type: int
+    initial_value: '0'
+  - id: led_test_hue
+    type: int
+    initial_value: '0'
+  - id: led_test_level
+    type: int
+    initial_value: '30'
+  - id: nav_flash_count
+    type: std::array<uint8_t, 4>
+    initial_value: '{0, 0, 0, 0}'
+
+# The displays are stacked (H1 on top) instead of side by side. With buffer_size 25% LVGL then renders
+# one whole display per strip, so a full redraw selects each display once (every switch costs 2x cs_delay).
+display:
+  - platform: tkeyboard_s3_pro
+    id: keys_display
+    model: ST7735 # older units use GC9107
+    data_rate: 4MHz
+    dc_pin: GPIO39
+    reset_pin: GPIO38
+    panels:
+      - {device: host, index: 1, x: 0, y: 0}
+      - {device: host, index: 2, x: 0, y: 128}
+      - {device: host, index: 3, x: 0, y: 256}
+      - {device: host, index: 4, x: 0, y: 384}
+
+# Montserrat like the built-in LVGL fonts, but with Latin glyphs (umlauts, accents) for titles and playlist entries.
+# Icons come from Material Design Icons in their final size; scaled labels would be transformed in software.
+font:
+  - file: "gfonts://Montserrat@500"
+    id: text_14
+    size: 14
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Montserrat@500"
+    id: text_22
+    size: 22
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+  # Host addresses, which do not fit in text_14
+  - file: "gfonts://Montserrat@500"
+    id: text_12
+    size: 12
+    bpp: 4
+    glyphs: "0123456789ABCDEF:"
+  # Games: letters and single digits, two digits, three digits
+  - file: "gfonts://Montserrat@700"
+    id: draw_104
+    size: 104
+    bpp: 4
+    glyphs: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789?"
+  - file: "gfonts://Montserrat@700"
+    id: draw_80
+    size: 80
+    bpp: 4
+    glyphs: "0123456789"
+  - file: "gfonts://Montserrat@700"
+    id: draw_56
+    size: 56
+    bpp: 4
+    glyphs: "0123456789"
+  - file: &mdi_font
+      type: web
+      url: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf
+    id: mdi_64
+    size: 64
+    bpp: 4
+    # music, vlc, bluetooth, bluetooth-connect, delete, speaker, gamepad-variant, alphabetical-variant, restore,
+    # format-letter-case, numeric, palette, cog, minus, plus, restart, play
+    glyphs: ["\U000F075A", "\U000F057C", "\U000F00AF", "\U000F00B1", "\U000F01B4", "\U000F04C3", "\U000F0297",
+             "\U000F100D", "\U000F099B", "\U000F0B34", "\U000F03A0", "\U000F03D8", "\U000F0493", "\U000F0374",
+             "\U000F0415", "\U000F0709", "\U000F040A"]
+  - file: *mdi_font
+    id: mdi_96
+    size: 96
+    bpp: 4
+    # skip-previous, skip-next, stop, play, play-pause, volume-off, pause
+    glyphs: ["\U000F04AE", "\U000F04AD", "\U000F04DB", "\U000F040A", "\U000F040E", "\U000F0581", "\U000F03E4"]
+  - file: *mdi_font
+    id: mdi_32
+    size: 32
+    bpp: 4
+    # wifi-strength-outline, -1, -2, -3, -4
+    glyphs: ["\U000F092F", "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928"]
+  - file: *mdi_font
+    id: mdi_20
+    size: 20
+    bpp: 4
+    # gesture-tap-hold (marks keys with a long press)
+    glyphs: ["\U000F0D77"]
+
+# Pages in the order of media_menu::Screen; each 128x128 tile is one key display (H1 y=0 ... H4 y=384).
+lvgl:
+  id: lvgl_ui
+  displays: [keys_display]
+  buffer_size: 25%
+  byte_order: big_endian
+  bg_color: 0x000000
+  text_color: 0xFFFFFF
+  style_definitions:
+    - id: tile
+      pad_all: 0
+      radius: 0
+      border_width: 0
+      bg_color: 0x000000
+      bg_opa: TRANSP
+      # The theme gives every obj its own text color, so labels would not inherit the white from above.
+      text_color: 0xFFFFFF
+      scrollbar_mode: "OFF"
+  # Covers all four panels while the backlight is off (see script screen_saver).
+  top_layer:
+    widgets:
+      # Fills along the bottom of H1 while the key is held (script h1_hold)
+      - bar:
+          id: hold_bar
+          hidden: true
+          x: 0
+          y: 123
+          width: 128
+          height: 5
+          min_value: 0
+          max_value: 100
+          value: 0
+          radius: 0
+          bg_color: 0x2A3238
+          bg_opa: COVER
+          indicator:
+            bg_color: 0xFFFFFF
+            radius: 0
+      - obj:
+          id: saver_layer
+          hidden: true
+          x: 0
+          y: 0
+          width: 100%
+          height: 100%
+          pad_all: 0
+          radius: 0
+          border_width: 0
+          bg_color: 0x000000
+          bg_opa: COVER
+          scrollbar_mode: "OFF"
+  pages:
+    - id: page_main
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0x4FD1C5
+                  text: "\U000F075A" # mdi:music
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Medien"
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xB57BFF
+                  text: "\U000F0297" # mdi:gamepad-variant
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Spiele"
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xABC4D2
+                  text: "\U000F0493" # mdi:cog
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Optionen"
+    - id: page_media
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xFF8800
+                  text: "\U000F057C" # mdi:vlc
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "VLC"
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0x3D8BFF
+                  text: "\U000F00AF" # mdi:bluetooth
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "BT-Control"
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xE8E8E8
+                  text: "\U000F04C3" # mdi:speaker
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Sonos"
+    - id: page_vlc
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: host_title
+                  x: 8
+                  y: 24
+                  width: 112
+                  height: 70
+                  long_mode: dot
+                  text_font: text_22
+                  text_align: center
+                  text: "VLC: ..."
+              - label:
+                  id: playback_time
+                  x: 4
+                  y: 99
+                  width: 120
+                  text_font: text_14
+                  text_color: 0xABC4D2
+                  text_align: center
+                  text: ""
+              # Playlist picker, drawn over title and time while open
+              - obj:
+                  id: picker_list
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  bg_opa: COVER
+                  hidden: true
+                  widgets:
+                  - label:
+                      id: picker_row_0
+                      x: 2
+                      y: 4
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+                  - label:
+                      id: picker_row_1
+                      x: 2
+                      y: 28
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+                  - label:
+                      id: picker_row_2
+                      x: 2
+                      y: 52
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+                  - label:
+                      id: picker_row_3
+                      x: 2
+                      y: 76
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+                  - label:
+                      id: picker_row_4
+                      x: 2
+                      y: 100
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: center
+                  text_font: mdi_96
+                  text_color: 0x68D9FF
+                  text: "\U000F04AE" # mdi:skip-previous
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: center
+                  text_font: mdi_96
+                  text_color: 0x68D9FF
+                  text: "\U000F04AD" # mdi:skip-next
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: playback_icon
+                  align: center
+                  text_font: mdi_96
+                  text_color: 0xFF806D
+                  text: "\U000F04DB" # mdi:stop
+    - id: page_bt
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: bt_icon_previous
+                  align: top_mid
+                  y: 6
+                  text_font: mdi_96
+                  text: "\U000F04AE" # mdi:skip-previous
+              - label:
+                  id: bt_status_label
+                  align: bottom_left
+                  x: 4
+                  y: -6
+                  width: 100
+                  long_mode: wrap
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+              # Hint: this key also supports a long press
+              - label:
+                  id: bt_hold_hint
+                  align: bottom_right
+                  x: -4
+                  y: -4
+                  text_font: mdi_20
+                  text_color: 0x7A8A94
+                  text: "\U000F0D77" # mdi:gesture-tap-hold
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: bt_icon_play_pause
+                  align: center
+                  text_font: mdi_96
+                  text: "\U000F040E" # mdi:play-pause
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: bt_icon_next
+                  align: center
+                  text_font: mdi_96
+                  text: "\U000F04AD" # mdi:skip-next
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: bt_icon_mute
+                  align: center
+                  text_font: mdi_96
+                  text: "\U000F0581" # mdi:volume-off
+
+    # BT-Control host selection: H1 list, H2 pairing, H3 remove, H4 details of the selected entry
+    - id: page_bt_devices
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: bt_row_0
+                  x: 2
+                  y: 4
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: bt_row_1
+                  x: 2
+                  y: 28
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: bt_row_2
+                  x: 2
+                  y: 52
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: bt_row_3
+                  x: 2
+                  y: 76
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: bt_row_4
+                  x: 2
+                  y: 100
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: bt_pair_icon
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text: "\U000F00B1" # mdi:bluetooth-connect
+              - label:
+                  id: bt_pair_label
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Koppeln"
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: bt_remove_icon
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text: "\U000F01B4" # mdi:delete
+              - label:
+                  id: bt_remove_label
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Entfernen"
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_all: 6
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 6
+                  widgets:
+                  - label:
+                      id: bt_info_name
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: bt_info_state
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: bt_info_address
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_12
+                      text_color: 0xABC4D2
+                      text_align: center
+                      text: ""
+    - id: page_sonos
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              # Room on top, artist at the bottom (both wrap), the title takes the space in between
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_top: 6
+                  pad_bottom: 6
+                  pad_left: 4
+                  pad_right: 4
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 4
+                  widgets:
+                  - label:
+                      id: sonos_room
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0xABC4D2
+                      text_align: center
+                      text: ""
+                  # Takes the free height and centres the title in it; a long title ends in "..."
+                  - obj:
+                      width: 112
+                      flex_grow: 1
+                      styles: tile
+                      layout:
+                        type: flex
+                        flex_flow: column
+                        flex_align_main: center
+                        flex_align_cross: center
+                        flex_align_track: center
+                      widgets:
+                      - label:
+                          id: sonos_title
+                          width: 112
+                          max_height: 100%
+                          long_mode: dot
+                          text_font: text_22
+                          text_align: center
+                          text: ""
+                  - label:
+                      id: sonos_artist
+                      width: 96
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0xABC4D2
+                      text_align: center
+                      text: ""
+              # Hint: this key also supports a long press
+              - label:
+                  id: sonos_hold_hint
+                  align: bottom_right
+                  x: -4
+                  y: -4
+                  text_font: mdi_20
+                  text_color: 0x7A8A94
+                  text: "\U000F0D77" # mdi:gesture-tap-hold
+              # Favourites or rooms, drawn over the title while open
+              - obj:
+                  id: sonos_list
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  bg_opa: COVER
+                  hidden: true
+                  widgets:
+                  - label:
+                      id: sonos_row_0
+                      x: 2
+                      y: 4
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+                  - label:
+                      id: sonos_row_1
+                      x: 2
+                      y: 28
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+                  - label:
+                      id: sonos_row_2
+                      x: 2
+                      y: 52
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+                  - label:
+                      id: sonos_row_3
+                      x: 2
+                      y: 76
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+                  - label:
+                      id: sonos_row_4
+                      x: 2
+                      y: 100
+                      width: 124
+                      height: 22
+                      pad_left: 4
+                      pad_right: 4
+                      pad_top: 2
+                      radius: 4
+                      long_mode: dot
+                      text_font: text_14
+                      text: ""
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: center
+                  text_font: mdi_96
+                  text_color: 0x68D9FF
+                  text: "\U000F04AE" # mdi:skip-previous
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: center
+                  text_font: mdi_96
+                  text_color: 0x68D9FF
+                  text: "\U000F04AD" # mdi:skip-next
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: sonos_play_icon
+                  align: center
+                  text_font: mdi_96
+                  text_color: 0x66E096
+                  text: "\U000F040A" # mdi:play
+
+    - id: page_games
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xFFC845
+                  text: "\U000F100D" # mdi:alphabetical-variant
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "ABC"
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0x4FD1C5
+                  text: "\U000F03A0" # mdi:numeric
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Zahlen"
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xFF806D
+                  text: "\U000F03D8" # mdi:palette
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Farben"
+    # Shared by all games: H1 drawn value, H2 drawn values, H3 mode, H4 new round
+    - id: page_draw
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            id: draw_tile
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            bg_opa: TRANSP
+            widgets:
+              - label:
+                  id: draw_large
+                  align: center
+                  text_font: draw_104
+                  text: "?"
+              - label:
+                  id: draw_medium
+                  align: center
+                  hidden: true
+                  text_font: draw_80
+                  text: ""
+              - label:
+                  id: draw_small
+                  align: center
+                  hidden: true
+                  text_font: draw_56
+                  text: ""
+              - label:
+                  id: draw_name
+                  align: center
+                  hidden: true
+                  text_font: text_22
+                  text: ""
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: draw_count
+                  x: 4
+                  y: 6
+                  width: 120
+                  text_font: text_14
+                  text_color: 0xABC4D2
+                  text_align: center
+                  text: ""
+              - label:
+                  id: draw_history
+                  x: 4
+                  y: 28
+                  width: 120
+                  height: 96
+                  long_mode: dot
+                  text_font: text_22
+                  text_align: center
+                  text: ""
+        - obj:
+            id: draw_mode_tile
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xABC4D2
+                  text: "\U000F0B34" # mdi:format-letter-case
+              - label:
+                  id: draw_mode
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Alle 26"
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xFF806D
+                  text: "\U000F099B" # mdi:restore
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Neu"
+
+    # Options: H1 settings list, H2 value of the selected setting, H3/H4 lower/raise or run it
+    - id: page_options
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: option_row_0
+                  x: 2
+                  y: 4
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: option_row_1
+                  x: 2
+                  y: 28
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: option_row_2
+                  x: 2
+                  y: 52
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: option_row_3
+                  x: 2
+                  y: 76
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: option_row_4
+                  x: 2
+                  y: 100
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              # Title, value, detail (and the Wi-Fi signal) as a centred column; long texts wrap, empty ones are hidden
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_all: 6
+                  layout:
+                    type: flex
+                    pad_row: 6
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                  widgets:
+                  - label:
+                      id: option_title_2
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: option_value_2
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_22
+                      text_align: center
+                      text: ""
+                  # Wi-Fi bars with the signal quality in percent next to them
+                  - obj:
+                      id: option_signal
+                      hidden: true
+                      width: SIZE_CONTENT
+                      height: SIZE_CONTENT
+                      styles: tile
+                      layout:
+                        type: flex
+                        flex_flow: row
+                        flex_align_main: center
+                        flex_align_cross: center
+                        flex_align_track: center
+                        pad_column: 4
+                      widgets:
+                      - label:
+                          id: option_signal_bars
+                          text_font: mdi_32
+                          text_color: 0xFFFFFF
+                          text: ""
+                      - label:
+                          id: option_signal_percent
+                          text_font: text_14
+                          text_color: 0x2ECC71
+                          text: ""
+                  - label:
+                      id: option_detail_2
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: ""
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: option_icon_3
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text: ""
+              - label:
+                  id: option_caption_3
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  long_mode: dot
+                  text_font: text_22
+                  text_align: center
+                  text: ""
+              # Title, value, detail (and the Wi-Fi signal) as a centred column; long texts wrap, empty ones are hidden
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_all: 6
+                  layout:
+                    type: flex
+                    pad_row: 6
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                  widgets:
+                  - label:
+                      id: option_title_3
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: option_value_3
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_22
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: option_detail_3
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: ""
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: option_icon_4
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text: ""
+              - label:
+                  id: option_caption_4
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  long_mode: dot
+                  text_font: text_22
+                  text_align: center
+                  text: ""
+              # Title, value, detail (and the Wi-Fi signal) as a centred column; long texts wrap, empty ones are hidden
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_all: 6
+                  layout:
+                    type: flex
+                    pad_row: 6
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                  widgets:
+                  - label:
+                      id: option_title_4
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: option_value_4
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_22
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: option_detail_4
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: ""
+
+interval:
+  - interval: 2s
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(current_screen) == media_menu::SCREEN_VLC;'
+              - wifi.connected:
+              - not:
+                  script.is_running: vlc_command
+          then:
+            - script.execute: {id: vlc_command, query: ""}
+  - interval: 250ms
+    then:
+      - script.execute: bt_poll
+  - interval: 2s
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(current_screen) == media_menu::SCREEN_SONOS;'
+              - wifi.connected:
+          then:
+            - lambda: 'sonos::request_status();'
+  # Options: signal strength and uptime in the device info, values changed in the web interface
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: 'return id(current_screen) == media_menu::SCREEN_OPTIONS;'
+          then:
+            - script.execute: options_render
+  # Sonos: speaker search, sending queued requests, drawing changes
+  - interval: 100ms
+    then:
+      - lambda: |-
+          sonos::poll_search();
+          if (!sonos::state().queue.empty() && !id(sonos_send).is_running())
+            id(sonos_send).execute();
+      - script.execute: sonos_render
+
+script:
+  # Menu navigation; the screen number is also the LVGL page index.
+  - id: show_screen
+    parameters:
+      target: int
+    then:
+      - script.execute: picker_close
+      - script.stop: draw_reveal
+      - lambda: |-
+          sonos::close_list();
+          games::state().revealing = false;
+          id(current_screen) = target;
+          id(nav_flash_count) = {};
+          id(bt_remove_armed) = false;
+          if (target == media_menu::SCREEN_BT_DEVICES) {
+            // Start at the connected host, otherwise at the selected one
+            const uint64_t current = id(bt_peer) != 0 ? id(bt_peer) : id(bt_selected);
+            const auto devices = bt_devices::bonded();
+            id(bt_cursor) = 0;
+            for (size_t i = 0; i < devices.size(); i++)
+              if (bt_devices::to_u64(devices[i].bd_addr) == current)
+                id(bt_cursor) = i + 1;
+            id(bt_devices_render).execute();
+          }
+          if (target == media_menu::SCREEN_SONOS) {
+            if (!sonos::has_room()) {
+              sonos::open_rooms();
+            } else {
+              // The group coordinator may have changed since the last visit
+              sonos::request_topology(sonos::state().saved.ip);
+              sonos::request_status();
+            }
+            sonos::changed();
+          }
+          if (target == media_menu::SCREEN_DRAW)
+            id(draw_render).execute();
+          id(option_armed) = false;
+          id(led_test_active) = false;
+          if (target == media_menu::SCREEN_OPTIONS)
+            id(options_render).execute();
+          id(lvgl_ui)->show_page(target, LV_SCREEN_LOAD_ANIM_NONE, 0);
+      - script.execute: refresh_leds
+      - script.execute: sleep_check
+      - if:
+          condition:
+            lambda: 'return target == media_menu::SCREEN_VLC;'
+          then:
+            - script.execute: {id: vlc_command, query: ""}
+  # Host keys 1–4 and the knob button (key 5). The first press after the display went off only wakes it.
+  - id: key_press
+    parameters:
+      key: int
+    then:
+      - if:
+          condition:
+            light.is_off: backlight
+          then:
+            - lambda: 'ESP_LOGI("media_menu", "Display wake by key %d", key);'
+            - light.turn_on: backlight
+          else:
+            - script.execute: display_activity
+            - lambda: |-
+                using namespace media_menu;
+                const int screen = id(current_screen);
+                if (key == 5) {
+                  // Knob button: back to the previous view
+                  id(knob_feedback).execute();
+                  if (screen == SCREEN_VLC && id(picker_active))
+                    id(picker_close).execute();
+                  else if (screen == SCREEN_SONOS && sonos::state().list != sonos::LIST_NONE)
+                    sonos::close_list();
+                  else if (screen == SCREEN_OPTIONS && id(led_test_active)) {
+                    id(led_test_active) = false;
+                    id(options_render).execute();
+                  }
+                  else if (screen == SCREEN_VLC || screen == SCREEN_BT || screen == SCREEN_SONOS)
+                    id(show_screen).execute(SCREEN_MEDIA);
+                  else if (screen == SCREEN_BT_DEVICES)
+                    id(show_screen).execute(SCREEN_BT);
+                  else if (screen == SCREEN_MEDIA || screen == SCREEN_GAMES || screen == SCREEN_OPTIONS)
+                    id(show_screen).execute(SCREEN_MAIN);
+                  else if (screen == SCREEN_DRAW)
+                    id(show_screen).execute(SCREEN_GAMES);
+                  return;
+                }
+                switch (screen) {
+                  case SCREEN_MAIN:
+                    if (key == 1)
+                      id(show_screen).execute(SCREEN_MEDIA);
+                    else if (key == 2)
+                      id(show_screen).execute(SCREEN_GAMES);
+                    else if (key == 4)
+                      id(show_screen).execute(SCREEN_OPTIONS);
+                    break;
+                  case SCREEN_OPTIONS:
+                    if (id(led_test_active)) {
+                      if (key == 1)
+                        id(led_test_mode) = (id(led_test_mode) + 1) % LED_TEST_COUNT;
+                      else if (key == 3 || key == 4)
+                        id(led_test_change).execute(key == 4 ? 1 : -1);
+                    } else if (key == 1) {
+                      id(option_index) = (id(option_index) + 1) % OPTION_COUNT;
+                      id(option_armed) = false;
+                    } else if (key == 3 || key == 4) {
+                      id(option_change).execute(key == 4 ? 1 : -1);
+                    }
+                    id(options_render).execute();
+                    break;
+                  case SCREEN_GAMES:
+                    if (key <= 3) {
+                      games::select(games::Game(key - 1));
+                      id(show_screen).execute(SCREEN_DRAW);
+                    }
+                    break;
+                  case SCREEN_DRAW:
+                    // Keys wait until the current value is revealed
+                    if (games::state().revealing)
+                      break;
+                    if (key == 1) {
+                      games::start_draw();
+                      id(draw_reveal).execute();
+                    } else if (key == 3) {
+                      games::toggle_mode();
+                    } else if (key == 4) {
+                      games::new_round();
+                    }
+                    id(draw_render).execute();
+                    break;
+                  case SCREEN_MEDIA:
+                    if (key == 1)
+                      id(show_screen).execute(SCREEN_VLC);
+                    else if (key == 2)
+                      id(show_screen).execute(SCREEN_BT);
+                    else if (key == 3)
+                      id(show_screen).execute(SCREEN_SONOS);
+                    break;
+                  case SCREEN_VLC:
+                    if (key == 1) {
+                      if (!id(picker_active)) {
+                        id(picker_open).execute();
+                      } else if (id(picker_loaded)) {
+                        id(vlc_command).execute("pl_play&id=" +
+                                                std::to_string(vlc_playlist::playlist().id(id(picker_index))));
+                        id(picker_close).execute();
+                      } else {
+                        id(picker_close).execute();
+                      }
+                    } else if (key == 2 || key == 3) {
+                      id(navigation_feedback).execute(key);
+                      if (id(picker_active))
+                        id(picker_move).execute(key == 2 ? -5 : 5);
+                      else
+                        id(vlc_command).execute(key == 2 ? "pl_previous" : "pl_next");
+                    } else if (key == 4) {
+                      id(vlc_command).execute(id(vlc_stopped) ? "pl_play" : "pl_stop");
+                    }
+                    break;
+                  case SCREEN_BT: {
+                    static const uint16_t KEYS[] = {KEY_PREVIOUS, KEY_PLAY_PAUSE, KEY_NEXT, KEY_MUTE};
+                    if (key == 2 && id(bt_connected))
+                      id(bt_playing) = !id(bt_playing);
+                    id(navigation_feedback).execute(key);
+                    id(bt_send).execute(KEYS[key - 1]);
+                    break;
+                  }
+                  case SCREEN_SONOS: {
+                    using namespace sonos;
+                    if (state().list != LIST_NONE) {
+                      id(sonos_list_timeout).execute();
+                      if (key == 1) {
+                        if (choose())
+                          close_list();
+                        else
+                          id(sonos_message_clear).execute();
+                      } else if (key == 2 || key == 3) {
+                        id(navigation_feedback).execute(key);
+                        move_list(key == 2 ? -5 : 5);
+                      }
+                    } else if (!has_room()) {
+                      open_rooms();
+                      id(sonos_list_timeout).execute();
+                    } else if (key == 1) {
+                      open_favourites();
+                      id(sonos_list_timeout).execute();
+                    } else {
+                      if (key == 2 || key == 3)
+                        id(navigation_feedback).execute(key);
+                      if (key == 2)
+                        previous();
+                      else if (key == 3)
+                        next();
+                      else if (key == 4)
+                        toggle_play();
+                      request_status();
+                    }
+                    break;
+                  }
+                  case SCREEN_BT_DEVICES: {
+                    const auto devices = bt_devices::bonded();
+                    const int cursor = std::min<int>(id(bt_cursor), devices.size());
+                    const uint64_t address = cursor == 0 ? 0 : bt_devices::to_u64(devices[cursor - 1].bd_addr);
+                    id(navigation_feedback).execute(key);
+                    if (key == 1) {
+                      // Connect: only this host may connect from now on (0: every bonded host)
+                      id(bt_selected) = address;
+                      id(bt_pairing_until) = 0;
+                      if (id(bt_peer) != 0 && address != 0 && id(bt_peer) != address)
+                        bt_devices::disconnect(id(bt_peer));
+                      id(show_screen).execute(SCREEN_BT);
+                      id(bt_status).execute();
+                    } else if (key == 2) {
+                      if (id(bt_pairing_until) != 0) {
+                        id(bt_pairing_until) = 0;
+                      } else {
+                        // The connected host would keep the only connection slot
+                        id(bt_pairing_until) = std::max<uint32_t>(millis() + 60000, 1);
+                        if (id(bt_peer) != 0)
+                          bt_devices::disconnect(id(bt_peer));
+                      }
+                      id(bt_status).execute();
+                    } else if (key == 3 && address != 0) {
+                      if (!id(bt_remove_armed)) {
+                        id(bt_remove_armed) = true;
+                        id(bt_remove_disarm).execute();
+                      } else {
+                        id(bt_remove_armed) = false;
+                        bt_devices::remove_bond(address);
+                        bt_devices::forget(address);
+                        if (id(bt_selected) == address)
+                          id(bt_selected) = 0;
+                        // The bond list changes asynchronously
+                        id(bt_devices_refresh_later).execute();
+                      }
+                    }
+                    id(bt_devices_render).execute();
+                    break;
+                  }
+                }
+  - id: knob_turn
+    parameters:
+      delta: int
+    then:
+      - if:
+          condition:
+            light.is_off: backlight
+          then:
+            - lambda: 'ESP_LOGI("media_menu", "Display wake by knob %d", delta);'
+            - light.turn_on: backlight
+          else:
+            - script.execute: display_activity
+            - lambda: |-
+                using namespace media_menu;
+                switch (id(current_screen)) {
+                  case SCREEN_VLC:
+                    if (id(picker_active))
+                      id(picker_move).execute(delta);
+                    else
+                      id(vlc_command).execute(delta > 0 ? "volume&val=%2B13" : "volume&val=-13");
+                    break;
+                  case SCREEN_BT:
+                    id(bt_send).execute(delta > 0 ? KEY_VOLUME_UP : KEY_VOLUME_DOWN);
+                    break;
+                  case SCREEN_OPTIONS:
+                    if (id(led_test_active))
+                      id(led_test_mode) = ((id(led_test_mode) + delta) % LED_TEST_COUNT + LED_TEST_COUNT) % LED_TEST_COUNT;
+                    else
+                      id(option_index) = ((id(option_index) + delta) % OPTION_COUNT + OPTION_COUNT) % OPTION_COUNT;
+                    id(option_armed) = false;
+                    id(options_render).execute();
+                    break;
+                  case SCREEN_SONOS:
+                    if (sonos::state().list != sonos::LIST_NONE) {
+                      id(sonos_list_timeout).execute();
+                      sonos::move_list(delta);
+                    } else {
+                      sonos::change_volume(2 * delta);
+                    }
+                    break;
+                  case SCREEN_BT_DEVICES: {
+                    const int count = bt_devices::bonded().size() + 1;
+                    id(bt_cursor) = ((id(bt_cursor) + delta) % count + count) % count;
+                    id(bt_remove_armed) = false;
+                    id(bt_devices_render).execute();
+                    break;
+                  }
+                }
+      - script.execute: knob_feedback
+  # BT-Control: press and release one media key on the paired PC
+  - id: bt_send
+    mode: queued
+    max_runs: 8
+    parameters:
+      usage: int
+    then:
+      - if:
+          condition:
+            lambda: 'return id(bt_connected);'
+          then:
+            # Set the value directly: ble_server.characteristic.set_value only applies its first call per
+            # characteristic (and its arguments), so the release and every later key would be lost.
+            - lambda: |-
+                id(hid_report)->set_value(std::vector<uint8_t>{uint8_t(usage & 0xFF), uint8_t(usage >> 8)});
+                bt_devices::notify_all(id(hid_report));
+            - delay: 30ms
+            - lambda: |-
+                id(hid_report)->set_value(std::vector<uint8_t>{0x00, 0x00});
+                bt_devices::notify_all(id(hid_report));
+            - delay: 30ms
+          else:
+            - logger.log:
+                level: WARN
+                tag: bt_control
+                format: "No Bluetooth host connected: pair T-Keyboard in the PC's Bluetooth settings"
+  - id: bt_status
+    then:
+      - lambda: |-
+          const bool connected = id(bt_connected);
+          std::string text = "nicht verbunden";
+          uint32_t color = 0xFF806D;
+          if (connected) {
+            const char *name = bt_devices::name_of(id(bt_peer));
+            text = name != nullptr ? name : "verbunden";
+            color = 0x66E096;
+          } else if (id(bt_pairing_until) != 0) {
+            text = "Kopplung aktiv";
+            color = 0xFFB347;
+          } else if (id(bt_selected) != 0) {
+            text = "Warte: " + bt_devices::label_of(id(bt_selected));
+            color = 0xFFB347;
+          }
+          lv_label_set_text(id(bt_status_label), text.c_str());
+          lv_obj_set_style_text_color(id(bt_status_label), lv_color_hex(color), LV_PART_MAIN);
+          for (lv_obj_t *icon : {id(bt_icon_previous), id(bt_icon_play_pause), id(bt_icon_next), id(bt_icon_mute)})
+            lv_obj_set_style_text_color(icon, lv_color_hex(connected ? 0x68D9FF : 0x50606A), LV_PART_MAIN);
+      - script.execute: refresh_leds
+      - if:
+          condition:
+            lambda: 'return id(current_screen) == media_menu::SCREEN_BT_DEVICES;'
+          then:
+            - script.execute: bt_devices_render
+  # Follows the connected host and its name, the pairing window and which hosts may connect
+  - id: bt_poll
+    then:
+      - lambda: |-
+          using namespace bt_devices;
+          if (!bt_devices::setup())
+            return;
+          bool changed = false;
+          if (id(bt_pairing_until) != 0 && int32_t(millis() - id(bt_pairing_until)) >= 0) {
+            ESP_LOGI("bt_devices", "Pairing mode ended");
+            id(bt_pairing_until) = 0;
+            changed = true;
+          }
+          // A host paired while a single host was selected becomes the selected one
+          if (id(bt_pairing_new) != 0 && is_bonded(id(bt_pairing_new))) {
+            if (id(bt_selected) != 0)
+              id(bt_selected) = id(bt_pairing_new);
+            id(bt_pairing_new) = 0;
+            changed = true;
+          }
+          Peer peer;
+          if (take_peer(peer)) {
+            if (peer.address != id(bt_peer)) {
+              id(bt_peer) = peer.address;
+              bool reject = false;
+              if (peer.address == 0) {
+                // Disconnected
+              } else if (id(bt_pairing_until) != 0) {
+                // Bonded hosts reconnect on their own and would take the slot of the new one
+                reject = is_bonded(peer.address);
+                if (!reject) {
+                  id(bt_pairing_new) = peer.address;
+                  id(bt_pairing_until) = 0;
+                }
+              } else {
+                // Normally the whitelist keeps other hosts out already
+                reject = id(bt_selected) != 0 && peer.address != id(bt_selected);
+              }
+              if (reject) {
+                ESP_LOGI("bt_devices", "Rejecting host %s", format_address(peer.address).c_str());
+                disconnect(peer.address);
+                id(bt_peer) = 0;
+              } else if (peer.address != 0) {
+                ESP_LOGI("bt_devices", "Host connected: %s", format_address(peer.address).c_str());
+              }
+            }
+            if (peer.address != 0 && peer.address == id(bt_peer) && peer.name[0] != '\0') {
+              ESP_LOGI("bt_devices", "Host name: %s", peer.name);
+              remember(peer.address, peer.name);
+            }
+            changed = true;
+          }
+          static uint64_t applied = UINT64_MAX;
+          const uint64_t allowed = id(bt_pairing_until) != 0 ? 0 : id(bt_selected);
+          if (allowed != applied && allow_only(allowed))
+            applied = allowed;
+          // Pairing countdown on the selection page
+          static int shown_seconds = -1;
+          const int seconds = id(bt_pairing_until) != 0 ? (int32_t(id(bt_pairing_until) - millis()) + 999) / 1000 : -1;
+          if (seconds != shown_seconds) {
+            shown_seconds = seconds;
+            if (id(current_screen) == media_menu::SCREEN_BT_DEVICES)
+              changed = true;
+          }
+          if (changed)
+            id(bt_status).execute();
+  - id: bt_devices_render
+    then:
+      - lambda: |-
+          using namespace bt_devices;
+          lv_obj_t *rows[] = {id(bt_row_0), id(bt_row_1), id(bt_row_2), id(bt_row_3), id(bt_row_4)};
+          const auto devices = bonded();
+          const int count = devices.size() + 1;
+          id(bt_cursor) = std::clamp(id(bt_cursor), 0, count - 1);
+          const int cursor = id(bt_cursor);
+          auto address_at = [&](int index) { return index == 0 ? uint64_t(0) : to_u64(devices[index - 1].bd_addr); };
+          const int first = cursor / 5 * 5;
+          for (int i = 0; i < 5; i++) {
+            const int index = first + i;
+            std::string text;
+            uint32_t color = 0xFFFFFF;
+            if (index < count) {
+              const uint64_t address = address_at(index);
+              text = index == 0 ? "Alle Geräte" : label_of(address);
+              // Marks the host that may connect
+              if (address == id(bt_selected))
+                text = "> " + text;
+              if (address != 0 && address == id(bt_peer))
+                color = 0x66E096;
+            }
+            const bool selected = index == cursor;
+            media_menu::set_row_scrolling(rows[i], selected);
+            lv_label_set_text(rows[i], text.c_str());
+            lv_obj_set_style_text_color(rows[i], lv_color_hex(selected ? 0x000000 : color), LV_PART_MAIN);
+            lv_obj_set_style_bg_color(rows[i], lv_color_hex(0x3D8BFF), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+          }
+          // Details of the entry under the cursor
+          const uint64_t address = address_at(cursor);
+          std::string state;
+          uint32_t state_color = 0x66E096;
+          if (address == 0) {
+            lv_label_set_text(id(bt_info_name), "Alle gekoppelten Geräte");
+            state = id(bt_selected) == 0 ? "aktiv" : "";
+          } else {
+            lv_label_set_text(id(bt_info_name), label_of(address).c_str());
+            if (address == id(bt_peer))
+              state = "verbunden";
+            else if (address == id(bt_selected))
+              state = "gewählt", state_color = 0xFFB347;
+            else
+              state = "gekoppelt", state_color = 0xABC4D2;
+          }
+          lv_label_set_text(id(bt_info_state), state.c_str());
+          lv_obj_set_style_text_color(id(bt_info_state), lv_color_hex(state_color), LV_PART_MAIN);
+          lv_label_set_text(id(bt_info_address), address == 0 ? "" : format_address(address).c_str());
+          // Pairing countdown
+          if (id(bt_pairing_until) != 0) {
+            const int seconds = std::max<int>(0, (int32_t(id(bt_pairing_until) - millis()) + 999) / 1000);
+            lv_label_set_text(id(bt_pair_label), (std::to_string(seconds) + " s").c_str());
+          } else {
+            lv_label_set_text(id(bt_pair_label), "Koppeln");
+          }
+          lv_obj_set_style_text_color(id(bt_pair_icon), lv_color_hex(id(bt_pairing_until) != 0 ? 0xFFB347 : 0x3D8BFF),
+                                      LV_PART_MAIN);
+          lv_label_set_text(id(bt_remove_label), id(bt_remove_armed) ? "Wirklich?" : "Entfernen");
+          lv_obj_set_style_text_color(id(bt_remove_label), lv_color_hex(id(bt_remove_armed) ? 0xFF806D : 0xFFFFFF),
+                                      LV_PART_MAIN);
+          lv_obj_set_style_text_color(id(bt_remove_icon), lv_color_hex(address == 0 ? 0x50606A : 0xFF806D),
+                                      LV_PART_MAIN);
+      - script.execute: refresh_leds
+  - id: bt_devices_refresh_later
+    mode: restart
+    then:
+      - delay: 500ms
+      - script.execute: bt_status
+  - id: bt_remove_disarm
+    mode: restart
+    then:
+      - delay: 3s
+      - lambda: 'id(bt_remove_armed) = false;'
+      - if:
+          condition:
+            lambda: 'return id(current_screen) == media_menu::SCREEN_BT_DEVICES;'
+          then:
+            - script.execute: bt_devices_render
+  # Holding H1 opens the host selection in BT-Control and the room selection in Sonos; a short press keeps
+  # its normal function.
+  - id: h1_hold
+    mode: restart
+    then:
+      - lambda: |-
+          lv_obj_t *bar = id(hold_bar);
+          lv_bar_set_value(bar, 0, LV_ANIM_OFF);
+          lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_style_anim_duration(bar, 550, LV_PART_MAIN);
+          lv_bar_set_value(bar, 100, LV_ANIM_ON);
+      - delay: 600ms
+      - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
+      - script.execute: display_activity
+      - if:
+          condition:
+            lambda: 'return id(current_screen) == media_menu::SCREEN_BT;'
+          then:
+            - script.execute:
+                id: show_screen
+                target: !lambda 'return media_menu::SCREEN_BT_DEVICES;'
+          else:
+            - lambda: 'sonos::open_rooms();'
+            - script.execute: sonos_list_timeout
+  - id: display_activity
+    mode: restart
+    then:
+      - lambda: |-
+          if (id(display_dimmed)) {
+            id(display_dimmed) = false;
+            float level;
+            id(backlight).current_values_as_brightness(&level);
+            id(backlight_output).set_level(level);
+          }
+      - script.execute: sleep_check
+      - delay: 1min
+      - lambda: |-
+          id(display_dimmed) = true;
+          float level;
+          id(backlight).current_values_as_brightness(&level);
+          id(backlight_output).set_level(level);
+  # The display turns off after the selected time (default 10 min) without input, except while VLC or Sonos plays in its view.
+  - id: sleep_check
+    then:
+      - if:
+          condition:
+            lambda: |-
+              const int screen = id(current_screen);
+              const bool playing = (screen == media_menu::SCREEN_VLC && !id(vlc_stopped)) ||
+                                   (screen == media_menu::SCREEN_SONOS && sonos::playing());
+              return id(backlight).remote_values.is_on() && !playing && std::string(id(sleep_timeout).current_option()) != "Nie";
+          then:
+            - script.execute: display_sleep
+          else:
+            - script.stop: display_sleep
+  - id: display_sleep
+    mode: restart
+    then:
+      - delay: !lambda |-
+          const auto option = id(sleep_timeout).current_option();
+          return std::max(1, atoi(std::string(option).c_str())) * 60000;
+      - light.turn_off: backlight
+  # Without backlight the panels still show the last picture, so the icons would keep burning in. A full-screen
+  # layer alternates white and black to clear the afterimage, stays black, and LVGL stops drawing until the display
+  # is turned on again. LVGL's own snow is not used: its many small blocks stall the main loop.
+  - id: screen_saver
+    mode: restart
+    then:
+      - lvgl.widget.show: saver_layer
+      - repeat:
+          count: !lambda 'return id(saver_enabled).state ? 15 : 0;'
+          then:
+            - lvgl.obj.update:
+                id: saver_layer
+                bg_color: 0xFFFFFF
+            - delay: 1s
+            - lvgl.obj.update:
+                id: saver_layer
+                bg_color: 0x000000
+            - delay: 1s
+      - lvgl.pause:
+  # Sends the first queued Sonos request (sonos.h); the 100 ms interval starts it.
+  - id: sonos_send
+    mode: single
+    then:
+      - lambda: 'sonos::next_request();'
+      - http_request.post:
+          url: !lambda 'return sonos::current().url;'
+          request_headers:
+            Content-Type: 'text/xml; charset="utf-8"'
+            SOAPACTION: !lambda 'return sonos::current().action.c_str();'
+          body: !lambda 'return sonos::current().body;'
+          timeout: !lambda 'return sonos::current().timeout_ms;'
+          capture_response: true
+          max_response_buffer_size: 64kB
+          on_response:
+            then:
+              - lambda: 'sonos::handle_response(response->status_code, body);'
+          on_error:
+            then:
+              - lambda: 'sonos::handle_error();'
+  # Draws the Sonos view when sonos.h reports a change
+  - id: sonos_render
+    then:
+      - lambda: |-
+          using namespace sonos;
+          const auto &s = state();
+          static uint32_t rendered = UINT32_MAX;
+          static bool volume_shown = false;
+          if (s.changes == rendered && volume_visible() == volume_shown)
+            return;
+          rendered = s.changes;
+          volume_shown = volume_visible();
+          auto set_text = [](lv_obj_t *label, const char *text) {
+            if (strcmp(lv_label_get_text(label), text) != 0)
+              lv_label_set_text(label, text);
+          };
+          std::string room = has_room() ? s.saved.name : "Kein Raum";
+          if (s.group_size > 1)
+            room += " +" + std::to_string(s.group_size - 1);
+          set_text(id(sonos_room), room.c_str());
+          const char *title = s.title.c_str();
+          if (!has_room())
+            title = "H1: Raum wählen";
+          else if (!s.reachable)
+            title = "Sonos nicht erreichbar";
+          else if (s.transport.empty())
+            title = "...";
+          else if (s.transport == "STOPPED" || s.transport == "NO_MEDIA_PRESENT")
+            title = s.title.empty() ? "Keine Wiedergabe" : title;
+          else if (s.title.empty())
+            title = "Unbekannter Titel";
+          set_text(id(sonos_title), title);
+          const std::string volume = "Lautstärke " + std::to_string(s.volume);
+          set_text(id(sonos_artist), volume_shown ? volume.c_str() : s.artist.c_str());
+          static int shown_playing = -1;
+          if (int(playing()) != shown_playing) {
+            shown_playing = playing();
+            lv_label_set_text(id(sonos_play_icon), playing() ? "\U000F03E4" : "\U000F040A");
+            lv_obj_set_style_text_color(id(sonos_play_icon), lv_color_hex(playing() ? 0xFF806D : 0x66E096),
+                                        LV_PART_MAIN);
+            id(sleep_check).execute();
+          }
+          lv_obj_set_hidden(id(sonos_list), s.list == LIST_NONE);
+          if (s.list != LIST_NONE) {
+            lv_obj_t *rows[] = {id(sonos_row_0), id(sonos_row_1), id(sonos_row_2), id(sonos_row_3), id(sonos_row_4)};
+            const bool message = !s.list_loaded || !s.list_message.empty();
+            const int first = s.list_index / 5 * 5;
+            for (int i = 0; i < 5; i++) {
+              const int index = first + i;
+              const bool selected = !message && index == s.list_index;
+              std::string text;
+              uint32_t color = 0xFFFFFF;
+              if (message) {
+                text = i == 2 ? s.list_message : "";
+                color = 0xABC4D2;
+              } else if (index < list_size()) {
+                if (s.list == LIST_ROOMS) {
+                  const auto &entry = s.rooms[index];
+                  text = entry.name;
+                  if (entry.group_size > 1)
+                    text += " +" + std::to_string(entry.group_size - 1);
+                  if (entry.name == s.saved.name)
+                    color = 0x66E096;
+                } else {
+                  const auto &entry = s.favourites[index];
+                  text = entry.title.empty() ? "(ohne Name)" : entry.title;
+                  // Shortcuts (Sonos Radio, apps) have no address the local API can play
+                  if (entry.uri.empty())
+                    color = 0x7A8A94;
+                }
+              }
+              if (selected)
+                color = 0x000000;
+              media_menu::set_row_scrolling(rows[i], selected);
+              set_text(rows[i], text.c_str());
+              lv_obj_set_style_text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
+              lv_obj_set_style_bg_color(rows[i], lv_color_hex(0xE8E8E8), LV_PART_MAIN);
+              lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+            }
+          }
+          if (id(current_screen) == media_menu::SCREEN_SONOS)
+            id(refresh_leds).execute();
+  - id: sonos_list_timeout
+    mode: restart
+    then:
+      - delay: 30s
+      - lambda: 'sonos::close_list();'
+  - id: sonos_message_clear
+    mode: restart
+    then:
+      - delay: 2s
+      - lambda: |-
+          sonos::state().list_message.clear();
+          sonos::changed();
+  # Games: scrambles random values with growing delays, then locks in the drawn one
+  - id: draw_reveal
+    mode: restart
+    then:
+      - while:
+          condition:
+            lambda: 'return games::state().frame < games::REVEAL_FRAMES;'
+          then:
+            - lambda: |-
+                games::next_frame();
+                games::show(id(draw_tile), id(draw_large), id(draw_medium), id(draw_small), id(draw_name),
+                            games::state().scramble, false);
+            - script.execute: refresh_leds
+            - delay: !lambda 'return games::frame_delay_ms(games::state().frame);'
+      - lambda: |-
+          games::state().revealing = false;
+          id(nav_flash_count)[0] = 1;
+      - script.execute: draw_render
+      - script.execute: refresh_leds
+      - delay: 400ms
+      - lambda: 'id(nav_flash_count)[0] = 0;'
+      - script.execute: refresh_leds
+  - id: draw_render
+    then:
+      - lambda: |-
+          if (!games::state().revealing) {
+            lv_obj_t *label = games::show(id(draw_tile), id(draw_large), id(draw_medium), id(draw_small),
+                                          id(draw_name), games::target(), true);
+            if (id(nav_flash_count)[0] > 0)
+              games::pop(label);
+          }
+          lv_label_set_text(id(draw_count), games::count_text().c_str());
+          lv_label_set_text(id(draw_history), games::history().c_str());
+          lv_label_set_text(id(draw_mode), games::mode_text().c_str());
+          if (games::state().game == games::GAME_COLORS)
+            lv_obj_add_flag(id(draw_mode_tile), LV_OBJ_FLAG_HIDDEN);
+          else
+            lv_obj_remove_flag(id(draw_mode_tile), LV_OBJ_FLAG_HIDDEN);
+  # Options: H3 (-1) / H4 (+1) on the selected setting
+  - id: option_change
+    parameters:
+      step: int
+    then:
+      - lambda: |-
+          using namespace media_menu;
+          switch (id(option_index)) {
+            case OPTION_BRIGHTNESS: {
+              const float level = id(backlight).remote_values.get_brightness();
+              auto call = id(backlight).turn_on();
+              call.set_brightness(std::clamp(roundf(level * 10 + step) / 10, 0.1f, 1.0f));
+              call.perform();
+              break;
+            }
+            case OPTION_DIM: {
+              auto call = id(dim_level).make_call();
+              call.set_value(std::clamp(id(dim_level).state + 5 * step, 5.0f, 100.0f));
+              call.perform();
+              // Show the dimmed level for a moment
+              id(display_dimmed) = true;
+              float level;
+              id(backlight).current_values_as_brightness(&level);
+              id(backlight_output).set_level(level);
+              id(option_undim).execute();
+              break;
+            }
+            case OPTION_SLEEP: {
+              auto call = id(sleep_timeout).make_call();
+              if (step > 0)
+                call.select_next(false);
+              else
+                call.select_previous(false);
+              call.perform();
+              break;
+            }
+            case OPTION_SAVER:
+              if (step > 0)
+                id(saver_enabled).turn_on();
+              else
+                id(saver_enabled).turn_off();
+              break;
+            case OPTION_LEDS: {
+              auto call = id(led_level).make_call();
+              call.set_value(std::clamp(id(led_level).state + 10 * step, 10.0f, 100.0f));
+              call.perform();
+              break;
+            }
+            case OPTION_LED_TEST:
+              if (step > 0)
+                id(led_test_active) = true;
+              break;
+            case OPTION_SONOS:
+            case OPTION_RESTART:
+              if (step < 0)
+                break;
+              if (!id(option_armed)) {
+                id(option_armed) = true;
+                id(option_disarm).execute();
+              } else {
+                id(option_armed) = false;
+                if (id(option_index) == OPTION_SONOS) {
+                  sonos::forget_room();
+                } else {
+                  ESP_LOGI("media_menu", "Restart from the options");
+                  App.safe_reboot();
+                }
+              }
+              break;
+          }
+      - script.execute: options_render
+  - id: led_test_change
+    parameters:
+      step: int
+    then:
+      - lambda: |-
+          using namespace media_menu;
+          switch (id(led_test_mode)) {
+            case LED_TEST_SINGLE:
+              id(led_test_led) = (id(led_test_led) + step + 14) % 14;
+              break;
+            case LED_TEST_HUE:
+              id(led_test_hue) = (id(led_test_hue) + 30 * step + 360) % 360;
+              break;
+            case LED_TEST_LEVEL: {
+              static const int levels[] = {1, 2, 5, 10, 20, 30, 50, 75, 100};
+              constexpr int count = sizeof(levels) / sizeof(levels[0]);
+              int index = 0;
+              while (index < count - 1 && levels[index] < id(led_test_level))
+                index++;
+              id(led_test_level) = levels[std::clamp(index + step, 0, count - 1)];
+              break;
+            }
+          }
+  - id: option_disarm
+    mode: restart
+    then:
+      - delay: 3s
+      - lambda: 'id(option_armed) = false;'
+      - if:
+          condition:
+            lambda: 'return id(current_screen) == media_menu::SCREEN_OPTIONS;'
+          then:
+            - script.execute: options_render
+  - id: option_undim
+    mode: restart
+    then:
+      - delay: 2s
+      - script.execute: display_activity
+  - id: options_render
+    then:
+      - lambda: |-
+          using namespace media_menu;
+          auto set_text = [](lv_obj_t *label, const std::string &text) {
+            if (text != lv_label_get_text(label))
+              lv_label_set_text(label, text.c_str());
+          };
+          static const char *const names[OPTION_COUNT] = {
+              "Helligkeit", "Gedimmt", "Abschaltzeit", "Bildschirmschoner",
+              "Tasten-LEDs", "LED-Test", "Sonos-Raum", "Geräteinfo", "Neustart"};
+          static const char *const test_names[LED_TEST_COUNT] = {
+              "Tastenfarben", "Einzel-LED", "Farbton", "Helligkeit", "Werkstest 1", "Werkstest 2", "Alle aus"};
+          const bool testing = id(led_test_active);
+          // In the LED test H1 lists the tests instead of the options
+          const int option = testing ? id(led_test_mode) : id(option_index);
+          const int count = testing ? LED_TEST_COUNT : OPTION_COUNT;
+          const char *const *row_names = testing ? test_names : names;
+          lv_obj_t *rows[] = {id(option_row_0), id(option_row_1), id(option_row_2), id(option_row_3),
+                              id(option_row_4)};
+          const int first = option / 5 * 5;
+          for (int i = 0; i < 5; i++) {
+            const int index = first + i;
+            const bool selected = index == option;
+            media_menu::set_row_scrolling(rows[i], selected);
+            set_text(rows[i], index < count ? row_names[index] : "");
+            lv_obj_set_style_text_color(rows[i], lv_color_hex(selected ? 0x000000 : 0xFFFFFF), LV_PART_MAIN);
+            lv_obj_set_style_bg_color(rows[i], lv_color_hex(0x2ECC71), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+          }
+          // H2 (and for the device info H3/H4): title, value, detail line
+          struct Info {
+            std::string title, value, detail;
+          };
+          Info info[3];
+          info[0].title = row_names[option];
+          int signal = -1;  // Wi-Fi bars 0–4 in the device info
+          int percent = 0;   // Signal quality: -100 dBm = 0 %, -50 dBm = 100 %
+          uint32_t value_color = 0xFFFFFF;
+          char buffer[64];
+          if (testing) {
+            static const char *const hue_names[] = {"Rot", "Orange", "Gelb", "Gelbgrün", "Grün", "Grün",
+                                                    "Cyan", "Azur", "Blau", "Violett", "Magenta", "Pink"};
+            switch (option) {
+              case LED_TEST_KEYS:
+                info[0].title = "Erwartet";
+                info[0].value = "H2 Grün";
+                info[0].detail = "H1 Rot, Drehregler Gelb";
+                info[1].value = "H3 Blau";
+                info[2].value = "H4 Weiß";
+                break;
+              case LED_TEST_SINGLE: {
+                const int led = id(led_test_led);
+                snprintf(buffer, sizeof(buffer), "LED %d", led);
+                info[0].value = buffer;
+                // Mapping of the driver: key n = LEDs 3(n-1) and 3(n-1)+1, every third LED is unused
+                if (led % 3 == 2)
+                  info[0].detail = "im Treiber keiner Taste zugeordnet";
+                else if (led / 3 == 4)
+                  info[0].detail = "im Treiber: Drehregler";
+                else {
+                  snprintf(buffer, sizeof(buffer), "im Treiber: Taste H%d", led / 3 + 1);
+                  info[0].detail = buffer;
+                }
+                break;
+              }
+              case LED_TEST_HUE: {
+                const int hue = id(led_test_hue);
+                snprintf(buffer, sizeof(buffer), "%d°", hue);
+                info[0].value = buffer;
+                info[0].detail = hue_names[hue / 30];
+                // Firmware V1 only shows red to orange, see docs/stm32-firmware-update.md
+                if (id(keyboard).get_firmware_version(tkeyboard_s3_pro::DEVICE_HOST) == 1)
+                  info[0].detail += "\nSTM32 V1: nur Rot bis Orange";
+                const lv_color_t color = lv_color_hsv_to_rgb(hue, 100, 100);
+                value_color = lv_color_to_u32(color) & 0xFFFFFF;
+                break;
+              }
+              case LED_TEST_LEVEL:
+                snprintf(buffer, sizeof(buffer), "%d %%", id(led_test_level));
+                info[0].value = buffer;
+                info[0].detail = "alle Tasten weiß";
+                break;
+              case LED_TEST_FACTORY_1:
+              case LED_TEST_FACTORY_2:
+                info[0].value = "aktiv";
+                info[0].detail = "Muster der STM32-Firmware";
+                break;
+              case LED_TEST_OFF:
+                info[0].value = "aus";
+                break;
+            }
+          } else switch (option) {
+            case OPTION_BRIGHTNESS:
+              snprintf(buffer, sizeof(buffer), "%d %%", int(roundf(id(backlight).remote_values.get_brightness() * 100)));
+              info[0].value = buffer;
+              break;
+            case OPTION_DIM:
+              snprintf(buffer, sizeof(buffer), "%d %%", int(id(dim_level).state));
+              info[0].value = buffer;
+              info[0].detail = "nach 1 min";
+              break;
+            case OPTION_SLEEP:
+              info[0].value = std::string(id(sleep_timeout).current_option());
+              info[0].detail = "ohne Bedienung";
+              break;
+            case OPTION_SAVER:
+              info[0].value = id(saver_enabled).state ? "An" : "Aus";
+              info[0].detail = "Weiß/Schwarz";
+              break;
+            case OPTION_LEDS:
+              snprintf(buffer, sizeof(buffer), "%d %%", int(id(led_level).state));
+              info[0].value = buffer;
+              break;
+            case OPTION_LED_TEST:
+              info[0].value = "Tasten-LEDs";
+              info[0].detail = "prüfen";
+              break;
+            case OPTION_SONOS:
+              info[0].value = sonos::has_room() ? sonos::state().saved.name : "keiner";
+              break;
+            case OPTION_INFO: {
+              auto *wifi = wifi::global_wifi_component;
+              info[0].title = "WLAN";
+              info[1].title = "IP-Adresse";
+              info[2].title = "Laufzeit";
+              if (wifi->is_connected()) {
+                char ssid[wifi::SSID_BUFFER_SIZE];
+                info[0].value = wifi->wifi_ssid_to(std::span<char, wifi::SSID_BUFFER_SIZE>(ssid));
+                const int rssi = wifi->wifi_rssi();
+                signal = rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : rssi >= -85 ? 1 : 0;
+                percent = std::clamp(2 * (rssi + 100), 0, 100);
+                char address[network::IP_ADDRESS_BUFFER_SIZE];
+                std::string ip = wifi->get_ip_addresses()[0].str_to(address);
+                // Break after the second dot so the address fits the large font
+                const size_t dot = ip.find('.', ip.find('.') + 1);
+                if (dot != std::string::npos)
+                  ip.insert(dot + 1, "\n");
+                info[1].value = ip;
+              } else {
+                info[0].value = "getrennt";
+                info[1].value = "-";
+              }
+              const uint32_t uptime = esp_timer_get_time() / 1000000;
+              if (uptime >= 86400)
+                snprintf(buffer, sizeof(buffer), "%u d %u h", unsigned(uptime / 86400), unsigned(uptime / 3600 % 24));
+              else
+                snprintf(buffer, sizeof(buffer), "%u:%02u h", unsigned(uptime / 3600), unsigned(uptime / 60 % 60));
+              info[2].value = buffer;
+              snprintf(buffer, sizeof(buffer), "ESPHome " ESPHOME_VERSION "\nSTM32-Firmware V%u",
+                       id(keyboard).get_firmware_version(tkeyboard_s3_pro::DEVICE_HOST));
+              info[2].detail = buffer;
+              break;
+            }
+          }
+          lv_obj_t *labels[3][3] = {{id(option_title_2), id(option_value_2), id(option_detail_2)},
+                                    {id(option_title_3), id(option_value_3), id(option_detail_3)},
+                                    {id(option_title_4), id(option_value_4), id(option_detail_4)}};
+          for (int i = 0; i < 3; i++) {
+            const std::string *texts[] = {&info[i].title, &info[i].value, &info[i].detail};
+            for (int j = 0; j < 3; j++) {
+              set_text(labels[i][j], *texts[j]);
+              // Hidden labels take no space in the column
+              if (texts[j]->empty())
+                lv_obj_add_flag(labels[i][j], LV_OBJ_FLAG_HIDDEN);
+              else
+                lv_obj_remove_flag(labels[i][j], LV_OBJ_FLAG_HIDDEN);
+            }
+          }
+          lv_obj_set_style_text_color(id(option_value_2), lv_color_hex(value_color), LV_PART_MAIN);
+          static const char *const bars[] = {"\U000F092F", "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928"};
+          if (signal >= 0) {
+            set_text(id(option_signal_bars), bars[signal]);
+            snprintf(buffer, sizeof(buffer), "%d %%", percent);
+            set_text(id(option_signal_percent), buffer);
+            lv_obj_remove_flag(id(option_signal), LV_OBJ_FLAG_HIDDEN);
+          } else {
+            lv_obj_add_flag(id(option_signal), LV_OBJ_FLAG_HIDDEN);
+          }
+          // H3/H4: lower/raise, off/on, or an action that needs a second press
+          const bool action = !testing && (option == OPTION_SONOS || option == OPTION_RESTART);
+          const bool toggle = !testing && option == OPTION_SAVER;
+          std::string icon3 = "\U000F0374", caption3 = toggle ? "Aus" : "Weniger";
+          std::string icon4 = "\U000F0415", caption4 = toggle ? "An" : "Mehr";
+          uint32_t color4 = 0x2ECC71;
+          if (testing) {
+            if (option != LED_TEST_SINGLE && option != LED_TEST_HUE && option != LED_TEST_LEVEL)
+              icon3 = caption3 = icon4 = caption4 = "";
+            if (option == LED_TEST_KEYS)
+              caption3 = caption4 = "";
+          } else if (option == OPTION_LED_TEST) {
+            icon3 = caption3 = "";
+            icon4 = "\U000F040A";
+            caption4 = "Starten";
+          } else if (option == OPTION_INFO) {
+            icon3 = caption3 = icon4 = caption4 = "";
+          } else if (action) {
+            icon3 = caption3 = "";
+            icon4 = option == OPTION_SONOS ? "\U000F01B4" : "\U000F0709";
+            caption4 = id(option_armed) ? "Nochmal" : option == OPTION_SONOS ? "Vergessen" : "Neustart";
+            // Armed: white instead of green, the caption asks for the second press
+            color4 = id(option_armed) ? 0xFFFFFF : 0x2ECC71;
+          }
+          set_text(id(option_icon_3), icon3);
+          set_text(id(option_caption_3), caption3);
+          set_text(id(option_icon_4), icon4);
+          set_text(id(option_caption_4), caption4);
+          lv_obj_set_style_text_color(id(option_icon_3), lv_color_hex(0x2ECC71), LV_PART_MAIN);
+          lv_obj_set_style_text_color(id(option_icon_4), lv_color_hex(color4), LV_PART_MAIN);
+      - script.execute: refresh_leds
+  - id: refresh_leds
+    then:
+      - lambda: |-
+          using namespace esphome::tkeyboard_s3_pro;
+          using namespace media_menu;
+          struct Led {
+            bool on;
+            uint16_t hue;
+            uint8_t saturation;
+            uint8_t brightness;
+          };
+          Led leds[5]{};
+          auto flash = [](int key) { return id(nav_flash_count)[key - 1] > 0; };
+          auto *host = id(keyboard);
+          const bool lit = id(backlight).remote_values.is_on();
+          // LED test: single LEDs and the STM32 test patterns bypass the key LEDs. Leaving them goes through the
+          // normal mode, which makes the next key LED call start from a cleared module.
+          static int raw_state = -1;  // Last single LED / pattern written, -1 = key LEDs
+          const bool testing = lit && id(current_screen) == SCREEN_OPTIONS && id(led_test_active);
+          const int test = id(led_test_mode);
+          auto reset_module = [&]() {
+            host->set_led_mode(DEVICE_HOST, LED_MODE_NORMAL);
+            host->set_led_mode(DEVICE_HOST, LED_MODE_FREE);
+            // Throwaway colour, so the next colour is written to the STM32 even if the cache holds it already
+            host->set_leds(DEVICE_HOST, 0, 1, 1, 1, true);
+          };
+          if (testing && (test == LED_TEST_SINGLE || test == LED_TEST_FACTORY_1 || test == LED_TEST_FACTORY_2)) {
+            int state = test * 100;
+            if (test == LED_TEST_SINGLE)
+              state += id(led_test_led);
+            if (state != raw_state) {
+              reset_module();
+              if (test == LED_TEST_SINGLE) {
+                host->set_leds(DEVICE_HOST, 1 << id(led_test_led), 0, 0, 40, true);
+              } else {
+                // Full brightness like the LilyGO factory test
+                host->write_register(DEVICE_HOST, REG_LED_BRIGHTNESS, 100);
+                host->set_led_mode(DEVICE_HOST, test == LED_TEST_FACTORY_1 ? LED_MODE_TEST_1 : LED_MODE_TEST_2);
+              }
+              raw_state = state;
+            }
+            return;
+          }
+          if (raw_state >= 0) {
+            reset_module();
+            raw_state = -1;
+          }
+          bool scaled = true;
+          switch (id(current_screen)) {
+            case SCREEN_MAIN:
+              leds[0] = {true, 175, 100, 12};
+              leds[1] = {true, 270, 60, 12};
+              leds[3] = {true, 0, 0, 12};
+              break;
+            case SCREEN_MEDIA:
+              leds[0] = {true, 28, 100, 12};
+              leds[1] = {true, 215, 100, 12};
+              leds[2] = {true, 0, 0, 12};
+              break;
+            case SCREEN_OPTIONS: {
+              if (testing) {
+                // Unscaled, so the test does not depend on the LED brightness setting
+                scaled = false;
+                if (test == LED_TEST_KEYS) {
+                  leds[0] = {true, 0, 100, 30};
+                  leds[1] = {true, 120, 100, 30};
+                  leds[2] = {true, 240, 100, 30};
+                  leds[3] = {true, 0, 0, 30};
+                  leds[4] = {true, 60, 100, 30};
+                } else if (test == LED_TEST_HUE) {
+                  for (auto &led : leds)
+                    led = {true, uint16_t(id(led_test_hue)), 100, 30};
+                } else if (test == LED_TEST_LEVEL) {
+                  for (auto &led : leds)
+                    led = {true, 0, 0, uint8_t(id(led_test_level))};
+                }
+                break;
+              }
+              const int option = id(option_index);
+              const bool action = option == OPTION_SONOS || option == OPTION_RESTART || option == OPTION_LED_TEST;
+              leds[0] = {true, 140, 100, uint8_t(flash(1) ? 45 : 12)};
+              leds[2] = {option != OPTION_INFO && !action, 0, 0, uint8_t(flash(3) ? 45 : 12)};
+              leds[3] = {option != OPTION_INFO, 140, uint8_t(id(option_armed) ? 100 : 0),
+                         uint8_t(flash(4) || id(option_armed) ? 45 : 12)};
+              break;
+            }
+            case SCREEN_GAMES:
+              leds[0] = {true, 44, 100, 12};
+              leds[1] = {true, 175, 100, 12};
+              leds[2] = {true, 8, 80, 12};
+              break;
+            case SCREEN_DRAW: {
+              const bool lit = games::state().revealing || flash(1) ||
+                               (games::state().game == games::GAME_COLORS && games::target() >= 0);
+              leds[0] = {true, games::led_hue(), 100, uint8_t(flash(1) ? 70 : lit ? 45 : 12)};
+              leds[2] = {games::state().game != games::GAME_COLORS, 200, 30, 12};
+              leds[3] = {true, 12, 90, 12};
+              break;
+            }
+            case SCREEN_VLC: {
+              const auto &state = id(playback_state);
+              if (id(picker_active))
+                leds[0] = {true, 28, 100, 70};
+              else
+                leds[0] = {state == "playing" || state == "paused", uint16_t(state == "paused" ? 48 : 145), 100, 12};
+              for (int key = 2; key <= 3; key++)
+                leds[key - 1] = {flash(key) || !state.empty(), 195, 100, uint8_t(flash(key) ? 45 : 12)};
+              leds[3] = {!state.empty(), uint16_t(id(vlc_stopped) ? 145 : 12), 90, 12};
+              break;
+            }
+            case SCREEN_BT:
+              // Blue while a PC is connected; a press without connection flashes red. Play/Pause is bright white
+              // while playback is assumed to run.
+              for (int key = 1; key <= 4; key++)
+                leds[key - 1] = {id(bt_connected) || flash(key), uint16_t(id(bt_connected) ? 215 : 0), 100,
+                                 uint8_t(flash(key) ? 45 : 12)};
+              if (id(bt_connected) && id(bt_playing))
+                leds[1] = {true, 0, 0, 80};
+              break;
+            case SCREEN_SONOS: {
+              const bool known = !sonos::state().transport.empty();
+              if (sonos::state().list != sonos::LIST_NONE)
+                leds[0] = {true, 28, 100, 70};
+              else
+                leds[0] = {known, uint16_t(sonos::playing() ? 145 : 48), 100, 12};
+              for (int key = 2; key <= 3; key++)
+                leds[key - 1] = {flash(key) || known, 195, 100, uint8_t(flash(key) ? 45 : 12)};
+              leds[3] = {known, uint16_t(sonos::playing() ? 12 : 145), 90, 12};
+              break;
+            }
+            case SCREEN_BT_DEVICES:
+              leds[0] = {true, 215, 100, uint8_t(flash(1) ? 45 : 12)};
+              leds[1] = {true, 28, 100, uint8_t(flash(2) || id(bt_pairing_until) != 0 ? 45 : 12)};
+              leds[2] = {true, 0, 100, uint8_t(flash(3) || id(bt_remove_armed) ? 45 : 12)};
+              break;
+          }
+          if (id(knob_led_active) && !testing)
+            leds[4] = {true, 42, 30, 40};
+          for (uint8_t key = 1; key <= 5; key++) {
+            const Led &led = leds[key - 1];
+            const uint8_t brightness =
+                scaled ? std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f)) : led.brightness;
+            id(keyboard).set_key_led(DEVICE_HOST, key, lit && led.on ? LED_EFFECT_SOLID : LED_EFFECT_OFF, led.hue,
+                                     led.saturation, brightness);
+          }
+          id(keyboard).flush_key_leds();
+  - id: knob_feedback
+    mode: restart
+    then:
+      - lambda: 'id(knob_led_active) = true;'
+      - script.execute: refresh_leds
+      - delay: 200ms
+      - lambda: 'id(knob_led_active) = false;'
+      - script.execute: refresh_leds
+  - id: navigation_feedback
+    mode: parallel
+    max_runs: 8
+    parameters:
+      key: int
+    then:
+      - lambda: 'id(nav_flash_count)[key - 1]++;'
+      - script.execute: refresh_leds
+      - delay: 200ms
+      - lambda: |-
+          auto &count = id(nav_flash_count)[key - 1];
+          if (count > 0) count--;
+      - script.execute: refresh_leds
+  - id: picker_render
+    then:
+      - lambda: |-
+          lv_obj_t *rows[] = {id(picker_row_0), id(picker_row_1), id(picker_row_2), id(picker_row_3),
+                              id(picker_row_4)};
+          const auto &list = vlc_playlist::playlist();
+          const int first = id(picker_index) / 5 * 5;
+          for (int i = 0; i < 5; i++) {
+            const int index = first + i;
+            const bool selected = index == id(picker_index);
+            const char *text = "";
+            if (index < (int) list.size())
+              text = *list.name(index) ? list.name(index) : "(ohne Name)";
+            media_menu::set_row_scrolling(rows[i], selected);
+            lv_label_set_text(rows[i], text);
+            uint32_t color = index == list.current() ? 0x66E096 : 0xFFFFFF;
+            if (selected)
+              color = 0x000000;
+            lv_obj_set_style_text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
+            lv_obj_set_style_bg_color(rows[i], lv_color_hex(0xFF8800), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+          }
+  - id: picker_message
+    parameters:
+      text: string
+    then:
+      - lambda: |-
+          lv_obj_t *rows[] = {id(picker_row_0), id(picker_row_1), id(picker_row_2), id(picker_row_3),
+                              id(picker_row_4)};
+          for (int i = 0; i < 5; i++) {
+            media_menu::set_row_scrolling(rows[i], false);
+            lv_label_set_text(rows[i], i == 2 ? text.c_str() : "");
+            lv_obj_set_style_text_color(rows[i], lv_color_hex(0xABC4D2), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(rows[i], LV_OPA_TRANSP, LV_PART_MAIN);
+          }
+  - id: picker_open
+    mode: single
+    then:
+      - lambda: |-
+          id(picker_active) = true;
+          id(picker_loaded) = false;
+          lv_obj_set_hidden(id(picker_list), false);
+      - script.execute: {id: picker_message, text: "Lade Playlist ..."}
+      - script.execute: refresh_leds
+      - script.execute: picker_timeout
+      # Draw the loading message before the download blocks the main loop
+      - delay: 50ms
+      - http_request.get:
+          url: ${vlc_base_url}/requests/playlist.json
+          request_headers:
+            Authorization: !secret vlc_authorization
+          capture_response: false
+          timeout: 5s
+          on_response:
+            then:
+              - lambda: |-
+                  if (!id(picker_active))
+                    return;
+                  if (response->status_code != 200) {
+                    ESP_LOGW("vlc_remote", "VLC playlist returned HTTP %d", response->status_code);
+                    id(picker_message).execute("Fehler HTTP " + std::to_string(response->status_code));
+                    id(picker_fail).execute();
+                    return;
+                  }
+                  const uint32_t start = millis();
+                  const bool complete = vlc_playlist::playlist().load(response.get());
+                  ESP_LOGI("vlc_remote", "Playlist: %u entries in %u ms%s", (unsigned) vlc_playlist::playlist().size(),
+                           (unsigned) (millis() - start), complete ? "" : " (incomplete)");
+                  if (vlc_playlist::playlist().size() == 0) {
+                    id(picker_message).execute(complete ? "Playlist leer" : "Playlist-Fehler");
+                    id(picker_fail).execute();
+                    return;
+                  }
+                  id(picker_loaded) = true;
+                  id(picker_index) = std::max(0, vlc_playlist::playlist().current());
+                  id(picker_render).execute();
+          on_error:
+            then:
+              - script.execute: {id: picker_message, text: "VLC nicht erreichbar"}
+              - script.execute: picker_fail
+  - id: picker_move
+    parameters:
+      delta: int
+    then:
+      - script.execute: picker_timeout
+      - lambda: |-
+          const int count = vlc_playlist::playlist().size();
+          if (!id(picker_loaded) || count == 0)
+            return;
+          id(picker_index) = ((id(picker_index) + delta) % count + count) % count;
+          id(picker_render).execute();
+  - id: picker_close
+    then:
+      - script.stop: picker_timeout
+      - script.stop: picker_fail
+      - lambda: |-
+          id(picker_active) = false;
+          id(picker_loaded) = false;
+          lv_obj_set_hidden(id(picker_list), true);
+      - script.execute: refresh_leds
+  - id: picker_timeout
+    mode: restart
+    then:
+      - delay: 30s
+      - script.execute: picker_close
+  - id: picker_fail
+    mode: restart
+    then:
+      - delay: 3s
+      - script.execute: picker_close
+  - id: vlc_command
+    mode: queued
+    max_runs: 8
+    parameters:
+      query: string
+    then:
+      - http_request.get:
+          url: !lambda |-
+            std::string url = "${vlc_base_url}/requests/status.json";
+            if (!query.empty())
+              url += "?command=" + query;
+            return url;
+          request_headers:
+            Authorization: !secret vlc_authorization
+          capture_response: true
+          max_response_buffer_size: 16kB
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code != 200) {
+                    ESP_LOGW("vlc_remote", "VLC command %s returned HTTP %d", query.c_str(), response->status_code);
+                    return;
+                  }
+                  json::parse_json(body, [&query](JsonObject root) {
+                    const char *state = root["state"].as<const char *>();
+                    if (state == nullptr) {
+                      ESP_LOGW("vlc_remote", "VLC status is missing the playback state");
+                      return false;
+                    }
+                    const bool stopped = strcmp(state, "stopped") == 0;
+                    if (stopped != id(vlc_stopped)) {
+                      id(vlc_stopped) = stopped;
+                      lv_label_set_text(id(playback_icon), stopped ? "\U000F040A" : "\U000F04DB");
+                      lv_obj_set_style_text_color(id(playback_icon), lv_color_hex(stopped ? 0x66E096 : 0xFF806D),
+                                                  LV_PART_MAIN);
+                      id(sleep_check).execute();
+                    }
+                    if (id(playback_state) != state) {
+                      id(playback_state) = state;
+                      id(refresh_leds).execute();
+                    }
+                    // Hide subtitles for every new playlist item. VLC may select the subtitle track
+                    // shortly after the start, so the next two status polls repeat the command.
+                    static int subtitle_item = -1;
+                    static uint8_t subtitle_polls = 0;
+                    const int item = root["currentplid"] | -1;
+                    if (stopped) {
+                      subtitle_item = -1;
+                      subtitle_polls = 0;
+                    } else if (item != subtitle_item) {
+                      subtitle_item = item;
+                      subtitle_polls = 2;
+                    }
+                    if (subtitle_polls > 0 && query.empty()) {
+                      subtitle_polls--;
+                      id(vlc_command).execute("subtitle_track&val=-1");
+                    }
+                    JsonObjectConst meta = root["information"]["category"]["meta"].as<JsonObjectConst>();
+                    const char *title = meta["title"].as<const char *>();
+                    if (title == nullptr || *title == '\0')
+                      title = meta["filename"].as<const char *>();
+                    if (stopped)
+                      title = "Keine Wiedergabe";
+                    else if (title == nullptr || *title == '\0')
+                      title = "Unbekannter Titel";
+                    static std::string displayed_title;
+                    const bool title_changed = displayed_title != title;
+                    if (title_changed) {
+                      displayed_title = title;
+                      lv_label_set_text(id(host_title), title);
+                    }
+                    // Live streams report time and length as 0, so count their playing time locally.
+                    static uint32_t local_elapsed_ms = 0;
+                    static uint32_t last_poll_ms = millis();
+                    const uint32_t now = millis();
+                    if (stopped || title_changed)
+                      local_elapsed_ms = 0;
+                    else if (strcmp(state, "playing") == 0)
+                      local_elapsed_ms += now - last_poll_ms;
+                    last_poll_ms = now;
+                    char timing[32]{};
+                    int elapsed = root["time"] | 0;
+                    const int duration = root["length"] | 0;
+                    if (elapsed <= 0 && duration <= 0)
+                      elapsed = local_elapsed_ms / 1000;
+                    auto format_time = [](char *out, size_t size, int seconds) {
+                      if (seconds >= 3600)
+                        snprintf(out, size, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+                      else
+                        snprintf(out, size, "%d:%02d", seconds / 60, seconds % 60);
+                    };
+                    if (!stopped && elapsed >= 0) {
+                      format_time(timing, sizeof(timing), elapsed);
+                      if (duration > 0) {
+                        char total[12];
+                        format_time(total, sizeof(total), duration);
+                        strncat(timing, " / ", sizeof(timing) - strlen(timing) - 1);
+                        strncat(timing, total, sizeof(timing) - strlen(timing) - 1);
+                      }
+                    }
+                    if (strcmp(lv_label_get_text(id(playback_time)), timing) != 0)
+                      lv_label_set_text(id(playback_time), timing);
+                    return true;
+                  });
+          on_error:
+            then:
+              - logger.log:
+                  level: WARN
+                  tag: vlc_remote
+                  format: "Cannot reach VLC: check Wi-Fi, the laptop address and the VLC web interface"
+
+sensor:
+  - platform: rotary_encoder
+    id: volume_knob
+    pin_a:
+      number: GPIO4
+      mode: INPUT_PULLUP
+    pin_b:
+      number: GPIO5
+      mode: INPUT_PULLUP
+    on_clockwise:
+      - script.execute: {id: knob_turn, delta: 1}
+    on_anticlockwise:
+      - script.execute: {id: knob_turn, delta: -1}
+
+binary_sensor:
+  - platform: tkeyboard_s3_pro
+    id: key_h1
+    device: host
+    key: 1
+    on_press:
+      - if:
+          condition:
+            lambda: |-
+              const int screen = id(current_screen);
+              const bool sonos_hold = screen == media_menu::SCREEN_SONOS && sonos::has_room() &&
+                                      sonos::state().list == sonos::LIST_NONE;
+              return (screen == media_menu::SCREEN_BT || sonos_hold) && id(backlight).remote_values.is_on();
+          then:
+            - script.execute: h1_hold
+          else:
+            - script.execute: {id: key_press, key: 1}
+    on_release:
+      - if:
+          condition:
+            script.is_running: h1_hold
+          then:
+            - script.stop: h1_hold
+            - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
+            - script.execute: {id: key_press, key: 1}
+  - platform: tkeyboard_s3_pro
+    id: key_h2
+    device: host
+    key: 2
+    on_press:
+      - script.execute: {id: key_press, key: 2}
+  - platform: tkeyboard_s3_pro
+    id: key_h3
+    device: host
+    key: 3
+    on_press:
+      - script.execute: {id: key_press, key: 3}
+  - platform: tkeyboard_s3_pro
+    id: key_h4
+    device: host
+    key: 4
+    on_press:
+      - script.execute: {id: key_press, key: 4}
+  - platform: tkeyboard_s3_pro
+    id: key_knob
+    key: knob
+    on_press:
+      - script.execute: {id: key_press, key: 5}

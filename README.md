@@ -52,6 +52,7 @@ Vollständige, in CI kompilierte Konfigurationen:
 - [`example-hid.yaml`](example-hid.yaml): USB-Makro-Tastatur mit Medientasten, Shortcuts, F13/F14, Textbaustein und Lautstärke per Drehgeber
 - [`examples/hardware-test/`](examples/hardware-test/): **Erster Test auf echter Hardware**, ohne USB-HID (USB bleibt frei für Flashen und Logs), siehe [unten](#erster-hardware-test)
 - [`examples/vlc-http/vlc-http.yaml`](examples/vlc-http/vlc-http.yaml): VLC-Lautstärke und Playlist per HTTP, ohne USB-HID (siehe [Einrichtung](#beispiel-vlc-per-http-steuern))
+- [`examples/media-menu/media-menu.yaml`](examples/media-menu/media-menu.yaml): Menü nur für das Host-Modul: Hauptmenü → Mediensteuerung → VLC (per HTTP), BT-Control (Medientasten als Bluetooth-Tastatur) oder Sonos (per UPnP im LAN), außerdem Spiele → ABC, Zahlen und Farben (Zufallsgeneratoren mit animierter Auflösung) sowie Optionen (Geräteeinstellungen), siehe [unten](#beispiel-menü-mediensteuerung-mit-vlc-bt-control-und-sonos)
 - [`examples/daily-work/`](examples/daily-work/): Bedienpult für den Arbeitsalltag mit Kategorien (Home Assistant, Tools, Work), Unteransichten (E-Auto, Timer, Rechner), Werte per Drehgeber und Benachrichtigungen per LED, siehe [unten](#beispiel-arbeitsalltag-menü-mit-kategorien)
 
 Das Minimum:
@@ -389,6 +390,44 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
    ```
 
    VLC kann im Hintergrund laufen. Zum Testen einen Titel starten, am Knopf drehen, mit H3 und H2 den Titel wechseln und mit H4 stoppen. `HTTP 401` weist auf fehlende oder falsche Zugangsdaten hin; bei einem Verbindungsfehler LAN-Adresse, Firewall und Web-Interface prüfen.
+
+## Beispiel: Menü Mediensteuerung mit VLC, BT-Control und Sonos
+
+[`media-menu.yaml`](examples/media-menu/media-menu.yaml) nutzt nur das Host-Modul (H1–H4 und den Drehregler). Die Displays zeigen die Einträge der aktuellen Menüebene; die Taste unter einem Display öffnet den Eintrag. **Ein Druck auf den Drehregler führt immer zur vorherigen Ansicht.**
+
+| Ebene | H1 | H2 | H3 | H4 | Drehregler drehen |
+|---|---|---|---|---|---|
+| 0 Hauptmenü | Mediensteuerung | Spiele | – | Optionen | – |
+| 1 Mediensteuerung | VLC | BT-Control | Sonos | – | – |
+| 2 VLC | Titel; öffnet die Playlist | vorheriger Titel | nächster Titel | Start/Stopp | Lautstärke |
+| 2 BT-Control | vorheriger Titel; lang drücken: Geräteauswahl | Play/Pause | nächster Titel | Stummschalten | Lautstärke |
+| 2 Sonos | Titel; öffnet die Favoriten; lang drücken: Raumauswahl | vorheriger Titel | nächster Titel | Play/Pause | Lautstärke |
+| 1 Optionen | Liste (der ausgewählte Eintrag läuft als Lauftext, wenn er zu lang ist); nächste Einstellung | Wert der Einstellung | weniger / aus | mehr / an; Aktion (zweimal drücken) | Einstellung wählen |
+| 1 Spiele | ABC | Zahlen | Farben | – | – |
+| 2 ABC / Zahlen / Farben | Ergebnis; zieht das nächste | bisher gezogen | Modus (ABC: alle 26 / ohne Q, X, Y; Zahlen: 1–6 / 1–10 / 1–100) | neue Runde | – |
+| 3 Geräteauswahl | Liste; verbindet den ausgewählten Eintrag | Neues Gerät koppeln (60 s) | Gerät entfernen (zweimal drücken) | Details zum Eintrag | Eintrag wählen |
+
+- **VLC** funktioniert wie im [VLC-Beispiel](#beispiel-vlc-per-http-steuern) und nutzt dieselben Secrets. Ausnahme in der Playlist: **H1** startet den ausgewählten Eintrag, der Druck auf den Drehregler schließt die Playlist (zurück zur VLC-Ansicht). Zu lange Titel laufen beim ausgewählten Eintrag als Lauftext durch. Der VLC-Status wird nur abgefragt, solange die VLC-Ansicht offen ist.
+- **BT-Control** meldet sich per Bluetooth LE als Tastatur „T-Keyboard“ (HID over GATT, nur Medientasten) und sendet die Tasten an den gekoppelten PC. Einmalig in den Bluetooth-Einstellungen des PCs „Gerät hinzufügen“ wählen und „T-Keyboard“ koppeln (ohne PIN). Danach verbindet sich der PC von selbst wieder. Smartphones (Android) funktionieren ebenso, auch nach einem Neustart der Tastatur. Android leitet Play/Pause, Titelwechsel und Stummschalten nur an eine App weiter, die auf dem Handy selbst abspielt; bei Wiedergabe auf einem anderen Gerät (z. B. Sonos, Spotify Connect) wirkt nur die Lautstärke. H1 zeigt den Namen des verbundenen PCs (die Tastatur liest ihn über die bestehende Verbindung beim PC aus) oder „nicht verbunden“; die Tasten leuchten blau, solange ein PC verbunden ist. Ohne Verbindung blitzt die gedrückte Taste rot. Play/Pause leuchtet hell weiß, solange die Wiedergabe vermutlich läuft: Der PC meldet über Bluetooth keinen Wiedergabestatus, deshalb zählt die Tastatur nur ihre eigenen Play/Pause-Drücke mit (nach dem Verbinden gilt „pausiert“). Wird am PC selbst pausiert, stimmt die Anzeige bis zum nächsten Druck nicht.
+- **Geräteauswahl** (H1 in BT-Control lang drücken): Die Liste zeigt „Alle Geräte“ und die gekoppelten PCs; `>` markiert die Wahl, grün ist der verbundene PC. **H1** wählt den Eintrag: Danach darf sich nur dieser PC verbinden (ein anderer wird getrennt), bei „Alle Geräte“ jeder gekoppelte PC. **H2** öffnet für 60 Sekunden die Kopplung eines neuen PCs; ein verbundener PC wird dafür getrennt, bereits gekoppelte PCs werden in dieser Zeit abgewiesen. **H3** entfernt die Kopplung des ausgewählten PCs nach einem zweiten Druck. Die Auswahl und die Gerätenamen bleiben nach einem Neustart erhalten. Einschränkung: PCs mit wechselnder (privater) Bluetooth-Adresse lassen sich eventuell nicht einzeln wählen; dann „Alle Geräte“ nutzen.
+- **Sonos** steuert einen Sonos-Raum direkt über dessen UPnP-Schnittstelle (Port 1400) im LAN, ohne Konto oder Home Assistant. Beim ersten Öffnen sucht die Tastatur die Lautsprecher per SSDP und zeigt die Räume; **H1** wählt einen Raum, die Wahl bleibt nach einem Neustart erhalten (Raumwechsel: H1 lang drücken). Befehle gehen an den Koordinator der Gruppe, der Drehregler ändert die Gruppenlautstärke (wird 2 Sekunden lang angezeigt). H1 zeigt Raum, Titel und Interpret bzw. Sender. Ein Druck auf **H1** öffnet die Sonos-Favoriten; **H1** spielt den gewählten Eintrag, **H2/H3** blättern. Grau dargestellte Favoriten sind Verknüpfungen (z. B. Sonos Radio), die Sonos nur in der eigenen App abspielt. Ist der Raum nicht mehr erreichbar (z. B. neue IP-Adresse), sucht die Tastatur ihn erneut.
+- **Spiele** ziehen per Druck auf **H1** einen Zufallswert: Gut eine Sekunde lang laufen zufällige Werte durch, die immer langsamer werden; dann rastet das Ergebnis mit einem kurzen Zoom ein (H1 leuchtet währenddessen in wechselnden Farben). **H2** zeigt die bisher gezogenen Werte und einen Zähler, **H3** wechselt den Modus (startet eine neue Runde), **H4** startet eine neue Runde. Jedes Spiel behält seinen Verlauf, bis es neu gestartet wird.
+  - **ABC** zieht Buchstaben ohne Wiederholung, z. B. für „Stadt, Land, Fluss“, wahlweise ohne Q, X und Y. Sind alle gezogen, beginnt die nächste Runde automatisch.
+  - **Zahlen** würfeln mit Wiederholung im Bereich 1–6, 1–10 oder 1–100; H2 zeigt die letzten Würfe, den neuesten zuerst.
+  - **Farben** zieht eine von sechs Farben (Rot, Gelb, Grün, Blau, Orange, Lila): H1 füllt sich mit der Farbe und zeigt ihren Namen, die LED von H1 leuchtet passend. Dieselbe Farbe kommt nie zweimal hintereinander.
+- **Optionen** (H4 im Hauptmenü): Displayhelligkeit (10–100 %), gedimmte Helligkeit (wird beim Ändern 2 Sekunden lang angezeigt), Abschaltzeit des Displays (1, 5, 10 oder 30 Minuten oder nie), Bildschirmschoner an/aus (aus: das Display wird beim Abschalten nur schwarz), Helligkeit der Tasten-LEDs (10–100 %), LED-Test (siehe unten), Sonos-Raum vergessen (die Sonos-Ansicht sucht dann neu), Geräteinfo (verteilt auf H2–H4: WLAN-Name und Signalstärke als Balken mit Prozentangabe, IP-Adresse, Laufzeit, ESPHome- und STM32-Firmware-Version) und Neustart. Vergessen und Neustart lösen erst beim zweiten Druck auf H4 innerhalb von 3 Sekunden aus. Das Optionen-Menü ist in Grün, Schwarz und Weiß gehalten. Alle Einstellungen bleiben nach einem Neustart erhalten und lassen sich auch im Web-Interface unter `http://t-keyboard-media.local/` ändern.
+- **LED-Test** (Optionen → LED-Test, H4 startet): H1 bzw. der Drehregler wählt den Test, H3/H4 ändern den Wert, der Drehreglerknopf kehrt zur Optionsliste zurück. *Tastenfarben*: H1 rot, H2 grün, H3 blau, H4 weiß, Drehregler gelb. *Einzel-LED*: schaltet eine der 14 LEDs des Host-Moduls (0–13) direkt weiß, unabhängig von der Tastenzuordnung des Treibers (Taste n = LEDs 3(n−1) und 3(n−1)+1); das Display zeigt die erwartete Taste. *Farbton* (in 30°-Schritten) und *Helligkeit* (1–100 %) gelten für alle Tasten. Mit STM32-Firmware V1 weist *Farbton* darauf hin, dass nur Rot bis Orange möglich ist (siehe [Firmware-Update](docs/stm32-firmware-update.md)). *Werkstest 1/2* starten die eingebauten Testmuster der STM32-Firmware mit voller Helligkeit. *Alle aus* schaltet alle LEDs ab. Der Test ignoriert die eingestellte LED-Helligkeit.
+- Tasten mit langem Tastendruck zeigen unten rechts ein kleines graues Hand-Symbol. Beim Halten füllt sich am unteren Rand des Displays ein weißer Balken; ist er voll (nach 0,6 Sekunden), ist der lange Tastendruck ausgelöst. Wer vorher loslässt, löst die normale Funktion aus.
+- Die Hintergrundbeleuchtung geht nach der in den Optionen gewählten Zeit ohne Bedienung aus (Standard: zehn Minuten); in der VLC-Ansicht nur, wenn VLC gestoppt ist, in der Sonos-Ansicht nur ohne Wiedergabe. Dimmen und Wecken wie im VLC-Beispiel.
+- Gegen eingebrannte Symbole wechseln die Displays nach dem Abschalten 30 Sekunden lang vollflächig zwischen Weiß und Schwarz, bleiben dann schwarz und LVGL zeichnet nicht mehr, bis die Beleuchtung wieder angeht.
+
+Einrichtung: `examples/media-menu/secrets.yaml` mit denselben Werten wie für das [VLC-Beispiel](#beispiel-vlc-per-http-steuern) anlegen, dann flashen:
+
+```bash
+esphome run examples/media-menu/media-menu.yaml
+```
+
+Der Gerätename ist `t-keyboard-media`, OTA-Updates gehen daher an `t-keyboard-media.local`. Die Playlist-Auswertung bindet das Beispiel aus [`vlc_playlist.h`](examples/vlc-http/vlc_playlist.h) ein; beide Ordner müssen also nebeneinander liegen.
 
 ## Beispiel: Arbeitsalltag (Menü mit Kategorien)
 

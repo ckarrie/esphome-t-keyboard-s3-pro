@@ -1,0 +1,784 @@
+// Sonos control for media-menu.yaml over the local UPnP API of the speakers (SOAP over HTTP, port 1400).
+//
+// SSDP finds one speaker; its zone group state lists all rooms with their group coordinator. Playback commands
+// go to the coordinator of the selected room's group, the volume is the group volume. The requests wait in a
+// queue here; the YAML script sonos_send sends the first one with http_request and passes the answer to
+// handle_response(). This file keeps the state; the YAML draws it.
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <string>
+#include <vector>
+
+#include <fcntl.h>
+#include <lwip/inet.h>
+#include <lwip/sockets.h>
+
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+#include "esphome/core/preferences.h"
+
+namespace sonos {
+
+constexpr const char *TAG = "sonos";
+
+enum Purpose : uint8_t {
+  TOPOLOGY,
+  TRANSPORT_INFO,
+  POSITION_INFO,
+  FAVOURITES,
+  VOLUME,
+  COMMAND,
+};
+
+enum ListMode : uint8_t { LIST_NONE, LIST_ROOMS, LIST_FAVOURITES };
+
+struct Request {
+  Purpose purpose;
+  std::string url;
+  std::string action;  // SOAPACTION header
+  std::string body;
+  uint32_t timeout_ms;
+  bool started;
+  int volume_adjustment;  // VOLUME only; grows while the request waits
+};
+
+struct Room {
+  std::string name;
+  std::string ip;
+  std::string coordinator_ip;
+  std::string coordinator_uuid;
+  int group_size;
+};
+
+struct Favourite {
+  std::string title;
+  std::string uri;
+  std::string metadata;
+  bool container;
+};
+
+// Selected room, kept in flash. The address is refreshed by a new search when the room stops answering.
+struct Saved {
+  char name[40];
+  char ip[16];
+};
+
+struct State {
+  Saved saved{};
+  std::string coordinator_ip;
+  std::string coordinator_uuid;
+  int group_size = 1;
+
+  std::string transport;  // PLAYING, PAUSED_PLAYBACK, STOPPED, TRANSITIONING, ...
+  std::string title;
+  std::string artist;
+  int volume = -1;
+  uint32_t volume_shown_at = 0;
+  int failures = 0;
+  bool reachable = true;
+
+  ListMode list = LIST_NONE;
+  bool list_loaded = false;
+  int list_index = 0;
+  std::string list_message;
+  std::vector<Room> rooms;
+  std::vector<Favourite> favourites;
+
+  std::deque<Request> queue;
+  bool topology_pending = false;
+
+  // SSDP search; it finds the room list (rooms) or refreshes the address of the selected room (refresh)
+  int ssdp_socket = -1;
+  uint32_t ssdp_until = 0;
+  bool search_for_list = false;
+
+  uint32_t changes = 0;  // bumped whenever something visible changed
+};
+
+inline State &state() {
+  static State instance;
+  return instance;
+}
+
+inline void changed() { state().changes++; }
+
+// --- Saved room ---
+
+inline esphome::ESPPreferenceObject &saved_preference() {
+  static esphome::ESPPreferenceObject preference =
+      esphome::global_preferences->make_preference<Saved>(0x534F4E4F, true);
+  return preference;
+}
+
+inline void load_saved() {
+  static bool loaded = false;
+  if (loaded)
+    return;
+  loaded = true;
+  Saved saved{};
+  if (saved_preference().load(&saved)) {
+    saved.name[sizeof(saved.name) - 1] = '\0';
+    saved.ip[sizeof(saved.ip) - 1] = '\0';
+    state().saved = saved;
+  }
+}
+
+inline bool has_room() {
+  load_saved();
+  return state().saved.ip[0] != '\0';
+}
+
+inline void copy_text(char *out, size_t size, const std::string &text) {
+  size_t length = std::min(text.size(), size - 1);
+  // Do not cut a UTF-8 sequence
+  if (length < text.size())
+    while (length > 0 && (text[length] & 0xC0) == 0x80)
+      length--;
+  memcpy(out, text.data(), length);
+  out[length] = '\0';
+}
+
+// --- XML ---
+
+inline void append_utf8(std::string &out, uint32_t code) {
+  if (code < 0x80) {
+    out += char(code);
+  } else if (code < 0x800) {
+    out += char(0xC0 | (code >> 6));
+    out += char(0x80 | (code & 0x3F));
+  } else if (code < 0x10000) {
+    out += char(0xE0 | (code >> 12));
+    out += char(0x80 | ((code >> 6) & 0x3F));
+    out += char(0x80 | (code & 0x3F));
+  } else {
+    out += char(0xF0 | (code >> 18));
+    out += char(0x80 | ((code >> 12) & 0x3F));
+    out += char(0x80 | ((code >> 6) & 0x3F));
+    out += char(0x80 | (code & 0x3F));
+  }
+}
+
+inline std::string unescape(const std::string &text) {
+  std::string out;
+  out.reserve(text.size());
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] != '&') {
+      out += text[i];
+      continue;
+    }
+    const size_t end = text.find(';', i);
+    if (end == std::string::npos || end - i > 10) {
+      out += text[i];
+      continue;
+    }
+    const std::string entity = text.substr(i + 1, end - i - 1);
+    if (entity == "lt")
+      out += '<';
+    else if (entity == "gt")
+      out += '>';
+    else if (entity == "amp")
+      out += '&';
+    else if (entity == "quot")
+      out += '"';
+    else if (entity == "apos")
+      out += '\'';
+    else if (entity.size() > 1 && entity[0] == '#')
+      append_utf8(out, entity[1] == 'x' ? strtoul(entity.c_str() + 2, nullptr, 16) : strtoul(entity.c_str() + 1, nullptr, 10));
+    else
+      out += text.substr(i, end - i + 1);
+    i = end;
+  }
+  return out;
+}
+
+inline std::string escape(const std::string &text) {
+  std::string out;
+  out.reserve(text.size() + text.size() / 4);
+  for (char c : text) {
+    switch (c) {
+      case '<':
+        out += "&lt;";
+        break;
+      case '>':
+        out += "&gt;";
+        break;
+      case '&':
+        out += "&amp;";
+        break;
+      case '"':
+        out += "&quot;";
+        break;
+      default:
+        out += c;
+    }
+  }
+  return out;
+}
+
+// Text of the first <tag ...>text</tag> at or after from, still escaped; empty when missing
+inline std::string element(const std::string &xml, const char *tag, size_t from = 0, size_t *end = nullptr) {
+  const std::string open = std::string("<") + tag;
+  const std::string close = std::string("</") + tag + ">";
+  size_t start = from;
+  while ((start = xml.find(open, start)) != std::string::npos) {
+    const char next = start + open.size() < xml.size() ? xml[start + open.size()] : '\0';
+    if (next == '>' || next == ' ' || next == '/')
+      break;
+    start += open.size();
+  }
+  if (start == std::string::npos)
+    return "";
+  const size_t content = xml.find('>', start);
+  if (content == std::string::npos)
+    return "";
+  if (xml[content - 1] == '/') {
+    if (end != nullptr)
+      *end = content + 1;
+    return "";
+  }
+  const size_t stop = xml.find(close, content);
+  if (stop == std::string::npos)
+    return "";
+  if (end != nullptr)
+    *end = stop + close.size();
+  return xml.substr(content + 1, stop - content - 1);
+}
+
+// Value of name="..." in the start tag beginning at tag_start, still escaped
+inline std::string attribute(const std::string &xml, size_t tag_start, const char *name) {
+  const size_t tag_end = xml.find('>', tag_start);
+  const std::string key = std::string(" ") + name + "=\"";
+  const size_t found = xml.find(key, tag_start);
+  if (found == std::string::npos || found > tag_end)
+    return "";
+  const size_t value = found + key.size();
+  const size_t quote = xml.find('"', value);
+  if (quote == std::string::npos)
+    return "";
+  return xml.substr(value, quote - value);
+}
+
+// --- Requests ---
+
+struct Service {
+  const char *name;
+  const char *path;
+};
+constexpr Service AV_TRANSPORT{"AVTransport", "/MediaRenderer/AVTransport/Control"};
+constexpr Service GROUP_RENDERING{"GroupRenderingControl", "/MediaRenderer/GroupRenderingControl/Control"};
+constexpr Service CONTENT_DIRECTORY{"ContentDirectory", "/MediaServer/ContentDirectory/Control"};
+constexpr Service ZONE_GROUP_TOPOLOGY{"ZoneGroupTopology", "/ZoneGroupTopology/Control"};
+
+inline Request make_request(Purpose purpose, const std::string &ip, const Service &service, const char *action,
+                            const std::string &arguments, uint32_t timeout_ms = 2000) {
+  Request request{};
+  request.purpose = purpose;
+  request.url = "http://" + ip + ":1400" + service.path;
+  request.action = std::string("\"urn:schemas-upnp-org:service:") + service.name + ":1#" + action + "\"";
+  request.body = std::string(
+                     "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                     "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+                     "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:") +
+                 action + " xmlns:u=\"urn:schemas-upnp-org:service:" + service.name + ":1\">" + arguments + "</u:" +
+                 action + "></s:Body></s:Envelope>";
+  request.timeout_ms = timeout_ms;
+  return request;
+}
+
+inline void enqueue(Request &&request) {
+  // A queue that does not drain (speaker gone) must not grow without bounds
+  if (state().queue.size() >= 12) {
+    ESP_LOGW(TAG, "Request queue full, dropping a request");
+    return;
+  }
+  state().queue.push_back(std::move(request));
+}
+
+inline std::string command_ip() {
+  return state().coordinator_ip.empty() ? std::string(state().saved.ip) : state().coordinator_ip;
+}
+
+inline bool pending(Purpose purpose) {
+  for (const auto &request : state().queue)
+    if (request.purpose == purpose)
+      return true;
+  return false;
+}
+
+inline void request_topology(const std::string &ip) {
+  if (state().topology_pending)
+    return;
+  state().topology_pending = true;
+  enqueue(make_request(TOPOLOGY, ip, ZONE_GROUP_TOPOLOGY, "GetZoneGroupState", "", 3000));
+}
+
+// Playback state and title; skipped while the last poll still waits in the queue
+inline void request_status() {
+  if (!has_room() || pending(TRANSPORT_INFO) || pending(POSITION_INFO))
+    return;
+  const std::string ip = command_ip();
+  enqueue(make_request(TRANSPORT_INFO, ip, AV_TRANSPORT, "GetTransportInfo", "<InstanceID>0</InstanceID>"));
+  enqueue(make_request(POSITION_INFO, ip, AV_TRANSPORT, "GetPositionInfo", "<InstanceID>0</InstanceID>"));
+}
+
+inline void command(const char *action, const std::string &arguments = "") {
+  if (!has_room())
+    return;
+  enqueue(make_request(COMMAND, command_ip(), AV_TRANSPORT, action, "<InstanceID>0</InstanceID>" + arguments));
+}
+
+inline void play() { command("Play", "<Speed>1</Speed>"); }
+inline void pause() { command("Pause"); }
+inline void next() { command("Next"); }
+inline void previous() { command("Previous"); }
+inline bool playing() { return state().transport == "PLAYING" || state().transport == "TRANSITIONING"; }
+
+inline void toggle_play() {
+  if (playing()) {
+    pause();
+    state().transport = "PAUSED_PLAYBACK";
+  } else {
+    play();
+    state().transport = "PLAYING";
+  }
+  changed();
+}
+
+inline std::string volume_arguments(int adjustment) {
+  return "<InstanceID>0</InstanceID><Adjustment>" + std::to_string(adjustment) + "</Adjustment>";
+}
+
+// Knob steps add up in the waiting request, so fast turning sends few requests
+inline void change_volume(int adjustment) {
+  if (!has_room())
+    return;
+  for (auto &request : state().queue) {
+    if (request.purpose == VOLUME && !request.started) {
+      request.volume_adjustment += adjustment;
+      request.body = make_request(VOLUME, command_ip(), GROUP_RENDERING, "SetRelativeGroupVolume",
+                                  volume_arguments(request.volume_adjustment))
+                         .body;
+      return;
+    }
+  }
+  Request request = make_request(VOLUME, command_ip(), GROUP_RENDERING, "SetRelativeGroupVolume",
+                                 volume_arguments(adjustment));
+  request.volume_adjustment = adjustment;
+  enqueue(std::move(request));
+}
+
+inline bool volume_visible() {
+  return state().volume >= 0 && esphome::millis() - state().volume_shown_at < 2000;
+}
+
+// --- Lists ---
+
+inline void close_list() {
+  if (state().list == LIST_NONE)
+    return;
+  state().list = LIST_NONE;
+  state().list_loaded = false;
+  state().list_message.clear();
+  changed();
+}
+
+inline int list_size() {
+  if (!state().list_loaded)
+    return 0;
+  return state().list == LIST_ROOMS ? state().rooms.size() : state().favourites.size();
+}
+
+inline void move_list(int delta) {
+  const int count = list_size();
+  if (count == 0)
+    return;
+  state().list_index = ((state().list_index + delta) % count + count) % count;
+  changed();
+}
+
+inline void open_favourites() {
+  if (!has_room())
+    return;
+  auto &s = state();
+  s.list = LIST_FAVOURITES;
+  s.list_loaded = false;
+  s.list_message = "Lade Favoriten ...";
+  s.favourites.clear();
+  enqueue(make_request(FAVOURITES, s.saved.ip, CONTENT_DIRECTORY, "Browse",
+                       "<ObjectID>FV:2</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
+                       "<Filter>dc:title,res,upnp:class,r:resMD</Filter><StartingIndex>0</StartingIndex>"
+                       "<RequestedCount>40</RequestedCount><SortCriteria></SortCriteria>",
+                       5000));
+  changed();
+}
+
+// --- SSDP search ---
+
+inline void stop_search() {
+  if (state().ssdp_socket >= 0) {
+    lwip_close(state().ssdp_socket);
+    state().ssdp_socket = -1;
+  }
+}
+
+inline bool start_search(bool for_list) {
+  auto &s = state();
+  s.search_for_list = s.search_for_list || for_list;
+  if (s.ssdp_socket >= 0)
+    return true;
+  const int fd = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (fd < 0) {
+    ESP_LOGW(TAG, "Cannot create the SSDP socket");
+    return false;
+  }
+  lwip_fcntl(fd, F_SETFL, lwip_fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+  const uint8_t ttl = 2;
+  lwip_setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
+  static const char SEARCH[] =
+      "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"
+      "ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n";
+  sockaddr_in to{};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(1900);
+  to.sin_addr.s_addr = inet_addr("239.255.255.250");
+  // UDP may get lost; a second message costs nothing
+  for (int i = 0; i < 2; i++)
+    lwip_sendto(fd, SEARCH, sizeof(SEARCH) - 1, 0, reinterpret_cast<sockaddr *>(&to), sizeof(to));
+  s.ssdp_socket = fd;
+  s.ssdp_until = esphome::millis() + 3000;
+  ESP_LOGD(TAG, "Searching speakers");
+  return true;
+}
+
+// Ends the search at the first answer: every speaker knows all rooms
+inline void poll_search() {
+  auto &s = state();
+  if (s.ssdp_socket < 0)
+    return;
+  char buffer[512];
+  sockaddr_in from{};
+  socklen_t length = sizeof(from);
+  const int received =
+      lwip_recvfrom(s.ssdp_socket, buffer, sizeof(buffer) - 1, 0, reinterpret_cast<sockaddr *>(&from), &length);
+  if (received > 0) {
+    buffer[received] = '\0';
+    if (strstr(buffer, "ZonePlayer") != nullptr || strstr(buffer, "Sonos") != nullptr) {
+      char ip[16];
+      inet_ntoa_r(from.sin_addr, ip, sizeof(ip));
+      ESP_LOGD(TAG, "Speaker found at %s", ip);
+      stop_search();
+      request_topology(ip);
+      return;
+    }
+  }
+  if (int32_t(esphome::millis() - s.ssdp_until) >= 0) {
+    stop_search();
+    ESP_LOGW(TAG, "No speaker answered the search");
+    if (s.search_for_list && s.list == LIST_ROOMS) {
+      s.list_message = "Kein Sonos gefunden";
+      changed();
+    }
+    s.search_for_list = false;
+  }
+}
+
+inline void open_rooms() {
+  auto &s = state();
+  s.list = LIST_ROOMS;
+  s.list_loaded = false;
+  s.list_message = "Suche Sonos ...";
+  s.rooms.clear();
+  start_search(true);
+  changed();
+}
+
+// --- Selecting ---
+
+// Forgets the saved room; the Sonos view then searches the speakers again.
+inline void forget_room() {
+  load_saved();
+  auto &s = state();
+  s.saved = Saved{};
+  saved_preference().save(&s.saved);
+  s.coordinator_ip.clear();
+  s.coordinator_uuid.clear();
+  s.group_size = 0;
+  s.transport.clear();
+  s.title.clear();
+  s.artist.clear();
+  changed();
+}
+
+inline void select_room(const Room &room) {
+  auto &s = state();
+  copy_text(s.saved.name, sizeof(s.saved.name), room.name);
+  copy_text(s.saved.ip, sizeof(s.saved.ip), room.ip);
+  saved_preference().save(&s.saved);
+  s.coordinator_ip = room.coordinator_ip;
+  s.coordinator_uuid = room.coordinator_uuid;
+  s.group_size = room.group_size;
+  s.transport.clear();
+  s.title.clear();
+  s.artist.clear();
+  s.failures = 0;
+  s.reachable = true;
+  ESP_LOGI(TAG, "Room %s (%s), coordinator %s", room.name.c_str(), room.ip.c_str(), room.coordinator_ip.c_str());
+  changed();
+}
+
+// Plays the favourite; returns false with a message for entries the local API cannot play
+inline bool play_favourite(const Favourite &favourite) {
+  auto &s = state();
+  if (favourite.uri.empty()) {
+    s.list_message = "Nur in der Sonos-App";
+    changed();
+    return false;
+  }
+  const std::string ip = command_ip();
+  const std::string metadata = escape(favourite.metadata);
+  if (favourite.container) {
+    // Playlists and albums go through the queue of the group coordinator
+    enqueue(make_request(COMMAND, ip, AV_TRANSPORT, "RemoveAllTracksFromQueue", "<InstanceID>0</InstanceID>"));
+    enqueue(make_request(COMMAND, ip, AV_TRANSPORT, "AddURIToQueue",
+                         "<InstanceID>0</InstanceID><EnqueuedURI>" + escape(favourite.uri) +
+                             "</EnqueuedURI><EnqueuedURIMetaData>" + metadata +
+                             "</EnqueuedURIMetaData><DesiredFirstTrackNumberEnqueued>0"
+                             "</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+                         5000));
+    enqueue(make_request(COMMAND, ip, AV_TRANSPORT, "SetAVTransportURI",
+                         "<InstanceID>0</InstanceID><CurrentURI>x-rincon-queue:" + s.coordinator_uuid +
+                             "#0</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"));
+  } else {
+    enqueue(make_request(COMMAND, ip, AV_TRANSPORT, "SetAVTransportURI",
+                         "<InstanceID>0</InstanceID><CurrentURI>" + escape(favourite.uri) +
+                             "</CurrentURI><CurrentURIMetaData>" + metadata + "</CurrentURIMetaData>"));
+  }
+  play();
+  ESP_LOGI(TAG, "Playing favourite %s", favourite.title.c_str());
+  return true;
+}
+
+// Applies the entry under the cursor; returns true when the list is done
+inline bool choose() {
+  auto &s = state();
+  if (!s.list_loaded || list_size() == 0)
+    return true;
+  if (s.list == LIST_ROOMS) {
+    select_room(s.rooms[s.list_index]);
+    request_status();
+    return true;
+  }
+  return play_favourite(s.favourites[s.list_index]);
+}
+
+// --- Responses ---
+
+inline void parse_topology(const std::string &body) {
+  auto &s = state();
+  const std::string xml = unescape(element(body, "ZoneGroupState"));
+  std::vector<Room> rooms;
+  size_t position = 0;
+  while ((position = xml.find("<ZoneGroup ", position)) != std::string::npos) {
+    size_t group_end = xml.find("</ZoneGroup>", position);
+    if (group_end == std::string::npos)
+      group_end = xml.size();
+    const std::string coordinator_uuid = attribute(xml, position, "Coordinator");
+    std::vector<Room> members;
+    std::string coordinator_ip;
+    size_t member = position;
+    while ((member = xml.find("<ZoneGroupMember ", member)) != std::string::npos && member < group_end) {
+      const std::string location = attribute(xml, member, "Location");
+      const size_t host = location.find("://");
+      const size_t port = location.find(':', host + 3);
+      const std::string ip = host == std::string::npos || port == std::string::npos
+                                 ? ""
+                                 : location.substr(host + 3, port - host - 3);
+      if (attribute(xml, member, "UUID") == coordinator_uuid)
+        coordinator_ip = ip;
+      // Surrounds, subs and bridges are invisible
+      if (attribute(xml, member, "Invisible") != "1" && !ip.empty())
+        members.push_back({unescape(attribute(xml, member, "ZoneName")), ip, "", coordinator_uuid, 0});
+      member += 17;
+    }
+    for (auto &room : members) {
+      room.coordinator_ip = coordinator_ip.empty() ? room.ip : coordinator_ip;
+      room.group_size = members.size();
+      rooms.push_back(room);
+    }
+    position = group_end;
+  }
+  std::sort(rooms.begin(), rooms.end(), [](const Room &a, const Room &b) { return a.name < b.name; });
+  ESP_LOGD(TAG, "Topology: %u rooms", (unsigned) rooms.size());
+
+  // The selected room: new group coordinator or new address
+  bool found = false;
+  for (const auto &room : rooms) {
+    if (room.name != s.saved.name)
+      continue;
+    found = true;
+    if (room.ip != s.saved.ip) {
+      copy_text(s.saved.ip, sizeof(s.saved.ip), room.ip);
+      saved_preference().save(&s.saved);
+      ESP_LOGI(TAG, "Room %s moved to %s", room.name.c_str(), room.ip.c_str());
+    }
+    s.coordinator_ip = room.coordinator_ip;
+    s.coordinator_uuid = room.coordinator_uuid;
+    s.group_size = room.group_size;
+    s.failures = 0;
+    s.reachable = true;
+  }
+  if (!found && s.saved.name[0] != '\0' && !rooms.empty())
+    ESP_LOGW(TAG, "Room %s not found", s.saved.name);
+
+  if (s.list == LIST_ROOMS) {
+    s.rooms = std::move(rooms);
+    s.list_loaded = !s.rooms.empty();
+    s.list_message = s.rooms.empty() ? "Keine Räume" : "";
+    s.list_index = 0;
+    for (size_t i = 0; i < s.rooms.size(); i++)
+      if (s.rooms[i].name == s.saved.name)
+        s.list_index = i;
+  }
+  s.search_for_list = false;
+  changed();
+}
+
+inline void parse_favourites(const std::string &body) {
+  auto &s = state();
+  if (s.list != LIST_FAVOURITES)
+    return;
+  const std::string didl = unescape(element(body, "Result"));
+  size_t position = 0;
+  size_t end = 0;
+  std::string item;
+  while (!(item = element(didl, "item", position, &end)).empty()) {
+    Favourite favourite;
+    favourite.title = unescape(element(item, "dc:title"));
+    favourite.uri = unescape(element(item, "res"));
+    favourite.metadata = unescape(element(item, "r:resMD"));
+    favourite.container = favourite.uri.rfind("x-rincon-cpcontainer:", 0) == 0 ||
+                          favourite.uri.rfind("file:", 0) == 0 ||
+                          element(favourite.metadata, "upnp:class").rfind("object.container", 0) == 0;
+    s.favourites.push_back(std::move(favourite));
+    position = end;
+  }
+  ESP_LOGI(TAG, "Favourites: %u", (unsigned) s.favourites.size());
+  s.list_loaded = !s.favourites.empty();
+  s.list_message = s.favourites.empty() ? "Keine Favoriten" : "";
+  s.list_index = 0;
+  changed();
+}
+
+inline void parse_position(const std::string &body) {
+  auto &s = state();
+  const std::string metadata = unescape(element(body, "TrackMetaData"));
+  std::string title = unescape(element(metadata, "dc:title"));
+  std::string artist = unescape(element(metadata, "dc:creator"));
+  // Radio: the station is the title, the song comes as "Artist - Title" in streamContent
+  const std::string stream = unescape(element(metadata, "r:streamContent"));
+  if (!stream.empty()) {
+    artist = title;
+    title = stream;
+  }
+  if (title != s.title || artist != s.artist) {
+    s.title = title;
+    s.artist = artist;
+    changed();
+  }
+}
+
+inline void handle_failure(const Request &request, int status) {
+  auto &s = state();
+  ESP_LOGW(TAG, "%s failed: %s", request.action.c_str(), status == 0 ? "no answer" : ("HTTP " + std::to_string(status)).c_str());
+  if (request.purpose == TOPOLOGY)
+    s.topology_pending = false;
+  if (request.purpose == FAVOURITES && s.list == LIST_FAVOURITES) {
+    s.list_message = "Sonos nicht erreichbar";
+    changed();
+  }
+  if (request.purpose == TOPOLOGY && s.list == LIST_ROOMS) {
+    s.list_message = "Sonos nicht erreichbar";
+    changed();
+  }
+  // HTTP errors come from a speaker that answers; only missing answers hint at a new address
+  if (status == 0 && request.purpose != TOPOLOGY && ++s.failures >= 2) {
+    if (s.reachable) {
+      s.reachable = false;
+      changed();
+    }
+    // The speaker may have a new address, or the group a new coordinator
+    s.coordinator_ip.clear();
+    start_search(false);
+    // Waiting commands would only time out as well
+    s.queue.erase(std::remove_if(s.queue.begin(), s.queue.end(),
+                                 [](const Request &r) { return r.purpose != TOPOLOGY; }),
+                  s.queue.end());
+  }
+}
+
+inline void handle_response(int status, const std::string &body) {
+  auto &s = state();
+  if (s.queue.empty())
+    return;
+  const Request request = std::move(s.queue.front());
+  s.queue.pop_front();
+  if (status != 200) {
+    handle_failure(request, status);
+    return;
+  }
+  s.failures = 0;
+  if (!s.reachable) {
+    s.reachable = true;
+    changed();
+  }
+  switch (request.purpose) {
+    case TOPOLOGY:
+      s.topology_pending = false;
+      parse_topology(body);
+      break;
+    case TRANSPORT_INFO: {
+      const std::string transport = element(body, "CurrentTransportState");
+      if (transport != s.transport) {
+        s.transport = transport;
+        changed();
+      }
+      break;
+    }
+    case POSITION_INFO:
+      parse_position(body);
+      break;
+    case FAVOURITES:
+      parse_favourites(body);
+      break;
+    case VOLUME: {
+      const std::string volume = element(body, "NewVolume");
+      if (!volume.empty()) {
+        s.volume = atoi(volume.c_str());
+        s.volume_shown_at = esphome::millis();
+        changed();
+      }
+      break;
+    }
+    case COMMAND:
+      break;
+  }
+}
+
+inline void handle_error() { handle_response(0, ""); }
+
+// The request sonos_send sends next; marks it, so a waiting volume request no longer grows
+inline Request *next_request() {
+  if (state().queue.empty())
+    return nullptr;
+  state().queue.front().started = true;
+  return &state().queue.front();
+}
+
+inline const Request &current() { return state().queue.front(); }
+
+}  // namespace sonos
