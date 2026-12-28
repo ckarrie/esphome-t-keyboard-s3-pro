@@ -52,7 +52,7 @@ Vollständige, in CI kompilierte Konfigurationen:
 - [`example-hid.yaml`](example-hid.yaml): USB-Makro-Tastatur mit Medientasten, Shortcuts, F13/F14, Textbaustein und Lautstärke per Drehgeber
 - [`examples/hardware-test/`](examples/hardware-test/): **Erster Test auf echter Hardware**, ohne USB-HID (USB bleibt frei für Flashen und Logs), siehe [unten](#erster-hardware-test)
 - [`examples/vlc-http/vlc-http.yaml`](examples/vlc-http/vlc-http.yaml): VLC-Lautstärke und Playlist per HTTP, ohne USB-HID (siehe [Einrichtung](#beispiel-vlc-per-http-steuern))
-- [`examples/media-menu/media-menu.yaml`](examples/media-menu/media-menu.yaml): Menü nur für das Host-Modul: Hauptmenü → Mediensteuerung → VLC (per HTTP), BT-Control (Medientasten als Bluetooth-Tastatur) oder Sonos (per UPnP im LAN), außerdem Spiele → ABC, Zahlen und Farben (Zufallsgeneratoren mit animierter Auflösung) sowie Optionen (Geräteeinstellungen), siehe [unten](#beispiel-menü-mediensteuerung-mit-vlc-bt-control-und-sonos)
+- [`examples/media-menu/media-menu.yaml`](examples/media-menu/media-menu.yaml): Menü für das Host-Modul, optional mit Erweiterungsmodul: Hauptmenü → Mediensteuerung → VLC (per HTTP), BT-Control (Medientasten als Bluetooth-Tastatur) oder Sonos (per UPnP im LAN), außerdem Spiele → ABC, Zahlen und Farben (Zufallsgeneratoren mit animierter Auflösung) sowie Optionen (Geräteeinstellungen), siehe [unten](#beispiel-menü-mediensteuerung-mit-vlc-bt-control-und-sonos)
 - [`examples/daily-work/`](examples/daily-work/): Bedienpult für den Arbeitsalltag mit Kategorien (Home Assistant, Tools, Work), Unteransichten (E-Auto, Timer, Rechner), Werte per Drehgeber und Benachrichtigungen per LED, siehe [unten](#beispiel-arbeitsalltag-menü-mit-kategorien)
 
 Das Minimum:
@@ -394,7 +394,7 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
 
 ## Beispiel: Menü Mediensteuerung mit VLC, BT-Control und Sonos
 
-[`media-menu.yaml`](examples/media-menu/media-menu.yaml) nutzt nur das Host-Modul (H1–H4 und den Drehregler). Die Displays zeigen die Einträge der aktuellen Menüebene; die Taste unter einem Display öffnet den Eintrag. **Ein Druck auf den Drehregler führt immer zur vorherigen Ansicht.**
+[`media-menu.yaml`](examples/media-menu/media-menu.yaml) wird mit dem Host-Modul bedient (H1–H4 und der Drehregler); ein angestecktes Erweiterungsmodul ergänzt Direktwahl- und Zusatztasten (siehe [unten](#mit-erweiterungsmodul-e1e5)). Die Displays zeigen die Einträge der aktuellen Menüebene; die Taste unter einem Display öffnet den Eintrag. **Ein Druck auf den Drehregler führt immer zur vorherigen Ansicht.**
 
 | Ebene | H1 | H2 | H3 | H4 | Drehregler drehen |
 |---|---|---|---|---|---|
@@ -429,6 +429,29 @@ esphome run examples/media-menu/media-menu.yaml
 ```
 
 Der Gerätename ist `t-keyboard-media`, OTA-Updates gehen daher an `t-keyboard-media.local`. Die Playlist-Auswertung bindet das Beispiel aus [`vlc_playlist.h`](examples/vlc-http/vlc_playlist.h) ein; beide Ordner müssen also nebeneinander liegen.
+
+### Mit Erweiterungsmodul (E1–E5)
+
+Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken: Ohne Modul bleibt alles wie oben beschrieben, beim Anstecken zeigen seine Displays sofort den Inhalt der aktuellen Ansicht. Die Bedienung über H1–H4 und den Drehregler ändert sich nicht; E1–E5 sind Abkürzungen und Zusatzfunktionen.
+
+| Ansicht | E1 | E2 | E3 | E4 | E5 |
+|---|---|---|---|---|---|
+| Hauptmenü | VLC | BT-Control | Sonos | ABC | Zahlen |
+| Mediensteuerung | VLC: was läuft | BT-Control: Verbindung | Sonos: was läuft | – | – |
+| VLC | −10 s | +10 s | Vollbild an/aus | Untertitel wechseln | Zufall an/aus |
+| BT-Control | Rücklauf | Vorlauf | Stopp | leiser | lauter |
+| Sonos | Zufall an/aus | Wiederholen (aus / alle / Titel) | Stumm an/aus | −15 s | +15 s |
+| ABC / Zahlen / Farben | vorheriger Wert | davor | … | … | fünftletzter Wert |
+| Spiele, Optionen, Geräteauswahl | – | – | – | – | – |
+
+- **Direktwahl**: Im Hauptmenü öffnen E1–E5 VLC, BT-Control, Sonos, ABC und Zahlen direkt; der Drehreglerknopf führt danach wie gewohnt zur übergeordneten Ansicht (z. B. von VLC zur Mediensteuerung). In der Mediensteuerung öffnet ein Druck auf E1–E3 die jeweilige Ansicht.
+- **Was läuft**: Mit Erweiterungsmodul fragt die Mediensteuerung VLC und Sonos alle 2 Sekunden ab, solange sie antworten. Ist VLC nicht erreichbar, erscheint „nicht erreichbar“ und die Abfrage ruht, bis die VLC-Ansicht VLC wieder erreicht (ein nicht erreichbarer VLC blockiert die Tastatur jeweils für das HTTP-Timeout).
+- **Zustände**: Grüne Symbole und LEDs zeigen eingeschaltete Funktionen (Vollbild, Zufall, Wiederholen), rot ist eine stummgeschaltete Sonos-Gruppe. Grau bedeutet: Status unbekannt bzw. nicht verfügbar (z. B. Spulen bei Radiosendern, die Sonos nicht spulen kann).
+- **VLC Untertitel** schaltet per VLC-Hotkey zur nächsten Untertitelspur und nach der letzten wieder aus; bei nur einer Spur also an/aus. Neue Playlist-Einträge starten weiterhin ohne Untertitel.
+- **Sonos spulen**: Sonos kann nur zu einer absoluten Position springen. Die Tastatur rechnet deshalb von der zuletzt abgefragten Position aus.
+- **BT-Control**: Ob Rücklauf, Vorlauf und Stopp wirken, entscheidet der PC bzw. die abspielende App; viele Player reagieren nur auf Play/Pause und Titelwechsel.
+- **Spiele**: E1 zeigt den Wert vor dem aktuellen auf H1, E5 den fünftletzten, jeweils mit seiner Nummer in der Runde. Bei Farben füllt sich das Display mit der Farbe und die LED leuchtet passend.
+- Die neun Displays liegen auf einer gemeinsamen LVGL-Fläche (128×1152, Host oben, Erweiterung darunter); LVGL zeichnet sie in einem Puffer im PSRAM, sodass jedes Display beim vollständigen Neuzeichnen nur einmal angewählt wird.
 
 ## Beispiel: Arbeitsalltag (Menü mit Kategorien)
 

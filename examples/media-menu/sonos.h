@@ -30,6 +30,8 @@ enum Purpose : uint8_t {
   TOPOLOGY,
   TRANSPORT_INFO,
   POSITION_INFO,
+  TRANSPORT_SETTINGS,
+  MUTE,
   FAVOURITES,
   VOLUME,
   COMMAND,
@@ -77,6 +79,12 @@ struct State {
   std::string transport;  // PLAYING, PAUSED_PLAYBACK, STOPPED, TRANSITIONING, ...
   std::string title;
   std::string artist;
+  // Extension module only: play mode, group mute and the playing position for seeking
+  std::string play_mode;  // NORMAL, REPEAT_ALL, REPEAT_ONE, SHUFFLE_NOREPEAT, SHUFFLE, SHUFFLE_REPEAT_ONE
+  int muted = -1;         // -1 = unknown
+  int position_s = -1;
+  int duration_s = 0;     // 0: not seekable (radio)
+  uint32_t position_at = 0;
   int volume = -1;
   uint32_t volume_shown_at = 0;
   int failures = 0;
@@ -317,13 +325,18 @@ inline void request_topology(const std::string &ip) {
   enqueue(make_request(TOPOLOGY, ip, ZONE_GROUP_TOPOLOGY, "GetZoneGroupState", "", 3000));
 }
 
-// Playback state and title; skipped while the last poll still waits in the queue
-inline void request_status() {
+// Playback state and title; skipped while the last poll still waits in the queue.
+// modes: also play mode and mute, which only the extension module shows.
+inline void request_status(bool modes = false) {
   if (!has_room() || pending(TRANSPORT_INFO) || pending(POSITION_INFO))
     return;
   const std::string ip = command_ip();
   enqueue(make_request(TRANSPORT_INFO, ip, AV_TRANSPORT, "GetTransportInfo", "<InstanceID>0</InstanceID>"));
   enqueue(make_request(POSITION_INFO, ip, AV_TRANSPORT, "GetPositionInfo", "<InstanceID>0</InstanceID>"));
+  if (modes && !pending(TRANSPORT_SETTINGS) && !pending(MUTE)) {
+    enqueue(make_request(TRANSPORT_SETTINGS, ip, AV_TRANSPORT, "GetTransportSettings", "<InstanceID>0</InstanceID>"));
+    enqueue(make_request(MUTE, ip, GROUP_RENDERING, "GetGroupMute", "<InstanceID>0</InstanceID>"));
+  }
 }
 
 inline void command(const char *action, const std::string &arguments = "") {
@@ -347,6 +360,68 @@ inline void toggle_play() {
     state().transport = "PLAYING";
   }
   changed();
+}
+
+// --- Extension module: play mode, mute, seeking ---
+
+inline bool shuffle() { return state().play_mode.rfind("SHUFFLE", 0) == 0; }
+
+// 0 = off, 1 = all, 2 = one track
+inline int repeat() {
+  const std::string &mode = state().play_mode;
+  if (mode == "REPEAT_ALL" || mode == "SHUFFLE")
+    return 1;
+  if (mode == "REPEAT_ONE" || mode == "SHUFFLE_REPEAT_ONE")
+    return 2;
+  return 0;
+}
+
+inline void set_play_mode(bool shuffle, int repeat) {
+  static const char *const MODES[2][3] = {{"NORMAL", "REPEAT_ALL", "REPEAT_ONE"},
+                                          {"SHUFFLE_NOREPEAT", "SHUFFLE", "SHUFFLE_REPEAT_ONE"}};
+  const char *mode = MODES[shuffle][repeat];
+  command("SetPlayMode", std::string("<NewPlayMode>") + mode + "</NewPlayMode>");
+  state().play_mode = mode;
+  changed();
+}
+
+inline void toggle_shuffle() { set_play_mode(!shuffle(), repeat()); }
+inline void cycle_repeat() { set_play_mode(shuffle(), (repeat() + 1) % 3); }
+
+inline void toggle_mute() {
+  if (!has_room())
+    return;
+  const bool mute = state().muted != 1;
+  enqueue(make_request(COMMAND, command_ip(), GROUP_RENDERING, "SetGroupMute",
+                       std::string("<InstanceID>0</InstanceID><DesiredMute>") + (mute ? "1" : "0") +
+                           "</DesiredMute>"));
+  state().muted = mute;
+  changed();
+}
+
+inline bool seekable() { return state().duration_s > 0 && state().position_s >= 0; }
+
+// Sonos only seeks to an absolute position, so the step starts from the position of the last poll
+inline void seek(int seconds) {
+  auto &s = state();
+  if (!seekable())
+    return;
+  int position = s.position_s;
+  if (playing())
+    position += (esphome::millis() - s.position_at) / 1000;
+  position = std::max(0, std::min(position + seconds, s.duration_s - 1));
+  char target[16];
+  snprintf(target, sizeof(target), "%d:%02d:%02d", position / 3600, position / 60 % 60, position % 60);
+  command("Seek", std::string("<Unit>REL_TIME</Unit><Target>") + target + "</Target>");
+  s.position_s = position;
+  s.position_at = esphome::millis();
+}
+
+inline int parse_time(const std::string &text) {
+  int hours = 0, minutes = 0, seconds = 0;
+  if (sscanf(text.c_str(), "%d:%d:%d", &hours, &minutes, &seconds) != 3)
+    return -1;
+  return hours * 3600 + minutes * 60 + seconds;
 }
 
 inline std::string volume_arguments(int adjustment) {
@@ -685,6 +760,9 @@ inline void parse_position(const std::string &body) {
     artist = title;
     title = stream;
   }
+  s.position_s = parse_time(element(body, "RelTime"));
+  s.duration_s = std::max(0, parse_time(element(body, "TrackDuration")));
+  s.position_at = esphome::millis();
   if (title != s.title || artist != s.artist) {
     s.title = title;
     s.artist = artist;
@@ -752,6 +830,22 @@ inline void handle_response(int status, const std::string &body) {
     case POSITION_INFO:
       parse_position(body);
       break;
+    case TRANSPORT_SETTINGS: {
+      const std::string mode = element(body, "PlayMode");
+      if (!mode.empty() && mode != s.play_mode) {
+        s.play_mode = mode;
+        changed();
+      }
+      break;
+    }
+    case MUTE: {
+      const std::string mute = element(body, "CurrentMute");
+      if (!mute.empty() && atoi(mute.c_str()) != s.muted) {
+        s.muted = atoi(mute.c_str());
+        changed();
+      }
+      break;
+    }
     case FAVOURITES:
       parse_favourites(body);
       break;

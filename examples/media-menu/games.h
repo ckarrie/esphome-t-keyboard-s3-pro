@@ -174,6 +174,18 @@ inline std::string history() {
   return result.empty() ? "-" : result;
 }
 
+// Extension module: the n-th most recent revealed value (0 = newest), -1 if there is none.
+// number: the position of that draw in the round (ABC) or in the kept history.
+inline int recent(int n, int *number = nullptr) {
+  const auto &drawn = current().drawn;
+  const int index = int(drawn.size()) - 1 - (state().revealing ? 1 : 0) - n;
+  if (index < 0)
+    return -1;
+  if (number != nullptr)
+    *number = index + 1;
+  return drawn[index];
+}
+
 inline std::string count_text() {
   const int shown = current().drawn.size() - (state().revealing ? 1 : 0);
   char buffer[24];

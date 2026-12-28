@@ -49,6 +49,9 @@ enum LedTest : int {
 // HID Consumer page (0x0C) usages, sent by BT-Control
 constexpr uint16_t KEY_NEXT = 0x00B5;
 constexpr uint16_t KEY_PREVIOUS = 0x00B6;
+constexpr uint16_t KEY_FAST_FORWARD = 0x00B3;
+constexpr uint16_t KEY_REWIND = 0x00B4;
+constexpr uint16_t KEY_STOP = 0x00B7;
 constexpr uint16_t KEY_PLAY_PAUSE = 0x00CD;
 constexpr uint16_t KEY_MUTE = 0x00E2;
 constexpr uint16_t KEY_VOLUME_UP = 0x00E9;

@@ -16,6 +16,14 @@
 #                   H3 changes the mode (ABC: without Q X Y, numbers: range), H4 starts a new round.
 #   Options:        the knob or H1 selects a setting in the list on H1, H2 shows its value, H3/H4 lower/raise it.
 #                   Actions (reset the Sonos room, restart) run with H4 pressed twice.
+#
+# Optional extension module (E1–E5, can be plugged in and out at any time); without it everything stays as above:
+#   Main menu:      E1 VLC, E2 BT-Control, E3 Sonos, E4 ABC, E5 numbers (shortcuts)
+#   Media control:  E1 VLC, E2 BT-Control, E3 Sonos with what is playing; a press opens the view
+#   VLC:            E1 -10 s, E2 +10 s, E3 fullscreen, E4 next subtitle track (or off), E5 random order
+#   Sonos:          E1 shuffle, E2 repeat (off, all, one track), E3 mute, E4 -15 s, E5 +15 s
+#   BT-Control:     E1 rewind, E2 fast forward, E3 stop, E4 volume down, E5 volume up
+#   Games:          E1–E5 show the five values drawn before the current one (E1 the latest)
 
 substitutions:
   vlc_base_url: !secret vlc_base_url
@@ -29,6 +37,7 @@ esphome:
     - bt_devices.h
     - sonos.h
     - games.h
+    - extension.h
   on_boot:
     priority: -100
     then:
@@ -145,6 +154,11 @@ spi:
 tkeyboard_s3_pro:
   id: keyboard
   cs_delay: 20ms
+  # The extension module is optional and can be plugged in while running: draw its displays and LEDs anew.
+  on_ext_connected:
+    - lvgl.widget.redraw:
+    - script.execute: ext_render
+    - script.execute: refresh_leds
 
 output:
   - platform: ledc
@@ -244,6 +258,8 @@ light:
           id(knob_led_active) = false;
           id(nav_flash_count) = {};
           id(keyboard).clear_key_leds(esphome::tkeyboard_s3_pro::DEVICE_HOST);
+          if (id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT))
+            id(keyboard).clear_key_leds(esphome::tkeyboard_s3_pro::DEVICE_EXT);
           sonos::close_list();
 
 globals:
@@ -323,12 +339,25 @@ globals:
   - id: led_test_level
     type: int
     initial_value: '30'
+  # Pending LED flashes per key: H1–H4 (index 0–3), E1–E5 (index 5–9)
   - id: nav_flash_count
-    type: std::array<uint8_t, 4>
-    initial_value: '{0, 0, 0, 0}'
+    type: std::array<uint8_t, 10>
+    initial_value: '{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}'
+  # VLC state for the extension module
+  - id: vlc_random
+    type: bool
+    initial_value: 'false'
+  - id: vlc_fullscreen
+    type: bool
+    initial_value: 'false'
+  # The media control view only asks VLC while it answers, since an unreachable VLC blocks for the HTTP timeout
+  - id: vlc_reachable
+    type: bool
+    initial_value: 'true'
 
-# The displays are stacked (H1 on top) instead of side by side. With buffer_size 25% LVGL then renders
-# one whole display per strip, so a full redraw selects each display once (every switch costs 2x cs_delay).
+# The displays are stacked (H1 on top, then E1–E5 of the extension module) instead of side by side. LVGL renders
+# the whole canvas in one buffer (in PSRAM), so a full redraw selects each display once (every switch costs
+# 2x cs_delay). Displays of a missing extension module are skipped.
 display:
   - platform: tkeyboard_s3_pro
     id: keys_display
@@ -341,6 +370,11 @@ display:
       - {device: host, index: 2, x: 0, y: 128}
       - {device: host, index: 3, x: 0, y: 256}
       - {device: host, index: 4, x: 0, y: 384}
+      - {device: ext, index: 1, x: 0, y: 512}
+      - {device: ext, index: 2, x: 0, y: 640}
+      - {device: ext, index: 3, x: 0, y: 768}
+      - {device: ext, index: 4, x: 0, y: 896}
+      - {device: ext, index: 5, x: 0, y: 1024}
 
 # Montserrat like the built-in LVGL fonts, but with Latin glyphs (umlauts, accents) for titles and playlist entries.
 # Icons come from Material Design Icons in their final size; scaled labels would be transformed in software.
@@ -371,7 +405,7 @@ font:
     id: draw_80
     size: 80
     bpp: 4
-    glyphs: "0123456789"
+    glyphs: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
   - file: "gfonts://Montserrat@700"
     id: draw_56
     size: 56
@@ -384,10 +418,16 @@ font:
     size: 64
     bpp: 4
     # music, vlc, bluetooth, bluetooth-connect, delete, speaker, gamepad-variant, alphabetical-variant, restore,
-    # format-letter-case, numeric, palette, cog, minus, plus, restart, play
+    # format-letter-case, numeric, palette, cog, minus, plus, restart, play,
+    # extension: rewind-10, fast-forward-10, rewind-15, fast-forward-15, rewind, fast-forward, stop, fullscreen,
+    # subtitles, shuffle, shuffle-disabled, repeat, repeat-off, repeat-once, volume-off, volume-high, volume-minus,
+    # volume-plus
     glyphs: ["\U000F075A", "\U000F057C", "\U000F00AF", "\U000F00B1", "\U000F01B4", "\U000F04C3", "\U000F0297",
              "\U000F100D", "\U000F099B", "\U000F0B34", "\U000F03A0", "\U000F03D8", "\U000F0493", "\U000F0374",
-             "\U000F0415", "\U000F0709", "\U000F040A"]
+             "\U000F0415", "\U000F0709", "\U000F040A",
+             "\U000F0D2A", "\U000F0D71", "\U000F1946", "\U000F193A", "\U000F045F", "\U000F0211", "\U000F04DB",
+             "\U000F0293", "\U000F0A16", "\U000F049D", "\U000F049E", "\U000F0456", "\U000F0457", "\U000F0458",
+             "\U000F0581", "\U000F057E", "\U000F075E", "\U000F075D"]
   - file: *mdi_font
     id: mdi_96
     size: 96
@@ -408,10 +448,11 @@ font:
     glyphs: ["\U000F0D77"]
 
 # Pages in the order of media_menu::Screen; each 128x128 tile is one key display (H1 y=0 ... H4 y=384).
+# The extension displays (E1 y=512 ... E5 y=1024) live on the top layer and are filled by the script ext_render.
 lvgl:
   id: lvgl_ui
   displays: [keys_display]
-  buffer_size: 25%
+  buffer_size: 100%
   byte_order: big_endian
   bg_color: 0x000000
   text_color: 0xFFFFFF
@@ -425,7 +466,7 @@ lvgl:
       # The theme gives every obj its own text color, so labels would not inherit the white from above.
       text_color: 0xFFFFFF
       scrollbar_mode: "OFF"
-  # Covers all four panels while the backlight is off (see script screen_saver).
+  # Covers all panels while the backlight is off (see script screen_saver).
   top_layer:
     widgets:
       # Fills along the bottom of H1 while the key is held (script h1_hold)
@@ -445,6 +486,306 @@ lvgl:
           indicator:
             bg_color: 0xFFFFFF
             radius: 0
+      # E1
+      - obj:
+          id: ext_tile_1
+          x: 0
+          y: 512
+          width: 128
+          height: 128
+          styles: tile
+          widgets:
+            - label:
+                id: ext_icon_1
+                hidden: true
+                align: top_mid
+                y: 14
+                text_font: mdi_64
+                text: ""
+            - label:
+                id: ext_caption_1
+                hidden: true
+                align: bottom_mid
+                y: -8
+                width: 124
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_header_1
+                hidden: true
+                x: 4
+                y: 6
+                width: 120
+                long_mode: dot
+                text_font: text_14
+                text_align: center
+                text: ""
+            - label:
+                id: ext_body_1
+                hidden: true
+                x: 6
+                y: 28
+                width: 116
+                height: 92
+                long_mode: dot
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_large_1
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_80
+                text: ""
+            - label:
+                id: ext_small_1
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_56
+                text: ""
+      # E2
+      - obj:
+          id: ext_tile_2
+          x: 0
+          y: 640
+          width: 128
+          height: 128
+          styles: tile
+          widgets:
+            - label:
+                id: ext_icon_2
+                hidden: true
+                align: top_mid
+                y: 14
+                text_font: mdi_64
+                text: ""
+            - label:
+                id: ext_caption_2
+                hidden: true
+                align: bottom_mid
+                y: -8
+                width: 124
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_header_2
+                hidden: true
+                x: 4
+                y: 6
+                width: 120
+                long_mode: dot
+                text_font: text_14
+                text_align: center
+                text: ""
+            - label:
+                id: ext_body_2
+                hidden: true
+                x: 6
+                y: 28
+                width: 116
+                height: 92
+                long_mode: dot
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_large_2
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_80
+                text: ""
+            - label:
+                id: ext_small_2
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_56
+                text: ""
+      # E3
+      - obj:
+          id: ext_tile_3
+          x: 0
+          y: 768
+          width: 128
+          height: 128
+          styles: tile
+          widgets:
+            - label:
+                id: ext_icon_3
+                hidden: true
+                align: top_mid
+                y: 14
+                text_font: mdi_64
+                text: ""
+            - label:
+                id: ext_caption_3
+                hidden: true
+                align: bottom_mid
+                y: -8
+                width: 124
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_header_3
+                hidden: true
+                x: 4
+                y: 6
+                width: 120
+                long_mode: dot
+                text_font: text_14
+                text_align: center
+                text: ""
+            - label:
+                id: ext_body_3
+                hidden: true
+                x: 6
+                y: 28
+                width: 116
+                height: 92
+                long_mode: dot
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_large_3
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_80
+                text: ""
+            - label:
+                id: ext_small_3
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_56
+                text: ""
+      # E4
+      - obj:
+          id: ext_tile_4
+          x: 0
+          y: 896
+          width: 128
+          height: 128
+          styles: tile
+          widgets:
+            - label:
+                id: ext_icon_4
+                hidden: true
+                align: top_mid
+                y: 14
+                text_font: mdi_64
+                text: ""
+            - label:
+                id: ext_caption_4
+                hidden: true
+                align: bottom_mid
+                y: -8
+                width: 124
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_header_4
+                hidden: true
+                x: 4
+                y: 6
+                width: 120
+                long_mode: dot
+                text_font: text_14
+                text_align: center
+                text: ""
+            - label:
+                id: ext_body_4
+                hidden: true
+                x: 6
+                y: 28
+                width: 116
+                height: 92
+                long_mode: dot
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_large_4
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_80
+                text: ""
+            - label:
+                id: ext_small_4
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_56
+                text: ""
+      # E5
+      - obj:
+          id: ext_tile_5
+          x: 0
+          y: 1024
+          width: 128
+          height: 128
+          styles: tile
+          widgets:
+            - label:
+                id: ext_icon_5
+                hidden: true
+                align: top_mid
+                y: 14
+                text_font: mdi_64
+                text: ""
+            - label:
+                id: ext_caption_5
+                hidden: true
+                align: bottom_mid
+                y: -8
+                width: 124
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_header_5
+                hidden: true
+                x: 4
+                y: 6
+                width: 120
+                long_mode: dot
+                text_font: text_14
+                text_align: center
+                text: ""
+            - label:
+                id: ext_body_5
+                hidden: true
+                x: 6
+                y: 28
+                width: 116
+                height: 92
+                long_mode: dot
+                text_font: text_22
+                text_align: center
+                text: ""
+            - label:
+                id: ext_large_5
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_80
+                text: ""
+            - label:
+                id: ext_small_5
+                hidden: true
+                align: center
+                y: 8
+                text_font: draw_56
+                text: ""
       - obj:
           id: saver_layer
           hidden: true
@@ -1593,7 +1934,12 @@ interval:
       - if:
           condition:
             and:
-              - lambda: 'return id(current_screen) == media_menu::SCREEN_VLC;'
+              # With the extension module the media control view shows what VLC plays
+              - lambda: |-
+                  const int screen = id(current_screen);
+                  return screen == media_menu::SCREEN_VLC ||
+                         (screen == media_menu::SCREEN_MEDIA && id(vlc_reachable) &&
+                          id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT));
               - wifi.connected:
               - not:
                   script.is_running: vlc_command
@@ -1607,10 +1953,14 @@ interval:
       - if:
           condition:
             and:
-              - lambda: 'return id(current_screen) == media_menu::SCREEN_SONOS;'
+              - lambda: |-
+                  const int screen = id(current_screen);
+                  return screen == media_menu::SCREEN_SONOS ||
+                         (screen == media_menu::SCREEN_MEDIA && sonos::state().reachable &&
+                          id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT));
               - wifi.connected:
           then:
-            - lambda: 'sonos::request_status();'
+            - lambda: 'sonos::request_status(id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT));'
   # Options: signal strength and uptime in the device info, values changed in the web interface
   - interval: 1s
     then:
@@ -1627,6 +1977,10 @@ interval:
           if (!sonos::state().queue.empty() && !id(sonos_send).is_running())
             id(sonos_send).execute();
       - script.execute: sonos_render
+  # Extension module: follows state changes (ext_render only redraws what changed)
+  - interval: 200ms
+    then:
+      - script.execute: ext_render
 
 script:
   # Menu navigation; the screen number is also the LVGL page index.
@@ -1658,7 +2012,7 @@ script:
             } else {
               // The group coordinator may have changed since the last visit
               sonos::request_topology(sonos::state().saved.ip);
-              sonos::request_status();
+              sonos::request_status(id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT));
             }
             sonos::changed();
           }
@@ -1670,13 +2024,24 @@ script:
             id(options_render).execute();
           id(lvgl_ui)->show_page(target, LV_SCREEN_LOAD_ANIM_NONE, 0);
       - script.execute: refresh_leds
+      - script.execute: ext_render
       - script.execute: sleep_check
       - if:
           condition:
-            lambda: 'return target == media_menu::SCREEN_VLC;'
+            lambda: |-
+              const bool ext = id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT);
+              return target == media_menu::SCREEN_VLC || (target == media_menu::SCREEN_MEDIA && ext && id(vlc_reachable));
           then:
             - script.execute: {id: vlc_command, query: ""}
-  # Host keys 1–4 and the knob button (key 5). The first press after the display went off only wakes it.
+      - if:
+          condition:
+            lambda: |-
+              return id(current_screen) == media_menu::SCREEN_MEDIA && sonos::state().reachable &&
+                     id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT);
+          then:
+            - lambda: 'sonos::request_status(true);'
+  # Host keys 1–4, the knob button (key 5) and the extension keys E1–E5 (keys 6–10).
+  # The first press after the display went off only wakes it.
   - id: key_press
     parameters:
       key: int
@@ -1692,6 +2057,59 @@ script:
             - lambda: |-
                 using namespace media_menu;
                 const int screen = id(current_screen);
+                if (key >= 6) {
+                  const int slot = key - 6;  // E1 = 0
+                  switch (screen) {
+                    case SCREEN_MAIN:
+                      if (slot < 3) {
+                        static const int TARGETS[] = {SCREEN_VLC, SCREEN_BT, SCREEN_SONOS};
+                        id(show_screen).execute(TARGETS[slot]);
+                      } else {
+                        games::select(slot == 3 ? games::GAME_ABC : games::GAME_NUMBERS);
+                        id(show_screen).execute(SCREEN_DRAW);
+                      }
+                      break;
+                    case SCREEN_MEDIA:
+                      if (slot < 3) {
+                        static const int TARGETS[] = {SCREEN_VLC, SCREEN_BT, SCREEN_SONOS};
+                        id(show_screen).execute(TARGETS[slot]);
+                      }
+                      break;
+                    case SCREEN_VLC: {
+                      // key&val=subtitle-track: VLC's hotkey cycles the subtitle tracks including "off"
+                      static const char *const COMMANDS[] = {"seek&val=-10s", "seek&val=%2B10s", "fullscreen",
+                                                             "key&val=subtitle-track", "pl_random"};
+                      id(navigation_feedback).execute(key);
+                      id(vlc_command).execute(COMMANDS[slot]);
+                      break;
+                    }
+                    case SCREEN_BT: {
+                      static const uint16_t KEYS[] = {KEY_REWIND, KEY_FAST_FORWARD, KEY_STOP, KEY_VOLUME_DOWN,
+                                                      KEY_VOLUME_UP};
+                      if (slot == 2)
+                        id(bt_playing) = false;
+                      id(navigation_feedback).execute(key);
+                      id(bt_send).execute(KEYS[slot]);
+                      break;
+                    }
+                    case SCREEN_SONOS:
+                      if (!sonos::has_room())
+                        break;
+                      id(navigation_feedback).execute(key);
+                      if (slot == 0)
+                        sonos::toggle_shuffle();
+                      else if (slot == 1)
+                        sonos::cycle_repeat();
+                      else if (slot == 2)
+                        sonos::toggle_mute();
+                      else
+                        sonos::seek(slot == 3 ? -15 : 15);
+                      sonos::request_status(true);
+                      break;
+                  }
+                  id(ext_render).execute();
+                  return;
+                }
                 if (key == 5) {
                   // Knob button: back to the previous view
                   id(knob_feedback).execute();
@@ -1821,7 +2239,7 @@ script:
                         next();
                       else if (key == 4)
                         toggle_play();
-                      request_status();
+                      request_status(id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT));
                     }
                     break;
                   }
@@ -2818,7 +3236,195 @@ script:
             id(keyboard).set_key_led(DEVICE_HOST, key, lit && led.on ? LED_EFFECT_SOLID : LED_EFFECT_OFF, led.hue,
                                      led.saturation, brightness);
           }
+          // Extension module E1–E5; off during the LED test, which only covers the host module
+          if (host->is_connected(DEVICE_EXT)) {
+            Led ext[5]{};
+            auto ext_flash = [&](int slot) { return flash(6 + slot); };
+            auto step = [&](int slot, bool enabled, uint16_t hue) {
+              ext[slot] = {enabled || ext_flash(slot), hue, 100, uint8_t(ext_flash(slot) ? 45 : 12)};
+            };
+            // Toggles: green while on
+            auto toggle = [&](int slot, bool known, bool on) {
+              ext[slot] = {known || ext_flash(slot), uint16_t(on ? 120 : 0), uint8_t(on ? 100 : 0),
+                           uint8_t(ext_flash(slot) ? 45 : on ? 30 : 12)};
+            };
+            switch (testing ? -1 : id(current_screen)) {
+              case SCREEN_MAIN:
+                ext[0] = {true, 28, 100, 12};
+                ext[1] = {true, 215, 100, 12};
+                ext[2] = {true, 0, 0, 12};
+                ext[3] = {true, 44, 100, 12};
+                ext[4] = {true, 175, 100, 12};
+                break;
+              case SCREEN_MEDIA:
+                ext[0] = {true, 28, 100, 12};
+                ext[1] = {true, 215, 100, 12};
+                ext[2] = {true, 0, 0, 12};
+                break;
+              case SCREEN_VLC: {
+                const bool known = !id(playback_state).empty();
+                step(0, known, 195);
+                step(1, known, 195);
+                toggle(2, known, id(vlc_fullscreen));
+                toggle(3, known, false);
+                toggle(4, known, id(vlc_random));
+                break;
+              }
+              case SCREEN_BT:
+                for (int slot = 0; slot < 5; slot++)
+                  step(slot, id(bt_connected), uint16_t(id(bt_connected) ? 215 : 0));
+                break;
+              case SCREEN_SONOS: {
+                const bool known = sonos::has_room() && !sonos::state().transport.empty();
+                toggle(0, known, sonos::shuffle());
+                toggle(1, known, sonos::repeat() != 0);
+                if (sonos::state().muted == 1)
+                  ext[2] = {true, 0, 100, 30};
+                else
+                  toggle(2, known, false);
+                step(3, sonos::seekable(), 195);
+                step(4, sonos::seekable(), 195);
+                break;
+              }
+              case SCREEN_DRAW:
+                if (games::state().game == games::GAME_COLORS) {
+                  for (int slot = 0; slot < 5; slot++) {
+                    const int value = games::recent(slot + (games::state().revealing ? 0 : 1));
+                    if (value >= 0)
+                      ext[slot] = {true, games::COLORS[value].hue, 100, 12};
+                  }
+                }
+                break;
+            }
+            for (uint8_t slot = 0; slot < 5; slot++) {
+              const Led &led = ext[slot];
+              const uint8_t brightness = std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f));
+              id(keyboard).set_key_led(DEVICE_EXT, slot + 1, lit && led.on ? LED_EFFECT_SOLID : LED_EFFECT_OFF,
+                                       led.hue, led.saturation, brightness);
+            }
+          }
           id(keyboard).flush_key_leds();
+  # Extension module: content of E1–E5 for the current view (see extension.h)
+  - id: ext_render
+    then:
+      - lambda: |-
+          using namespace media_menu;
+          using extension::Tile;
+          if (!id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT))
+            return;
+          constexpr uint32_t WHITE = 0xFFFFFF, BLUE = 0x68D9FF, GREEN = 0x66E096, GREY = 0x50606A, RED = 0xFF806D;
+          Tile tiles[5];
+          switch (id(current_screen)) {
+            case SCREEN_MAIN:
+              tiles[0] = extension::icon("\U000F057C", 0xFF8800, "VLC");
+              tiles[1] = extension::icon("\U000F00AF", 0x3D8BFF, "BT-Control");
+              tiles[2] = extension::icon("\U000F04C3", 0xE8E8E8, "Sonos");
+              tiles[3] = extension::icon("\U000F100D", 0xFFC845, "ABC");
+              tiles[4] = extension::icon("\U000F03A0", 0x4FD1C5, "Zahlen");
+              break;
+            case SCREEN_MEDIA: {
+              // What is playing; VLC and Sonos are polled in this view while they answer
+              std::string vlc = "...";
+              const std::string &vlc_state = id(playback_state);
+              if (!id(vlc_reachable))
+                vlc = "nicht erreichbar";
+              else if (id(vlc_stopped) && !vlc_state.empty())
+                vlc = "Keine Wiedergabe";
+              else if (!vlc_state.empty())
+                vlc = lv_label_get_text(id(host_title));
+              std::string vlc_header = "VLC";
+              if (id(vlc_reachable) && vlc_state == "playing")
+                vlc_header += " – läuft";
+              else if (id(vlc_reachable) && vlc_state == "paused")
+                vlc_header += " – Pause";
+              tiles[0] = extension::info(vlc_header, 0xFF8800, vlc);
+              tiles[1] = extension::info("BT-Control", 0x3D8BFF, lv_label_get_text(id(bt_status_label)));
+              const auto &s = sonos::state();
+              std::string sonos_text = s.title;
+              if (!sonos::has_room())
+                sonos_text = "Kein Raum";
+              else if (!s.reachable)
+                sonos_text = "nicht erreichbar";
+              else if (s.transport.empty())
+                sonos_text = "...";
+              else if (s.transport == "STOPPED" || s.transport == "NO_MEDIA_PRESENT" || s.title.empty())
+                sonos_text = s.title.empty() ? "Keine Wiedergabe" : s.title;
+              std::string sonos_header = sonos::has_room() ? s.saved.name : "Sonos";
+              if (sonos::has_room() && sonos::playing())
+                sonos_header += " – läuft";
+              tiles[2] = extension::info(sonos_header, 0xE8E8E8, sonos_text);
+              break;
+            }
+            case SCREEN_VLC: {
+              const bool known = !id(playback_state).empty();
+              const uint32_t base = known ? BLUE : GREY;
+              tiles[0] = extension::icon("\U000F0D2A", base, "-10 s");
+              tiles[1] = extension::icon("\U000F0D71", base, "+10 s");
+              tiles[2] = extension::icon("\U000F0293", !known ? GREY : id(vlc_fullscreen) ? GREEN : WHITE, "Vollbild");
+              tiles[3] = extension::icon("\U000F0A16", known ? WHITE : GREY, "Untertitel");
+              tiles[4] = extension::icon(id(vlc_random) ? "\U000F049D" : "\U000F049E",
+                                         !known ? GREY : id(vlc_random) ? GREEN : WHITE, "Zufall");
+              break;
+            }
+            case SCREEN_BT: {
+              const uint32_t base = id(bt_connected) ? BLUE : GREY;
+              tiles[0] = extension::icon("\U000F045F", base, "Rücklauf");
+              tiles[1] = extension::icon("\U000F0211", base, "Vorlauf");
+              tiles[2] = extension::icon("\U000F04DB", base, "Stopp");
+              tiles[3] = extension::icon("\U000F075E", base, "Leiser");
+              tiles[4] = extension::icon("\U000F075D", base, "Lauter");
+              break;
+            }
+            case SCREEN_SONOS: {
+              const bool known = sonos::has_room() && !sonos::state().transport.empty();
+              const bool shuffle = sonos::shuffle();
+              tiles[0] = extension::icon(shuffle ? "\U000F049D" : "\U000F049E",
+                                         !known ? GREY : shuffle ? GREEN : WHITE, "Zufall");
+              static const char *const REPEAT_ICONS[] = {"\U000F0457", "\U000F0456", "\U000F0458"};
+              static const char *const REPEAT_TEXTS[] = {"Wdh. aus", "Wdh. alle", "Wdh. Titel"};
+              const int repeat = sonos::repeat();
+              tiles[1] = extension::icon(REPEAT_ICONS[repeat], !known ? GREY : repeat ? GREEN : WHITE,
+                                         REPEAT_TEXTS[repeat]);
+              const bool muted = sonos::state().muted == 1;
+              tiles[2] = extension::icon(muted ? "\U000F0581" : "\U000F057E", !known ? GREY : muted ? RED : WHITE,
+                                         muted ? "Stumm" : "Ton an");
+              const uint32_t seek = sonos::seekable() ? BLUE : GREY;
+              tiles[3] = extension::icon("\U000F1946", seek, "-15 s");
+              tiles[4] = extension::icon("\U000F193A", seek, "+15 s");
+              break;
+            }
+            case SCREEN_DRAW:
+              // The five values before the one on H1; while revealing, H1 no longer shows the newest
+              for (int slot = 0; slot < 5; slot++) {
+                int number = 0;
+                const int value = games::recent(slot + (games::state().revealing ? 0 : 1), &number);
+                if (value < 0)
+                  continue;
+                Tile &tile = tiles[slot];
+                tile.kind = extension::KIND_VALUE;
+                tile.header = "#" + std::to_string(number);
+                tile.text = games::text(value);
+                if (games::state().game == games::GAME_COLORS) {
+                  tile.fill = games::COLORS[value].rgb;
+                  tile.color = games::COLORS[value].dark_text ? 0x000000 : 0xFFFFFF;
+                }
+              }
+              break;
+          }
+          const extension::Widgets widgets[5] = {
+              {id(ext_tile_1), id(ext_icon_1), id(ext_caption_1), id(ext_header_1), id(ext_body_1), id(ext_large_1),
+               id(ext_small_1)},
+              {id(ext_tile_2), id(ext_icon_2), id(ext_caption_2), id(ext_header_2), id(ext_body_2), id(ext_large_2),
+               id(ext_small_2)},
+              {id(ext_tile_3), id(ext_icon_3), id(ext_caption_3), id(ext_header_3), id(ext_body_3), id(ext_large_3),
+               id(ext_small_3)},
+              {id(ext_tile_4), id(ext_icon_4), id(ext_caption_4), id(ext_header_4), id(ext_body_4), id(ext_large_4),
+               id(ext_small_4)},
+              {id(ext_tile_5), id(ext_icon_5), id(ext_caption_5), id(ext_header_5), id(ext_body_5), id(ext_large_5),
+               id(ext_small_5)},
+          };
+          for (int slot = 0; slot < 5; slot++)
+            extension::apply(slot, widgets[slot], tiles[slot]);
   - id: knob_feedback
     mode: restart
     then:
@@ -2971,8 +3577,10 @@ script:
               - lambda: |-
                   if (response->status_code != 200) {
                     ESP_LOGW("vlc_remote", "VLC command %s returned HTTP %d", query.c_str(), response->status_code);
+                    id(vlc_reachable) = false;
                     return;
                   }
+                  id(vlc_reachable) = true;
                   json::parse_json(body, [&query](JsonObject root) {
                     const char *state = root["state"].as<const char *>();
                     if (state == nullptr) {
@@ -2987,7 +3595,15 @@ script:
                                                   LV_PART_MAIN);
                       id(sleep_check).execute();
                     }
-                    if (id(playback_state) != state) {
+                    // Random order and fullscreen for the extension module; VLC reports fullscreen as bool or number
+                    const bool random = root["random"] | false;
+                    JsonVariantConst fullscreen_value = root["fullscreen"];
+                    const bool fullscreen =
+                        fullscreen_value.is<bool>() ? fullscreen_value.as<bool>() : (fullscreen_value | 0) != 0;
+                    const bool modes_changed = random != id(vlc_random) || fullscreen != id(vlc_fullscreen);
+                    id(vlc_random) = random;
+                    id(vlc_fullscreen) = fullscreen;
+                    if (id(playback_state) != state || modes_changed) {
                       id(playback_state) = state;
                       id(refresh_leds).execute();
                     }
@@ -3056,6 +3672,7 @@ script:
                   });
           on_error:
             then:
+              - lambda: 'id(vlc_reachable) = false;'
               - logger.log:
                   level: WARN
                   tag: vlc_remote
@@ -3123,3 +3740,34 @@ binary_sensor:
     key: knob
     on_press:
       - script.execute: {id: key_press, key: 5}
+  # Extension module E1–E5
+  - platform: tkeyboard_s3_pro
+    id: key_e1
+    device: ext
+    key: 1
+    on_press:
+      - script.execute: {id: key_press, key: 6}
+  - platform: tkeyboard_s3_pro
+    id: key_e2
+    device: ext
+    key: 2
+    on_press:
+      - script.execute: {id: key_press, key: 7}
+  - platform: tkeyboard_s3_pro
+    id: key_e3
+    device: ext
+    key: 3
+    on_press:
+      - script.execute: {id: key_press, key: 8}
+  - platform: tkeyboard_s3_pro
+    id: key_e4
+    device: ext
+    key: 4
+    on_press:
+      - script.execute: {id: key_press, key: 9}
+  - platform: tkeyboard_s3_pro
+    id: key_e5
+    device: ext
+    key: 5
+    on_press:
+      - script.execute: {id: key_press, key: 10}
