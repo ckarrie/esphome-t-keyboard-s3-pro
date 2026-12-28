@@ -2502,10 +2502,17 @@ script:
             switch (option) {
               case LED_TEST_KEYS:
                 info[0].title = "Erwartet";
-                info[0].value = "H2 Grün";
-                info[0].detail = "H1 Rot, Drehregler Gelb";
                 info[1].value = "H3 Blau";
                 info[2].value = "H4 Weiß";
+                if (id(keyboard).get_firmware_version(tkeyboard_s3_pro::DEVICE_HOST) == 1) {
+                  // The component shows warm colours orange and cool ones white on firmware V1
+                  info[0].value = "H2 Weiß";
+                  info[0].detail = "H1 und Drehregler Orange\nSTM32 V1";
+                  info[1].value = "H3 Weiß";
+                } else {
+                  info[0].value = "H2 Grün";
+                  info[0].detail = "H1 Rot, Drehregler Gelb";
+                }
                 break;
               case LED_TEST_SINGLE: {
                 const int led = id(led_test_led);
@@ -2529,7 +2536,7 @@ script:
                 info[0].detail = hue_names[hue / 30];
                 // Firmware V1 only shows red to orange, see docs/stm32-firmware-update.md
                 if (id(keyboard).get_firmware_version(tkeyboard_s3_pro::DEVICE_HOST) == 1)
-                  info[0].detail += "\nSTM32 V1: nur Rot bis Orange";
+                  info[0].detail += "\nSTM32 V1: warm = Orange, kalt = Weiß";
                 const lv_color_t color = lv_color_hsv_to_rgb(hue, 100, 100);
                 value_color = lv_color_to_u32(color) & 0xFFFFFF;
                 break;

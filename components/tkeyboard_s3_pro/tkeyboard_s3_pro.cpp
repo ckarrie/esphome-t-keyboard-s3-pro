@@ -7,6 +7,8 @@ namespace esphome::tkeyboard_s3_pro {
 
 static const char *const TAG = "tkeyboard_s3_pro";
 static constexpr uint8_t MAX_FAILURES = 3;
+// Hue written on firmware V1: 0x68 (low byte of 360) | 23 = 0x7F, with the high bit 0x17F = 383 = 23°
+static constexpr uint16_t V1_HUE = 23;
 
 static const char *device_name(Device device) { return device == DEVICE_HOST ? "host" : "ext"; }
 
@@ -160,6 +162,13 @@ bool TKeyboardS3Pro::write_hsv_(Device device, uint16_t hue, uint8_t saturation,
   hue = std::min<uint16_t>(hue, 360);
   saturation = std::min<uint8_t>(saturation, 100);
   brightness = std::min<uint8_t>(brightness, 100);
+  if (state.firmware_version == 0x01) {
+    // Firmware V1 only ORs bits into the hue (power-on value 360), so any write ends up at 0x17F = 23° orange.
+    // Write exactly that and keep the difference between warm and cool colours: warm = orange, cool = white.
+    const bool warm = hue < 75 || hue >= 285;
+    saturation = warm && saturation >= 40 ? 100 : 0;
+    hue = V1_HUE;
+  }
   // Only send registers that changed, the STM32 queues every command (max. 100)
   if (state.reg_hue != hue) {
     if (!this->write_register(device, REG_LED_HUE_H, hue >> 8) ||
@@ -355,8 +364,8 @@ void TKeyboardS3Pro::set_connected_(Device device, bool connected) {
     if (state.firmware_version == 0x01) {
       // LilyGO firmware V1 only ORs new bits into the hue and drops values above 104 (fixed in V2, issue #7)
       ESP_LOGW(TAG,
-               "%s STM32 runs firmware V1: LED colours stay between red and orange, only brightness and saturation "
-               "work. Update the STM32 to V2 to fix this.",
+               "%s STM32 runs firmware V1: it cannot set the LED hue, warm colours are shown orange and cool "
+               "colours white. Update the STM32 to V2 for real colours.",
                device_name(device));
     }
     if (device == DEVICE_HOST)
