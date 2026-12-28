@@ -7,6 +7,10 @@ namespace esphome::tkeyboard_s3_pro {
 
 static const char *const TAG = "tkeyboard_s3_pro";
 static constexpr uint8_t MAX_FAILURES = 3;
+// Keys pressed within this time and this many key polls after a module connected are ignored until released.
+// The polls matter as well, since drawing the new panels can block the loop for longer than the time.
+static constexpr uint32_t KEY_SETTLE_MS = 500;
+static constexpr uint8_t KEY_SETTLE_POLLS = 3;
 // Hue written on firmware V1: 0x68 (low byte of 360) | 23 = 0x7F, with the high bit 0x17F = 383 = 23°
 static constexpr uint16_t V1_HUE = 23;
 
@@ -308,6 +312,20 @@ void TKeyboardS3Pro::poll_keys_() {
       continue;
     state.failures = 0;
     keys &= ALL_PANELS_MASK;
+    // A freshly plugged in module can report keys as pressed before it has settled; that must not trigger
+    // a key press. Such keys only count once they were released.
+    if (state.keys_settle_until != 0) {
+      if (state.keys_settle_polls != 0)
+        state.keys_settle_polls--;
+      if (state.keys_settle_polls != 0 || static_cast<int32_t>(millis() - state.keys_settle_until) < 0) {
+        if (keys & ~state.keys_suppressed)
+          ESP_LOGD(TAG, "%s: ignoring keys 0x%02X reported while settling", device_name(device), keys);
+        state.keys_suppressed |= keys;
+      } else
+        state.keys_settle_until = 0;
+    }
+    state.keys_suppressed &= keys;
+    keys &= ~state.keys_suppressed;
     if (keys != state.keys) {
       state.keys = keys;
       this->publish_keys_(device);
@@ -353,6 +371,7 @@ void TKeyboardS3Pro::set_connected_(Device device, bool connected) {
     // Unknown chip select state after power-up, start with all panels deselected
     this->set_lcd_cs(device, 0);
     state.keys = 0;
+    state.keys_suppressed = 0;
     this->publish_keys_(device);
     if (this->led_brightness_on_connect_ >= 0)
       this->write_register(device, REG_LED_BRIGHTNESS, this->led_brightness_on_connect_);
@@ -387,6 +406,11 @@ void TKeyboardS3Pro::set_connected_(Device device, bool connected) {
     callback(device, connected);
   for (auto &callback : this->connection_callbacks_)
     callback(device, connected);
+  // The settle time starts after the callbacks: initialising the panels blocks for longer than KEY_SETTLE_MS
+  if (connected) {
+    state.keys_settle_until = (millis() + KEY_SETTLE_MS) | 1;
+    state.keys_settle_polls = KEY_SETTLE_POLLS;
+  }
 }
 
 void TKeyboardS3Pro::publish_keys_(Device device) {

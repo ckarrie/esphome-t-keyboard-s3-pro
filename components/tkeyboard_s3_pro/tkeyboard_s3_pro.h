@@ -142,6 +142,10 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
     bool cs_known{false};
     uint8_t cs_mask{0};
     uint8_t keys{0};
+    // Keys read as pressed right after connecting are ignored until released (see poll_keys_)
+    uint8_t keys_suppressed{0};
+    uint32_t keys_settle_until{0};
+    uint8_t keys_settle_polls{0};
     uint8_t failures{0};
     uint8_t firmware_version{0};
     uint32_t first_seen{0};

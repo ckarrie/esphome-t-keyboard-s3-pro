@@ -244,6 +244,7 @@ Die Effekte berechnet der Hub alle `led_update_interval` und schickt nur Änderu
 1. Der Hub prüft alle `presence_interval`, ob das Erweiterungsmodul per I²C antwortet. Schlägt das Lesen der Tasten mehrfach fehl, gilt es sofort als getrennt.
 2. **Abstecken:** Seine Displays werden beim Zeichnen übersprungen, seine Tasten gehen auf `OFF`, und `on_ext_disconnected` wird ausgelöst.
 3. **Anstecken:** Nach `connect_delay` werden alle Displays des Erweiterungsmoduls per Software-Reset neu initialisiert und schwarz gefüllt. Danach wird `on_ext_connected` ausgelöst. LVGL weiß nichts vom neuen Display, deshalb sorgt `lvgl.widget.redraw:` dafür, dass alles neu gezeichnet wird.
+4. **Phantom-Tastendrücke:** Ein frisch angestecktes Modul meldet beim Einrasten mitunter Tasten als gedrückt. Tasten, die nach dem Verbinden gedrückt gemeldet werden, ignoriert der Hub deshalb, bis sie losgelassen werden. Das gilt für 500 ms und mindestens drei Tastenabfragen. Die Frist beginnt erst, nachdem `on_ext_connected` gelaufen ist und die Displays initialisiert sind.
 
 Je nach Zustand kannst du auch andere LVGL-Seiten zeigen:
 
