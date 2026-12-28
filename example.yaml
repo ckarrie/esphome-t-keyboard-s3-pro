@@ -1,6 +1,5 @@
 # Example for LilyGO T-Keyboard-S3-Pro host (4 keys + knob) with the optional extension module (5 keys).
 # Layout "row": [H1 H2 H3 H4][E1 E2 E3 E4 E5] -> canvas 1152x128 px.
-# Do not press the knob while powering on (it is BOOT0 of the host STM32), nor E5 while plugging in the extension.
 
 esphome:
   name: t-keyboard-s3-pro
@@ -91,7 +90,7 @@ sensor:
             args: [x]
 
 binary_sensor:
-  # Knob push button = host KEY5. It is also BOOT0 of the host STM32: do not hold it while powering on.
+  # Knob push button = host KEY5.
   - platform: tkeyboard_s3_pro
     name: Knob button
     key: knob

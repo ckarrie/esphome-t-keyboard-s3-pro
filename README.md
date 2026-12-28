@@ -30,8 +30,9 @@ ESP32-S3 ───────────────┬───────�
 ```
 
 - **Drehgeber:** Drehen läuft direkt an den ESP32 (GPIO4/GPIO5, `rotary_encoder`). Der **Drucktaster des Knopfs** hängt dagegen am Host-STM32 als `KEY5`. Du liest ihn wie eine Taste: `key: knob` (= Host-Taste 5).
-- ⚠️ **KEY5 ist zugleich BOOT0 des STM32** (Pin `PA14-BOOT0`, 10 kΩ Pull-up; den internen Pull-up setzt die STM32-Firmware). Hältst du den Knopf beim Einschalten gedrückt, startet der **Host-STM32** in seinen ROM-Bootloader. Dann reagieren Tasten, LEDs und Displays nicht mehr, bis du den Strom trennst. Auf dem Erweiterungsmodul gilt dasselbe für **E5** (ebenfalls KEY5): beim Anstecken nicht drücken. Der ESP32 ist nicht betroffen, sein BOOT-Taster ist GPIO0. Die Komponente meldet einen nicht antwortenden Host im Log mit diesem Hinweis.
+- **BOOT0 des STM32** ist PA14 = SWCLK am SWD-Stecker auf der Rückseite der Tastenplatine, nicht KEY5. Der Knopf liegt an PA12. Tasten lösen also keinen Bootloader aus. Den Bootloader brauchst du nur fürs Firmware-Update.
 - **LEDs:** 14 WS2812C pro Modul, 2 je Taste: Taste 1 = LED 0+1, Taste 2 = 3+4, Taste 3 = 6+7, Taste 4 = 9+10, Taste 5 = 12+13 (laut STM32-Firmware). Die LEDs 2, 5, 8 und 11 liegen zwischen den Tasten.
+- ⚠️ **LED-Farben brauchen STM32-Firmware V2.** Die ältere LilyGO-Firmware V1 (Version `0x01`) setzt beim Farbton nur zusätzliche Bits und verwirft Werte über 104. Die LEDs bleiben dann zwischen Rot und Orange, nur Helligkeit und Sättigung wirken. Die Komponente warnt in diesem Fall im Log. Über den ESP32 lässt sich die Firmware nicht aktualisieren, nötig ist ein ST-Link oder ein 3,3-V-USB-UART-Adapter. Anleitung, Verkabelung und Materialliste: [STM32-Firmware auf V2 aktualisieren](docs/stm32-firmware-update.md).
 
 - Alle Displays hängen am **selben SPI-Bus**. Welches Display Daten annimmt, legt der zuständige STM32 über seine Chip-Select-Leitungen fest (I²C-Register `0x01`).
 - Die Komponente leitet jeden LVGL-Flush an die überlappenden Displays weiter. Bei einem CS-Wechsel schreibt sie die Auswahl zweimal und wartet jeweils `cs_delay` (Standard 10 ms). Ein einzelner quittierter Schreibzugriff ließ im Hardware-Test das falsche Display ausgewählt. Am besten eignen sich daher ruhige UIs ohne Daueranimation über viele Displays.
@@ -102,7 +103,7 @@ Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst d
 [`examples/hardware-test/hardware-test.yaml`](examples/hardware-test/hardware-test.yaml) prüft alle Funktionen ohne USB-HID. Der USB-C-Port bleibt dadurch frei für Flashen und Logs (`logger.hardware_uart: USB_SERIAL_JTAG`).
 
 1. `secrets.yaml` mit `wifi_ssid` und `wifi_password` neben die YAML legen. WLAN ist optional, ohne erreichbares WLAN öffnet das Gerät einen Hotspot.
-2. Host und Erweiterungsmodul zusammenstecken. Dabei weder den Knopf noch E5 drücken (BOOT0 der STM32).
+2. Host und Erweiterungsmodul zusammenstecken.
 3. Per USB flashen und Logs ansehen:
 
    ```bash
@@ -197,7 +198,7 @@ binary_sensor:
     key: 1
   - platform: tkeyboard_s3_pro
     name: Knob button
-    key: knob        # Drucktaster des Drehgebers = Host-Taste 5 (KEY5/BOOT0)
+    key: knob        # Drucktaster des Drehgebers = Host-Taste 5 (KEY5)
   - platform: tkeyboard_s3_pro
     name: Extension connected
     type: connected
@@ -239,7 +240,6 @@ Die Effekte berechnet der Hub alle `led_update_interval` und schickt nur Änderu
 
 ## Hot-Plug: An- und Abstecken des Erweiterungsmoduls
 
-0. **E5 beim Anstecken nicht drücken** (KEY5 = BOOT0 des STM32 im Erweiterungsmodul, siehe oben).
 1. Der Hub prüft alle `presence_interval`, ob das Erweiterungsmodul per I²C antwortet. Schlägt das Lesen der Tasten mehrfach fehl, gilt es sofort als getrennt.
 2. **Abstecken:** Seine Displays werden beim Zeichnen übersprungen, seine Tasten gehen auf `OFF`, und `on_ext_disconnected` wird ausgelöst.
 3. **Anstecken:** Nach `connect_delay` werden alle Displays des Erweiterungsmoduls per Software-Reset neu initialisiert und schwarz gefüllt. Danach wird `on_ext_connected` ausgelöst. LVGL weiß nichts vom neuen Display, deshalb sorgt `lvgl.widget.redraw:` dafür, dass alles neu gezeichnet wird.

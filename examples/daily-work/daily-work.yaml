@@ -7,8 +7,6 @@
 # - Category key -> its functions appear on the extension keys; pressing the category key again -> start page.
 # - Some functions open a detail view (EV/wallbox, timer, calculator); the knob changes the highlighted value,
 #   pressing the knob triggers the main action of the view (charge on/off, timer start/pause, "=", start page).
-# - Do not press the knob while powering on: it is also BOOT0 of the host STM32 (same for E5 when plugging in
-#   the extension). If that happened, the keys stop responding until the power is disconnected.
 # - Notifications (e.g. "EV charged") make the LED of the category blink; inside the category the LED of the
 #   function blinks. Opening the function clears the notification.
 #   From Home Assistant: action `esphome.<name>_notify_key` with item: ev | timer | mail | calendar | ...

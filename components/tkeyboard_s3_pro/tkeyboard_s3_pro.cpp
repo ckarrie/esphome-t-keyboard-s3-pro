@@ -27,10 +27,9 @@ void TKeyboardS3Pro::setup() {
     }
   }
   if (!this->is_connected(DEVICE_HOST)) {
-    // KEY5 (knob button) doubles as BOOT0 of the STM32: held at power-on, the STM32 starts its ROM bootloader
     ESP_LOGE(TAG,
-             "Host STM32 (0x%02X) not responding. If the knob was pressed during power-on, the STM32 is in its "
-             "bootloader (KEY5 = BOOT0): disconnect power and start again without pressing the knob",
+             "Host STM32 (0x%02X) not responding. If SWCLK (BOOT0) was bridged to 3.3V during power-on, the STM32 "
+             "is in its bootloader: remove the bridge and power-cycle",
              this->address_);
     this->status_set_warning();
   }
@@ -352,6 +351,13 @@ void TKeyboardS3Pro::set_connected_(Device device, bool connected) {
       this->enter_key_led_mode_(device);
     } else if (this->led_mode_on_connect_ >= 0) {
       this->write_register(device, REG_LED_MODE, this->led_mode_on_connect_);
+    }
+    if (state.firmware_version == 0x01) {
+      // LilyGO firmware V1 only ORs new bits into the hue and drops values above 104 (fixed in V2, issue #7)
+      ESP_LOGW(TAG,
+               "%s STM32 runs firmware V1: LED colours stay between red and orange, only brightness and saturation "
+               "work. Update the STM32 to V2 to fix this.",
+               device_name(device));
     }
     if (device == DEVICE_HOST)
       this->status_clear_warning();

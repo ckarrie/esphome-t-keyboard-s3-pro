@@ -8,9 +8,6 @@
 #   inverted colours -> invert_colors: false, nothing at all -> try model: GC9107.
 # - Knob: turning changes the value on H1, pressing switches between the pages.
 # - Home Assistant / web: tune cs_delay and read_delay live, LED test modes, STM32 firmware versions.
-#
-# Do not press the knob while powering on (it is BOOT0 of the host STM32), nor E5 while plugging in the
-# extension module (BOOT0 of its STM32). Otherwise keys, LEDs and panels stay dead until power is removed.
 
 esphome:
   name: t-keyboard-test

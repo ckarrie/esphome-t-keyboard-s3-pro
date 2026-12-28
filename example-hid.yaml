@@ -103,7 +103,7 @@ sensor:
       - tinyusb_keyboard.media_release:
 
 binary_sensor:
-  # Knob push button (host KEY5, also BOOT0 of the host STM32: do not hold it while powering on)
+  # Knob push button (host KEY5)
   - platform: tkeyboard_s3_pro
     name: Knob button
     key: knob
