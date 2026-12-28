@@ -543,7 +543,7 @@ script:
                     ESP_LOGW("vlc_remote", "VLC command %s returned HTTP %d", query.c_str(), response->status_code);
                     return;
                   }
-                  json::parse_json(body, [](JsonObject root) {
+                  json::parse_json(body, [&query](JsonObject root) {
                     const char *state = root["state"].as<const char *>();
                     if (state == nullptr) {
                       ESP_LOGW("vlc_remote", "VLC status is missing the playback state");
@@ -563,6 +563,22 @@ script:
                     if (id(playback_state) != state) {
                       id(playback_state) = state;
                       id(refresh_leds).execute();
+                    }
+                    // Hide subtitles for every new playlist item. VLC may select the subtitle track
+                    // shortly after the start, so the next two status polls repeat the command.
+                    static int subtitle_item = -1;
+                    static uint8_t subtitle_polls = 0;
+                    const int item = root["currentplid"] | -1;
+                    if (stopped) {
+                      subtitle_item = -1;
+                      subtitle_polls = 0;
+                    } else if (item != subtitle_item) {
+                      subtitle_item = item;
+                      subtitle_polls = 2;
+                    }
+                    if (subtitle_polls > 0 && query.empty()) {
+                      subtitle_polls--;
+                      id(vlc_command).execute("subtitle_track&val=-1");
                     }
                     JsonObjectConst meta = root["information"]["category"]["meta"].as<JsonObjectConst>();
                     const char *title = meta["title"].as<const char *>();
