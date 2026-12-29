@@ -21,11 +21,15 @@ constexpr size_t MAX_APPOINTMENTS = 10;
 constexpr size_t MAX_STORED = 48;
 constexpr int LOOKAHEAD_DAYS = 60;
 
+// LISTED: shown in Arbeit (H2 and the extension module); BIRTHDAYS: only for the birthday confetti
+enum Role : uint8_t { LISTED, BIRTHDAYS };
+
 // A calendar with its short name and colour (shown above the title)
 struct Source {
   std::string entity;
   std::string name;
   uint32_t color;
+  Role role = LISTED;
 };
 
 struct Appointment {
@@ -55,9 +59,9 @@ inline State &state() {
   return s;
 }
 
-inline void add(const std::string &entity, const std::string &name, uint32_t color) {
+inline void add(const std::string &entity, const std::string &name, uint32_t color, Role role = LISTED) {
   auto &s = state();
-  s.sources.push_back({entity, name, color});
+  s.sources.push_back({entity, name, color, role});
   s.entities += (s.entities.empty() ? "" : ",") + entity;
 }
 
@@ -77,12 +81,17 @@ inline std::string now_key() {
   return text;
 }
 
-// Appointments not over yet
+inline bool listed(const Appointment &item) {
+  const Source *source = source_of(item);
+  return source == nullptr || source->role == LISTED;
+}
+
+// Listed appointments not over yet
 inline std::vector<Appointment> upcoming() {
   const std::string now = now_key();
   std::vector<Appointment> result;
   for (const auto &item : state().appointments)
-    if (now.empty() || item.end.empty() || item.end > now)
+    if (listed(item) && (now.empty() || item.end.empty() || item.end > now))
       result.push_back(item);
   return result;
 }
@@ -172,6 +181,8 @@ struct Group {
 inline std::vector<Group> groups() {
   std::vector<Group> result;
   for (const auto &source : state().sources) {
+    if (source.role != LISTED)
+      continue;
     bool known = false;
     for (const auto &group : result)
       known |= group.name == source.name;
@@ -255,6 +266,17 @@ inline std::string next_text() {
 
 inline int count() { return int(std::min(upcoming().size(), MAX_APPOINTMENTS)); }
 
+// Titles of today's appointments in the birthday calendars
+inline std::vector<std::string> birthdays_today() {
+  std::vector<std::string> names;
+  for (const auto &item : state().appointments) {
+    const Source *source = source_of(item);
+    if (source != nullptr && source->role == BIRTHDAYS && days_from_today(item) == 0)
+      names.push_back(item.summary);
+  }
+  return names;
+}
+
 // H2 press: clock -> appointment 1 .. n -> clock
 inline void next_view() {
   auto &s = state();
@@ -306,8 +328,13 @@ inline void parse(uint32_t round, JsonArrayConst events) {
   std::stable_sort(items.begin(), items.end(),
                    [](const Appointment &a, const Appointment &b) { return a.start < b.start; });
   const std::string now = now_key();
+  // Birthdays only matter on the day itself
   items.erase(std::remove_if(items.begin(), items.end(),
-                             [&now](const Appointment &item) { return !now.empty() && item.end <= now; }),
+                             [&now](const Appointment &item) {
+                               if (!now.empty() && item.end <= now)
+                                 return true;
+                               return !listed(item) && days_from_today(item) != 0;
+                             }),
               items.end());
   // H2 shows the first 10 of all, the extension module the next ones of each calendar group
   if (items.size() > MAX_STORED)

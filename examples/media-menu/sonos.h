@@ -426,6 +426,7 @@ inline void toggle_mute() {
                        std::string("<InstanceID>0</InstanceID><DesiredMute>") + (mute ? "1" : "0") +
                            "</DesiredMute>"));
   state().muted = mute;
+  state().volume_shown_at = esphome::millis();
   changed();
 }
 

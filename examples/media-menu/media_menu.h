@@ -39,6 +39,7 @@ constexpr uint32_t COLOR_MEDIA = 0x5AA9FF;
 constexpr uint32_t COLOR_HOME = 0xFFB020;
 constexpr uint32_t COLOR_GAMES = 0xB57BFF;
 constexpr uint32_t COLOR_WORK = 0x2ECC71;
+constexpr uint32_t COLOR_MUTED = 0xFF4040;  // volume arc while muted
 
 // Entries of the options list
 enum Option : int {

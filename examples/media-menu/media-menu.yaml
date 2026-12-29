@@ -66,6 +66,8 @@ substitutions:
   # Home Assistant entities of Arbeit (the Zuhause entries are added in on_boot)
   work_calendar: calendar.termine_christian_karrie # attribute "message": next appointment
   work_time_tracking: input_boolean.zeiterfassung
+  # Confetti and a card on the day of a birthday in this calendar
+  birthday_calendar: calendar.geburtstagegoogle
 
 esphome:
   name: t-keyboard-media
@@ -79,6 +81,7 @@ esphome:
     - extension.h
     - home.h
     - calendar.h
+    - extras.h
   on_boot:
     priority: -100
     then:
@@ -129,6 +132,8 @@ esphome:
           calendar::add("calendar.charlotte", "Charlotte", 0xFF7FB0);
           for (const char *waste : {"restmull", "bioabfall", "papier", "gelber_sack", "glasbox"})
             calendar::add(std::string("calendar.waste_collection_schedule_termine_winden_") + waste, "Müll", 0xC8A060);
+          // Only for the confetti on the day (not listed in Arbeit)
+          calendar::add("${birthday_calendar}", "Geburtstag", 0xFF7FB0, calendar::BIRTHDAYS);
           set_weather(STENKULLA, "${weather_stenkulla}");
           set_weather(WINDEN, "${weather_winden}");
           set_indoor(STENKULLA, "${indoor_stenkulla}");
@@ -422,13 +427,16 @@ select:
     on_value:
       - script.execute: sleep_check
 
-switch:
+  # Before the display turns off: white/black against afterimages, or slow colours (extras.h) by the time of day or
+  # the weather from 6 to 23 o'clock (the display turns off at night)
   - platform: template
-    id: saver_enabled
+    id: saver_mode
     name: Bildschirmschoner
     icon: mdi:monitor-shimmer
+    options: ["Aus", "Weiß/Schwarz", "Ambient Tageszeit", "Ambient Wetter"]
+    initial_option: "Weiß/Schwarz"
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
+    restore_value: true
 
 light:
   - platform: monochromatic
@@ -446,6 +454,10 @@ light:
       - script.execute: display_activity
       - script.execute: refresh_leds
     on_turn_off:
+      - lambda: |-
+          extras::ambient_on() = false;
+          lv_obj_add_flag(id(ambient_layer), LV_OBJ_FLAG_HIDDEN);
+          extras::stop_confetti(id(confetti_layer));
       - script.execute: screen_saver
       - script.stop: display_activity
       - script.stop: display_sleep
@@ -571,6 +583,13 @@ globals:
   - id: work_next_text
     type: std::string
   # The media control view only asks VLC while it answers, since an unreachable VLC blocks for the HTTP timeout
+  # VLC volume (256 = 100 %, -1 unknown) and when the knob last changed it; the edge of H1 shows it for 2 s
+  - id: vlc_volume
+    type: int
+    initial_value: '-1'
+  - id: vlc_volume_at
+    type: uint32_t
+    initial_value: '0'
   - id: vlc_reachable
     type: bool
     initial_value: 'true'
@@ -685,7 +704,7 @@ font:
     # volume-plus,
     # areas: home, briefcase, creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off,
     # microphone-off, video-off, hand-back-right, monitor-lock, target, coffee, briefcase-clock, pause,
-    # timer-outline, calendar-clock
+    # timer-outline, calendar-clock, cake-variant (birthday)
     glyphs: ["\U000F075A", "\U000F057C", "\U000F00AF", "\U000F00B1", "\U000F01B4", "\U000F04C3", "\U000F0297",
              "\U000F100D", "\U000F099B", "\U000F0B34", "\U000F03A0", "\U000F03D8", "\U000F0493", "\U000F0374",
              "\U000F0415", "\U000F0709", "\U000F040A",
@@ -694,16 +713,19 @@ font:
              "\U000F0581", "\U000F057E", "\U000F075E", "\U000F075D",
              "\U000F02DC", "\U000F00D6", "\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6",
              "\U000F036D", "\U000F0568", "\U000F0E47", "\U000F0DDB", "\U000F04FE", "\U000F0176",
-             "\U000F10D0", "\U000F03E4", "\U000F051B", "\U000F00F0"]
+             "\U000F10D0", "\U000F03E4", "\U000F051B", "\U000F00F0",
+             "\U000F00EB"]
   # Zuhause and Arbeit: header, icon and state in one tile, with room between them
   - file: *mdi_font
     id: mdi_52
     size: 52
     bpp: 4
     # creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off, microphone-off, briefcase-clock,
-    # weather (home::weather_art): cloud, sunny, night, fog, windy, alert-circle-outline, help-circle-outline
+    # weather (home::weather_art): cloud, sunny, night, fog, windy, alert-circle-outline, help-circle-outline,
+    # trash-can (waste reminder)
     glyphs: ["\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6", "\U000F036D", "\U000F10D0",
-             "\U000F015F", "\U000F0599", "\U000F0594", "\U000F0591", "\U000F059D", "\U000F05D6", "\U000F0625"]
+             "\U000F015F", "\U000F0599", "\U000F0594", "\U000F0591", "\U000F059D", "\U000F05D6", "\U000F0625",
+             "\U000F0A79"]
   # Small parts of the weather icons: water (drop), snowflake, flash, star
   - file: *mdi_font
     id: mdi_24
@@ -1239,6 +1261,24 @@ lvgl:
                 y: 8
                 text_font: time_36
                 text: ""
+      # Birthday confetti over all displays (extras::confetti fills it)
+      - obj:
+          id: confetti_layer
+          hidden: true
+          x: 0
+          y: 0
+          width: 128
+          height: 1152
+          styles: tile
+      # Ambient screen saver: one gradient per display (extras::ambient_create)
+      - obj:
+          id: ambient_layer
+          hidden: true
+          x: 0
+          y: 0
+          width: 128
+          height: 1152
+          styles: tile
       - obj:
           id: saver_layer
           hidden: true
@@ -1337,6 +1377,53 @@ lvgl:
                   text_font: text_22
                   text_align: center
                   text: "Arbeit"
+              # Waste reminder (extras::show_waste): up to three bins in their colours; a press confirms
+              - obj:
+                  id: main_waste
+                  hidden: true
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  bg_color: 0x000000
+                  bg_opa: COVER
+                  widgets:
+                    - label:
+                        id: main_waste_bin_1
+                        align: top_mid
+                        y: 4
+                        text_font: mdi_52
+                        text: "\U000F0A79" # mdi:trash-can
+                    - label:
+                        id: main_waste_bin_2
+                        align: top_mid
+                        y: 4
+                        text_font: mdi_52
+                        text: "\U000F0A79"
+                    - label:
+                        id: main_waste_bin_3
+                        align: top_mid
+                        y: 4
+                        text_font: mdi_52
+                        text: "\U000F0A79"
+                    - label:
+                        id: main_waste_title
+                        align: top_mid
+                        y: 56
+                        text_font: text_18
+                        text: ""
+                    - label:
+                        id: main_waste_kinds
+                        align: top_mid
+                        y: 77
+                        width: 124
+                        height: 32
+                        long_mode: dot
+                        text_font: text_12
+                        text_align: center
+                        text_color: 0xB0B8C0
+                        text: ""
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: main_hold_hint
@@ -3124,7 +3211,7 @@ interval:
   - interval: 5s
     then:
       - lambda: 'home::update_site(id(site_mode));'
-  # Sonos: playing position (or the volume while it changes) along the edge of H1
+  # Sonos: playing position (or the volume while it changes, red while muted) along the edge of H1
   - interval: 1s
     then:
       - lambda: |-
@@ -3134,8 +3221,9 @@ interval:
           int permille = -1;
           uint32_t color = 0x66E096;
           if (sonos::volume_visible()) {
-            permille = s.volume * 10;
-            color = media_menu::COLOR_MEDIA;
+            // Red while muted: the arc still shows the volume that returns
+            permille = std::max(s.volume * 10, 1);
+            color = s.muted == 1 || s.volume == 0 ? media_menu::COLOR_MUTED : media_menu::COLOR_MEDIA;
           } else if (sonos::seekable()) {
             int position = s.position_s;
             if (sonos::playing())
@@ -3149,6 +3237,41 @@ interval:
       - lambda: |-
           home::refresh_forecast();
           calendar::refresh();
+  # Waste reminder on main H4 (with a breathing LED in the bin colour), birthday confetti once a day
+  - interval: 1s
+    then:
+      - lambda: |-
+          static std::string shown = "-";
+          const auto waste = extras::waste_due();
+          if (id(current_screen) == media_menu::SCREEN_MAIN || waste.date != shown) {
+            lv_obj_t *bins[] = {id(main_waste_bin_1), id(main_waste_bin_2), id(main_waste_bin_3)};
+            extras::show_waste(id(main_waste), bins, id(main_waste_title), id(main_waste_kinds));
+          }
+          if (waste.date != shown) {
+            shown = waste.date;
+            id(refresh_leds).execute();
+          }
+      - if:
+          condition:
+            lambda: |-
+              return id(backlight).remote_values.is_on() && !extras::interrupting() && extras::birthday_due() &&
+                     !id(birthday_show).is_running();
+          then:
+            - script.execute: birthday_show
+  # Ambient screen saver: next frame; at night the display turns off
+  - interval: 250ms
+    then:
+      - if:
+          condition:
+            lambda: 'return extras::ambient_on() && !extras::ambient_allowed();'
+          then:
+            - light.turn_off: backlight
+      - lambda: |-
+          if (!extras::ambient_on())
+            return;
+          extras::ambient_frame(id(ambient_layer), id(saver_mode).active_index().value_or(0));
+          auto now = id(sntp_time).now();
+          extras::ambient_clock(id(ambient_layer), now.is_valid() ? now.strftime("%H:%M") : "");
   # Short-press marks of H1–H4
   - interval: 200ms
     then:
@@ -3246,9 +3369,12 @@ script:
     then:
       - if:
           condition:
-            light.is_off: backlight
+            or:
+              - light.is_off: backlight
+              - lambda: 'return extras::interrupting();'
           then:
             - lambda: 'ESP_LOGI("media_menu", "Display wake by key %d", key);'
+            - script.execute: interrupt_end
             - light.turn_on: backlight
           else:
             - script.execute: display_activity
@@ -3371,7 +3497,13 @@ script:
                 }
                 switch (screen) {
                   case SCREEN_MAIN: {
-                    // Holding H4 opens the options (key_hold)
+                    // Holding H4 opens the options (key_hold); while the waste reminder shows, H4 confirms it
+                    if (key == 4 && !extras::waste_due().date.empty()) {
+                      extras::confirm_waste();
+                      lv_obj_add_flag(id(main_waste), LV_OBJ_FLAG_HIDDEN);
+                      id(refresh_leds).execute();
+                      break;
+                    }
                     static const int TARGETS[] = {SCREEN_MEDIA, SCREEN_HOME, SCREEN_GAMES, SCREEN_WORK};
                     id(show_screen).execute(TARGETS[key - 1]);
                     break;
@@ -3592,9 +3724,12 @@ script:
     then:
       - if:
           condition:
-            light.is_off: backlight
+            or:
+              - light.is_off: backlight
+              - lambda: 'return extras::interrupting();'
           then:
             - lambda: 'ESP_LOGI("media_menu", "Display wake by knob %d", delta);'
+            - script.execute: interrupt_end
             - light.turn_on: backlight
           else:
             - script.execute: display_activity
@@ -3606,6 +3741,7 @@ script:
                       id(picker_move).execute(delta);
                     else
                       id(vlc_command).execute(delta > 0 ? "volume&val=%2B13" : "volume&val=-13");
+                    id(vlc_volume_at) = std::max<uint32_t>(millis(), 1);
                     break;
                   case SCREEN_BT:
                     id(bt_send).execute(delta > 0 ? KEY_VOLUME_UP : KEY_VOLUME_DOWN);
@@ -4371,10 +4507,32 @@ script:
                 level: WARN
                 tag: bt_control
                 format: "No Bluetooth host connected: pair T-Keyboard in the PC's Bluetooth settings"
+  # A key or the knob ends the ambient screen saver or the doorbell picture (the press does nothing else)
+  - id: interrupt_end
+    then:
+      - lambda: 'extras::doorbell().rang_at = 0;'
+      - script.execute: display_activity
+      - script.execute: refresh_leds
+  # Birthday: confetti over all displays and a card on H1, once a day (extras.h)
+  - id: birthday_show
+    mode: single
+    then:
+      - lambda: |-
+          extras::celebrated() = extras::today_key();
+          extras::confetti(id(confetti_layer), calendar::birthdays_today(), id(mdi_64)->get_lv_font(),
+                           id(text_18)->get_lv_font());
+          lv_obj_move_foreground(id(saver_layer));
+      - delay: !lambda 'return extras::CONFETTI_MS;'
+      - lambda: 'extras::stop_confetti(id(confetti_layer));'
   - id: display_activity
     mode: restart
     then:
       - lambda: |-
+          if (extras::ambient_on()) {
+            extras::ambient_on() = false;
+            lv_obj_add_flag(id(ambient_layer), LV_OBJ_FLAG_HIDDEN);
+            id(refresh_leds).execute();
+          }
           if (id(display_dimmed)) {
             id(display_dimmed) = false;
             float level;
@@ -4408,7 +4566,25 @@ script:
       - delay: !lambda |-
           const auto option = id(sleep_timeout).current_option();
           return std::max(1, atoi(std::string(option).c_str())) * 60000;
-      - light.turn_off: backlight
+      - if:
+          condition:
+            lambda: |-
+              const int mode = id(saver_mode).active_index().value_or(0);
+              return (mode == extras::SAVER_DAYTIME || mode == extras::SAVER_WEATHER) && extras::ambient_allowed();
+          then:
+            - lambda: |-
+                lv_obj_t *layer = id(ambient_layer);
+                if (lv_obj_get_child_count(layer) == 0)
+                  extras::ambient_create(layer, id(time_36)->get_lv_font());
+                extras::ambient_on() = true;
+                extras::ambient_frame(layer, id(saver_mode).active_index().value_or(0));
+                lv_obj_remove_flag(layer, LV_OBJ_FLAG_HIDDEN);
+                id(picker_close).execute();
+                sonos::close_list();
+                home::close_list();
+            - script.execute: refresh_leds
+          else:
+            - light.turn_off: backlight
   # Without backlight the panels still show the last picture, so the icons would keep burning in. A full-screen
   # layer alternates white and black to clear the afterimage, stays black, and LVGL stops drawing until the display
   # is turned on again. LVGL's own snow is not used: its many small blocks stall the main loop.
@@ -4417,7 +4593,7 @@ script:
     then:
       - lvgl.widget.show: saver_layer
       - repeat:
-          count: !lambda 'return id(saver_enabled).state ? 15 : 0;'
+          count: !lambda 'return id(saver_mode).active_index().value_or(0) == extras::SAVER_FLASH ? 15 : 0;'
           then:
             - lvgl.obj.update:
                 id: saver_layer
@@ -4636,12 +4812,15 @@ script:
               call.perform();
               break;
             }
-            case OPTION_SAVER:
+            case OPTION_SAVER: {
+              auto call = id(saver_mode).make_call();
               if (step > 0)
-                id(saver_enabled).turn_on();
+                call.select_next(false);
               else
-                id(saver_enabled).turn_off();
+                call.select_previous(false);
+              call.perform();
               break;
+            }
             case OPTION_LEDS: {
               auto call = id(led_level).make_call();
               call.set_value(std::clamp(id(led_level).state + 10 * step, 10.0f, 100.0f));
@@ -4828,8 +5007,13 @@ script:
               info[0].detail = "ohne Bedienung";
               break;
             case OPTION_SAVER:
-              info[0].value = id(saver_enabled).state ? "An" : "Aus";
-              info[0].detail = "Weiß/Schwarz";
+            {
+              static const char *const VALUES[] = {"Aus", "Weiß/Schw.", "Ambient", "Ambient"};
+              static const char *const DETAILS[] = {"", "gegen Nachbild", "Tageszeit", "Wetter"};
+              const int mode = id(saver_mode).active_index().value_or(0);
+              info[0].value = VALUES[mode];
+              info[0].detail = DETAILS[mode];
+            }
               break;
             case OPTION_LEDS:
               snprintf(buffer, sizeof(buffer), "%d %%", int(id(led_level).state));
@@ -5038,9 +5222,11 @@ script:
                   permille = index.has_value() && size > 1 ? int(*index * 1000 / (size - 1)) : -1;
                   break;
                 }
-                case OPTION_SAVER:
-                  permille = id(saver_enabled).state ? 1000 : 0;
+                case OPTION_SAVER: {
+                  const auto index = id(saver_mode).active_index();
+                  permille = index.has_value() ? int(*index * 1000 / (id(saver_mode).size() - 1)) : -1;
                   break;
+                }
                 case OPTION_LEDS:
                   permille = range(id(led_level).state, id(led_level).traits.get_min_value(),
                                    id(led_level).traits.get_max_value());
@@ -5105,6 +5291,8 @@ script:
             uint8_t saturation;
             uint8_t brightness;
             bool alternate = false;  // the two LEDs of the key in turn (timer done)
+            LedEffect effect = LED_EFFECT_SOLID;  // breathing (FADE) or blinking instead
+            uint16_t period = 600;
           };
           // Timer done: red, alternating
           constexpr Led TIMER_DONE{true, 0, 100, 60, true};
@@ -5269,12 +5457,29 @@ script:
           }
           if (id(knob_led_active) && !testing)
             leds[4] = {true, 42, 30, 40};
+          if (id(current_screen) == SCREEN_MAIN && !testing) {
+            const auto waste = extras::waste_due();
+            if (!waste.date.empty()) {
+              const auto bin = extras::bin_of(waste.kinds.front());
+              leds[3] = {true, bin.hue, bin.saturation, 40, false, LED_EFFECT_FADE, 2400};
+            }
+          }
+          // Ambient: all keys breathe slowly in the colour of the moment
+          const bool ambient = extras::ambient_on();
+          const Led AMBIENT{true, extras::ambient_hue(id(saver_mode).active_index().value_or(0)), 80, 20, false,
+                            LED_EFFECT_FADE, 5000};
+          if (ambient)
+            for (auto &led : leds)
+              led = AMBIENT;
+          auto effect_of = [&](const Led &led) {
+            return !lit || !led.on ? LED_EFFECT_OFF : led.alternate ? LED_EFFECT_ALTERNATE : led.effect;
+          };
           for (uint8_t key = 1; key <= 5; key++) {
             const Led &led = leds[key - 1];
             const uint8_t brightness =
                 scaled ? std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f)) : led.brightness;
-            const LedEffect effect = !lit || !led.on ? LED_EFFECT_OFF : led.alternate ? LED_EFFECT_ALTERNATE : LED_EFFECT_SOLID;
-            id(keyboard).set_key_led(DEVICE_HOST, key, effect, led.hue, led.saturation, brightness, 600);
+            id(keyboard).set_key_led(DEVICE_HOST, key, effect_of(led), led.hue, led.saturation, brightness,
+                                     led.period);
           }
           // Extension module E1–E5; off during the LED test, which only covers the host module
           if (host->is_connected(DEVICE_EXT)) {
@@ -5362,12 +5567,14 @@ script:
                 }
                 break;
             }
+            if (ambient)
+              for (auto &led : ext)
+                led = AMBIENT;
             for (uint8_t slot = 0; slot < 5; slot++) {
               const Led &led = ext[slot];
               const uint8_t brightness = std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f));
-              const LedEffect effect =
-                  !lit || !led.on ? LED_EFFECT_OFF : led.alternate ? LED_EFFECT_ALTERNATE : LED_EFFECT_SOLID;
-              id(keyboard).set_key_led(DEVICE_EXT, slot + 1, effect, led.hue, led.saturation, brightness, 600);
+              id(keyboard).set_key_led(DEVICE_EXT, slot + 1, effect_of(led), led.hue, led.saturation, brightness,
+                                       led.period);
             }
           }
           id(keyboard).flush_key_leds();
@@ -5837,10 +6044,16 @@ script:
                     }
                     if (strcmp(lv_label_get_text(id(playback_time)), timing) != 0)
                       lv_label_set_text(id(playback_time), timing);
-                    // Position along the edge; streams without a length have none
-                    media_menu::set_edge(id(vlc_edge),
-                                         stopped || duration <= 0 ? -1 : std::min(1000, elapsed * 1000 / duration),
-                                         0xFF8800);
+                    // Position along the edge; streams without a length have none. While the knob changes the
+                    // volume, the edge shows it instead (full at 100 %, red at 0).
+                    id(vlc_volume) = root["volume"] | -1;
+                    if (id(vlc_volume) >= 0 && id(vlc_volume_at) != 0 && millis() - id(vlc_volume_at) < 2000)
+                      media_menu::set_edge(id(vlc_edge), std::max(1, std::min(1000, id(vlc_volume) * 1000 / 256)),
+                                           id(vlc_volume) == 0 ? media_menu::COLOR_MUTED : media_menu::COLOR_MEDIA);
+                    else
+                      media_menu::set_edge(id(vlc_edge),
+                                           stopped || duration <= 0 ? -1 : std::min(1000, elapsed * 1000 / duration),
+                                           0xFF8800);
                     return true;
                   });
           on_error:
@@ -5908,7 +6121,7 @@ binary_sensor:
               const bool timer_hold = screen == media_menu::SCREEN_WORK &&
                                       (home::running() || home::timer().remaining != 0);
               return (screen == media_menu::SCREEN_BT || sonos_hold || timer_hold) &&
-                     id(backlight).remote_values.is_on();
+                     id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 1}
           else:
@@ -5930,7 +6143,7 @@ binary_sensor:
           condition:
             lambda: |-
               return id(current_screen) == media_menu::SCREEN_HOME && home::state().list == home::LIST_NONE &&
-                     home::of_kind(home::LIGHT).size() > 1 && id(backlight).remote_values.is_on();
+                     home::of_kind(home::LIGHT).size() > 1 && id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 2}
           else:
@@ -5952,7 +6165,7 @@ binary_sensor:
           condition:
             lambda: |-
               return id(current_screen) == media_menu::SCREEN_HOME && home::state().list == home::LIST_NONE &&
-                     home::of_kind(home::SWITCH).size() > 1 && id(backlight).remote_values.is_on();
+                     home::of_kind(home::SWITCH).size() > 1 && id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 3}
           else:
@@ -5975,7 +6188,7 @@ binary_sensor:
             lambda: |-
               const int screen = id(current_screen);
               return (screen == media_menu::SCREEN_MAIN || (screen == media_menu::SCREEN_VLC && !id(vlc_stopped))) &&
-                     id(backlight).remote_values.is_on();
+                     id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 4}
           else:
@@ -5995,7 +6208,7 @@ binary_sensor:
       - if:
           condition:
             lambda: |-
-              return id(current_screen) != media_menu::SCREEN_MAIN && id(backlight).remote_values.is_on();
+              return id(current_screen) != media_menu::SCREEN_MAIN && id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: knob_hold
           else:
@@ -6015,7 +6228,7 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(0) && id(backlight).remote_values.is_on();'
+            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(0) && id(backlight).remote_values.is_on() && !extras::interrupting();'
           then:
             - script.execute: {id: key_hold, key: 6}
           else:
@@ -6035,7 +6248,7 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(1) && id(backlight).remote_values.is_on();'
+            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(1) && id(backlight).remote_values.is_on() && !extras::interrupting();'
           then:
             - script.execute: {id: key_hold, key: 7}
           else:
@@ -6055,7 +6268,7 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(2) && id(backlight).remote_values.is_on();'
+            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(2) && id(backlight).remote_values.is_on() && !extras::interrupting();'
           then:
             - script.execute: {id: key_hold, key: 8}
           else:
@@ -6075,7 +6288,7 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(3) && id(backlight).remote_values.is_on();'
+            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(3) && id(backlight).remote_values.is_on() && !extras::interrupting();'
           then:
             - script.execute: {id: key_hold, key: 9}
           else:
