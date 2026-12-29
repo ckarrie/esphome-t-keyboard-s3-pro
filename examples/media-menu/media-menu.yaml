@@ -68,6 +68,20 @@ substitutions:
   work_time_tracking: input_boolean.zeiterfassung
   # Confetti and a card on the day of a birthday in this calendar
   birthday_calendar: calendar.geburtstagegoogle
+  # Doorbell (Winden): all LEDs blink and H2/H3 show the camera picture. The picture comes from Home Assistant's
+  # camera proxy with the camera's access token (no long-lived token on the device).
+  ha_winden_url: https://ha.karrie.software
+  doorbell_sensor: binary_sensor.reolink_doorbell_poe_karrie_besucher
+  doorbell_camera: camera.reolink_doorbell_poe_karrie_flussig
+  # Car (Zuhause E5 in Winden, details on the host keys): charge level, range, charging, charging current, PV
+  car_battery: sensor.xpeng_025715_battery
+  car_range: sensor.xpeng_025715_range
+  car_power: sensor.xpeng_025715_charge_power
+  car_state: sensor.xpeng_025715_charging_state
+  car_charging: switch.xpeng_025715_charging
+  car_current: number.xpeng_025715_charge_current_limit
+  pv_power: sensor.summe_leistung_pv
+  grid_power: sensor.modbus_alpha_ess_total_power_grid
 
 esphome:
   name: t-keyboard-media
@@ -90,7 +104,8 @@ esphome:
       - lambda: |-
           for (lv_obj_t *page : {id(page_main)->obj, id(page_media)->obj, id(page_vlc)->obj, id(page_bt)->obj,
                                  id(page_bt_devices)->obj, id(page_sonos)->obj, id(page_games)->obj, id(page_draw)->obj,
-                                 id(page_home)->obj, id(page_work)->obj, id(page_options)->obj, lv_layer_top()})
+                                 id(page_home)->obj, id(page_work)->obj, id(page_options)->obj, id(page_car)->obj,
+                                 lv_layer_top()})
             media_menu::disable_scrolling(page);
           // Press marks at the bottom: a dash in the middle for a short press, dots up into the corners for a long one
           for (lv_obj_t *mark : {id(short_mark_1), id(short_mark_2), id(short_mark_3), id(short_mark_4)})
@@ -637,6 +652,25 @@ image:
           id(sonos_logo_loaded).clear();
           lv_obj_set_hidden(id(sonos_logo_image), true);
 
+  # Doorbell camera, 256 wide over H2 and H3 (script doorbell_ring sets the address with a fresh token)
+  - platform: online_image
+    id: doorbell_snapshot
+    url: http://127.0.0.1/doorbell.jpg
+    format: JPEG
+    type: RGB565
+    resize: 256x128
+    buffer_size: 32768
+    on_download_finished:
+      - lambda: |-
+          lv_image_set_src(id(doorbell_left), id(doorbell_snapshot)->get_lv_image_dsc());
+          lv_image_set_src(id(doorbell_right), id(doorbell_snapshot)->get_lv_image_dsc());
+          extras::doorbell_layout(id(doorbell_left), id(doorbell_right), id(doorbell_snapshot)->get_width());
+          lv_obj_remove_flag(id(doorbell_left), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_remove_flag(id(doorbell_right), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_add_flag(id(doorbell_loading), LV_OBJ_FLAG_HIDDEN);
+    on_error:
+      - lambda: 'lv_label_set_text(id(doorbell_loading), "Kein Bild");'
+
 # Outfit (geometric, for values, states and numbers) and Barlow Semi Condensed (narrow, more text per line, for
 # names, headers and lists), both with Latin glyphs (umlauts, accents) for titles and playlist entries.
 # Icons come from Material Design Icons in their final size; scaled labels would be transformed in software.
@@ -684,7 +718,7 @@ font:
     id: time_36
     size: 36
     bpp: 4
-    glyphs: "0123456789:-"
+    glyphs: "0123456789:-% "
   # Weather and indoor temperature, ring values
   - file: "gfonts://Outfit@600"
     id: value_44
@@ -722,10 +756,11 @@ font:
     bpp: 4
     # creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off, microphone-off, briefcase-clock,
     # weather (home::weather_art): cloud, sunny, night, fog, windy, alert-circle-outline, help-circle-outline,
-    # trash-can (waste reminder)
+    # trash-can (waste reminder), car-electric, ev-station, solar-power, battery-charging, bell-ring, check-bold
     glyphs: ["\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6", "\U000F036D", "\U000F10D0",
              "\U000F015F", "\U000F0599", "\U000F0594", "\U000F0591", "\U000F059D", "\U000F05D6", "\U000F0625",
-             "\U000F0A79"]
+             "\U000F0A79", "\U000F0B6C", "\U000F05F1", "\U000F0A72", "\U000F0084", "\U000F009E",
+             "\U000F0E1E"]
   # Small parts of the weather icons: water (drop), snowflake, flash, star
   - file: *mdi_font
     id: mdi_24
@@ -1261,6 +1296,82 @@ lvgl:
                 y: 8
                 text_font: time_36
                 text: ""
+            # Charge level of the car (Zuhause)
+            - obj:
+                id: ext_edge_5
+                x: 0
+                y: 0
+                width: 128
+                height: 128
+                styles: tile
+                clickable: false
+                hidden: true
+      # Doorbell: bell on H1, camera picture over H2/H3 (two images, each showing its half), close on H4
+      - obj:
+          id: doorbell_layer
+          hidden: true
+          x: 0
+          y: 0
+          width: 128
+          height: 512
+          styles: tile
+          bg_color: 0x000000
+          bg_opa: COVER
+          widgets:
+            - label:
+                align: top_mid
+                y: 14
+                text_font: mdi_52
+                text_color: 0xFFB020
+                text: "\U000F009E" # mdi:bell-ring
+            - label:
+                align: top_mid
+                y: 76
+                text_font: text_22
+                text: "Es klingelt"
+            - obj:
+                x: 0
+                y: 128
+                width: 128
+                height: 128
+                styles: tile
+                widgets:
+                  - label:
+                      id: doorbell_loading
+                      align: center
+                      text_font: text_18
+                      text_color: 0xB0B8C0
+                      text: "Bild lädt …"
+                  - image:
+                      id: doorbell_left
+                      hidden: true
+                      x: 0
+                      y: 0
+                      src: doorbell_snapshot
+            - obj:
+                x: 0
+                y: 256
+                width: 128
+                height: 128
+                styles: tile
+                widgets:
+                  - image:
+                      id: doorbell_right
+                      hidden: true
+                      x: -128
+                      y: 0
+                      src: doorbell_snapshot
+            - label:
+                align: top_mid
+                y: 398
+                text_font: mdi_52
+                text: "\U000F0E1E" # mdi:check-bold
+            - label:
+                id: doorbell_ago
+                align: top_mid
+                y: 460
+                text_font: text_22
+                text: "OK"
       # Birthday confetti over all displays (extras::confetti fills it)
       - obj:
           id: confetti_layer
@@ -3151,6 +3262,130 @@ lvgl:
                       text_color: 0x2ECC71
                       text_align: center
                       text: ""
+    # Car (from Zuhause E5): H1 charge level and range, H2 charging on/off (press twice), H3 charging current
+    # (knob), H4 PV power and grid
+    - id: page_car
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  id: car_edge
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  clickable: false
+                  hidden: true
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: text_14
+                  text_color: 0x4FD1C5
+                  text: "XPENG"
+              - label:
+                  id: car_soc
+                  align: top_mid
+                  y: 34
+                  text_font: time_36
+                  text: "–"
+              - label:
+                  id: car_range
+                  align: top_mid
+                  y: 76
+                  text_font: text_18
+                  text_color: 0xB0B8C0
+                  text: ""
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: car_charge_icon
+                  align: top_mid
+                  y: 10
+                  text_font: mdi_52
+                  text: "\U000F05F1" # mdi:ev-station
+              - label:
+                  id: car_charge_state
+                  align: top_mid
+                  y: 64
+                  width: 124
+                  text_font: text_18
+                  text_align: center
+                  text: ""
+              - label:
+                  id: car_charge_note
+                  align: top_mid
+                  y: 86
+                  width: 124
+                  text_font: text_12
+                  text_align: center
+                  text_color: 0xB0B8C0
+                  text: ""
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: text_14
+                  text_color: 0x4FD1C5
+                  text: "Ladestrom"
+              - label:
+                  id: car_limit
+                  align: top_mid
+                  y: 34
+                  text_font: time_36
+                  text: "–"
+              - label:
+                  id: car_limit_note
+                  align: top_mid
+                  y: 76
+                  text_font: text_12
+                  text_color: 0xB0B8C0
+                  text: "Drehregler"
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 8
+                  text_font: mdi_52
+                  text_color: 0xFDD835
+                  text: "\U000F0A72" # mdi:solar-power
+              - label:
+                  id: car_pv
+                  align: top_mid
+                  y: 62
+                  text_font: text_22
+                  text: "–"
+              - label:
+                  id: car_grid
+                  align: top_mid
+                  y: 88
+                  width: 124
+                  text_font: text_12
+                  text_align: center
+                  text_color: 0xB0B8C0
+                  text: ""
 
 interval:
   - interval: 2s
@@ -3258,6 +3493,37 @@ interval:
                      !id(birthday_show).is_running();
           then:
             - script.execute: birthday_show
+  # Doorbell: a new picture every 3 s while shown, closes after extras::DOORBELL_SHOW_MS
+  - interval: 3s
+    then:
+      - if:
+          condition:
+            lambda: 'return extras::doorbell_active();'
+          then:
+            - script.execute: doorbell_fetch
+          else:
+            - if:
+                condition:
+                  lambda: 'return extras::doorbell().rang_at != 0;'
+                then:
+                  - script.execute: doorbell_close
+  # Car: sends the charging current 1.5 s after the knob stopped
+  - interval: 500ms
+    then:
+      - lambda: |-
+          auto &c = extras::car();
+          if (c.armed && !extras::car_armed()) {
+            c.armed = false;
+            id(car_render).execute();
+            id(refresh_leds).execute();
+          }
+          if (c.wanted_limit < 0 || millis() - c.wanted_at < 1500)
+            return;
+          home::call(home::WINDEN, "number.set_value",
+                     {{"entity_id", "${car_current}"}, {"value", std::to_string(c.wanted_limit)}});
+          c.current_limit = c.wanted_limit;
+          c.wanted_limit = -1;
+          id(car_render).execute();
   # Ambient screen saver: next frame; at night the display turns off
   - interval: 250ms
     then:
@@ -3339,11 +3605,13 @@ script:
             id(draw_render).execute();
           if (target == media_menu::SCREEN_WORK)
             id(work_render).execute();
+          extras::car().armed = false;
           id(option_armed) = false;
           id(led_test_active) = false;
           if (target == media_menu::SCREEN_OPTIONS)
             id(options_render).execute();
           id(lvgl_ui)->show_page(target, LV_SCREEN_LOAD_ANIM_NONE, 0);
+      - script.execute: car_render
       - script.execute: refresh_leds
       - script.execute: ext_render
       - script.execute: sleep_check
@@ -3411,7 +3679,10 @@ script:
                     }
                     case SCREEN_HOME: {
                       const auto favourites = home::favourites();
-                      if (slot < int(favourites.size())) {
+                      if (slot == 4 && extras::car_shown()) {
+                        home::close_list();
+                        id(show_screen).execute(SCREEN_CAR);
+                      } else if (slot < int(favourites.size())) {
                         id(navigation_feedback).execute(key);
                         home::close_list();
                         if (home::confirmed(favourites[slot]))
@@ -3493,9 +3764,28 @@ script:
                     id(show_screen).execute(SCREEN_MAIN);
                   else if (screen == SCREEN_DRAW)
                     id(show_screen).execute(SCREEN_GAMES);
+                  else if (screen == SCREEN_CAR)
+                    id(show_screen).execute(SCREEN_HOME);
                   return;
                 }
                 switch (screen) {
+                  case SCREEN_CAR:
+                    // H2: charging on/off, the first press asks
+                    if (key == 2) {
+                      auto &c = extras::car();
+                      if (!extras::car_armed()) {
+                        c.armed = true;
+                        c.armed_at = millis();
+                      } else {
+                        c.armed = false;
+                        const bool stop = extras::car_charging() || c.charging == 1;
+                        home::call(home::WINDEN, stop ? "switch.turn_off" : "switch.turn_on",
+                                   {{"entity_id", "${car_charging}"}});
+                      }
+                      id(car_render).execute();
+                      id(refresh_leds).execute();
+                    }
+                    break;
                   case SCREEN_MAIN: {
                     // Holding H4 opens the options (key_hold); while the waste reminder shows, H4 confirms it
                     if (key == 4 && !extras::waste_due().date.empty()) {
@@ -3736,6 +4026,10 @@ script:
             - lambda: |-
                 using namespace media_menu;
                 switch (id(current_screen)) {
+                  case SCREEN_CAR:
+                    extras::change_car_limit(delta);
+                    id(car_render).execute();
+                    break;
                   case SCREEN_VLC:
                     if (id(picker_active))
                       id(picker_move).execute(delta);
@@ -4102,6 +4396,9 @@ script:
             }
             case SCREEN_WORK:
               pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
+              break;
+            case SCREEN_CAR:
+              pressable[1] = true;
               break;
             case SCREEN_OPTIONS:
               pressable[0] = true;
@@ -4507,10 +4804,90 @@ script:
                 level: WARN
                 tag: bt_control
                 format: "No Bluetooth host connected: pair T-Keyboard in the PC's Bluetooth settings"
+  # Doorbell: display on, all LEDs blink, the camera picture over H2/H3 (refreshed every 3 s, extras.h)
+  - id: doorbell_ring
+    then:
+      - logger.log: "Doorbell"
+      - lambda: |-
+          extras::doorbell().rang_at = std::max<uint32_t>(millis(), 1);
+          extras::ambient_on() = false;
+          lv_obj_add_flag(id(ambient_layer), LV_OBJ_FLAG_HIDDEN);
+          extras::stop_confetti(id(confetti_layer));
+          lv_obj_add_flag(id(doorbell_left), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_add_flag(id(doorbell_right), LV_OBJ_FLAG_HIDDEN);
+          lv_label_set_text(id(doorbell_loading), "Bild lädt …");
+          lv_obj_remove_flag(id(doorbell_loading), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_remove_flag(id(doorbell_layer), LV_OBJ_FLAG_HIDDEN);
+      - if:
+          condition:
+            light.is_off: backlight
+          then:
+            - light.turn_on: backlight
+      - script.execute: display_activity
+      - script.execute: refresh_leds
+      - script.execute: doorbell_fetch
+  - id: doorbell_fetch
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return !id(doorbell_token).state.empty() && !home::is_unavailable(id(doorbell_token).state);'
+          then:
+            - online_image.set_url:
+                id: doorbell_snapshot
+                url: !lambda |-
+                  return std::string("${ha_winden_url}/api/camera_proxy/${doorbell_camera}?width=256&token=") +
+                         id(doorbell_token).state + "&t=" + std::to_string(millis());
+          else:
+            - lambda: 'lv_label_set_text(id(doorbell_loading), "Kein Zugriff");'
+  - id: doorbell_close
+    then:
+      - lambda: |-
+          extras::doorbell().rang_at = 0;
+          lv_obj_add_flag(id(doorbell_layer), LV_OBJ_FLAG_HIDDEN);
+      - script.execute: refresh_leds
+  # Car view (page_car) and the charge level along the edge of H1
+  - id: car_render
+    then:
+      - lambda: |-
+          using namespace media_menu;
+          if (id(current_screen) != SCREEN_CAR)
+            return;
+          const auto &c = extras::car();
+          auto set = [](lv_obj_t *label, const std::string &text) {
+            if (text != lv_label_get_text(label))
+              lv_label_set_text(label, text.c_str());
+          };
+          const bool charging = extras::car_charging();
+          set(id(car_soc), std::isnan(c.battery) ? "–" : std::to_string(int(std::lround(c.battery))) + " %");
+          set(id(car_range), std::isnan(c.range) ? "" : std::to_string(int(std::lround(c.range))) + " km");
+          set_edge(id(car_edge), std::isnan(c.battery) ? -1 : int(c.battery * 10), charging ? 0x66E096 : extras::CAR_COLOR);
+          set(id(car_charge_icon), charging ? "\U000F0084" : "\U000F05F1");
+          lv_obj_set_style_text_color(id(car_charge_icon), lv_color_hex(charging ? 0x66E096 : 0xFFFFFF), LV_PART_MAIN);
+          std::string state = extras::car_state_text();
+          if (charging)
+            state += " " + extras::kw_text(c.power);
+          set(id(car_charge_state), state);
+          const bool stop = charging || c.charging == 1;
+          set(id(car_charge_note), extras::car_armed() ? (stop ? "Nochmal: stoppen" : "Nochmal: starten")
+                                                      : (stop ? "Drücken: stoppen" : "Drücken: starten"));
+          lv_obj_set_style_text_color(id(car_charge_note), lv_color_hex(extras::car_armed() ? 0xFFB347 : 0xB0B8C0),
+                                      LV_PART_MAIN);
+          const int limit = extras::car_limit();
+          set(id(car_limit), limit < 0 ? "–" : std::to_string(limit) + " A");
+          lv_obj_set_style_text_color(id(car_limit), lv_color_hex(c.wanted_limit >= 0 ? 0xFFB347 : 0xFFFFFF),
+                                      LV_PART_MAIN);
+          set(id(car_limit_note), c.wanted_limit >= 0 ? "wird gesendet …" : "Drehregler");
+          set(id(car_pv), std::isnan(c.pv) ? "–" : extras::kw_text(c.pv / 1000.0f));
+          set(id(car_grid), std::isnan(c.grid) ? ""
+                            : c.grid >= 0 ? "Bezug " + extras::kw_text(c.grid / 1000.0f)
+                                          : "Einspeisung " + extras::kw_text(-c.grid / 1000.0f));
   # A key or the knob ends the ambient screen saver or the doorbell picture (the press does nothing else)
   - id: interrupt_end
     then:
-      - lambda: 'extras::doorbell().rang_at = 0;'
+      - lambda: |-
+          extras::doorbell().rang_at = 0;
+          lv_obj_add_flag(id(doorbell_layer), LV_OBJ_FLAG_HIDDEN);
       - script.execute: display_activity
       - script.execute: refresh_leds
   # Birthday: confetti over all displays and a card on H1, once a day (extras.h)
@@ -5449,6 +5826,15 @@ script:
               leds[3] = {known, uint16_t(sonos::playing() ? 12 : 145), 90, 12};
               break;
             }
+            case SCREEN_CAR: {
+              const bool charging = extras::car_charging();
+              leds[0] = {extras::car_known(), uint16_t(charging ? 120 : 175), 100, 12};
+              leds[1] = {true, uint16_t(extras::car_armed() ? 30 : charging ? 120 : 175), 100,
+                         uint8_t(extras::car_armed() || flash(2) ? 45 : 12)};
+              leds[2] = {true, 175, 100, 12};
+              leds[3] = {true, 55, 100, 12};
+              break;
+            }
             case SCREEN_BT_DEVICES:
               leds[0] = {true, 215, 100, uint8_t(flash(1) ? 45 : 12)};
               leds[1] = {true, 28, 100, uint8_t(flash(2) || id(bt_pairing_until) != 0 ? 45 : 12)};
@@ -5471,6 +5857,12 @@ script:
           if (ambient)
             for (auto &led : leds)
               led = AMBIENT;
+          // Doorbell: everything blinks orange
+          const bool ringing = extras::doorbell_active();
+          const Led RINGING{true, 30, 100, 70, false, LED_EFFECT_BLINK, 500};
+          if (ringing)
+            for (auto &led : leds)
+              led = RINGING;
           auto effect_of = [&](const Led &led) {
             return !lit || !led.on ? LED_EFFECT_OFF : led.alternate ? LED_EFFECT_ALTERNATE : led.effect;
           };
@@ -5513,11 +5905,14 @@ script:
               }
               case SCREEN_HOME: {
                 const auto favourites = home::favourites();
-                for (int slot = 0; slot < 5 && slot < int(favourites.size()); slot++) {
+                const int slots = extras::car_shown() ? 4 : 5;
+                for (int slot = 0; slot < slots && slot < int(favourites.size()); slot++) {
                   const auto &entry = home::state().entries[favourites[slot]];
                   ext[slot] = {true, HUE_HOME, uint8_t(entry.kind == home::SCENE || entry.on == 1 ? 100 : 0),
                                uint8_t(ext_flash(slot) ? 45 : entry.on == 1 ? 30 : 12)};
                 }
+                if (slots == 4)
+                  ext[4] = {true, uint16_t(extras::car_charging() ? 120 : 175), 100, uint8_t(ext_flash(4) ? 45 : 12)};
                 break;
               }
               case SCREEN_WORK: {
@@ -5567,9 +5962,9 @@ script:
                 }
                 break;
             }
-            if (ambient)
+            if (ambient || ringing)
               for (auto &led : ext)
-                led = AMBIENT;
+                led = ringing ? RINGING : AMBIENT;
             for (uint8_t slot = 0; slot < 5; slot++) {
               const Led &led = ext[slot];
               const uint8_t brightness = std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f));
@@ -5629,10 +6024,23 @@ script:
                                          WHITE, note, title);
               break;
             }
-            case SCREEN_HOME: {
+            case SCREEN_HOME:
+            case SCREEN_CAR: {
+              // Winden: E5 shows the car (press: details on the host keys)
+              const bool car = extras::car_shown();
               const auto favourites = home::favourites();
-              for (int slot = 0; slot < 5 && slot < int(favourites.size()); slot++)
+              for (int slot = 0; id(current_screen) == SCREEN_HOME && slot < (car ? 4 : 5) &&
+                                 slot < int(favourites.size()); slot++)
                 tiles[slot] = home_tile(favourites[slot]);
+              if (car) {
+                const auto &c = extras::car();
+                const std::string note = extras::car_charging()
+                                             ? "lädt " + extras::kw_text(c.power)
+                                         : std::isnan(c.range) ? std::string(extras::car_state_text())
+                                                               : std::to_string(int(std::lround(c.range))) + " km";
+                tiles[4] = extension::time("XPENG", extras::CAR_COLOR,
+                                           std::to_string(int(std::lround(c.battery))) + " %", WHITE, note);
+              }
               break;
             }
             case SCREEN_WORK: {
@@ -5763,6 +6171,12 @@ script:
           };
           for (int slot = 0; slot < 5; slot++)
             extension::apply(slot, widgets[slot], tiles[slot]);
+          {
+            const int screen = id(current_screen);
+            const bool car = (screen == SCREEN_HOME || screen == SCREEN_CAR) && extras::car_shown();
+            set_edge(id(ext_edge_5), car ? int(extras::car().battery * 10) : -1,
+                     extras::car_charging() ? 0x66E096 : extras::CAR_COLOR);
+          }
           // Arbeit: E1–E4 show one dot per appointment of their calendar, the current one in its colour
           {
             const auto groups = calendar::groups();
@@ -6079,8 +6493,64 @@ text_sensor:
     internal: true
     on_value:
       - script.execute: work_appointment_update
+  # Doorbell picture: the camera's access token (changes every few minutes)
+  - platform: homeassistant
+    id: doorbell_token
+    entity_id: ${doorbell_camera}
+    attribute: access_token
+    internal: true
+  - platform: homeassistant
+    id: car_state_text
+    entity_id: ${car_state}
+    internal: true
+    on_value:
+      - lambda: 'extras::car().charge_state = home::is_unavailable(x) ? "" : x;'
+      - script.execute: car_render
 
 sensor:
+  # Car and PV (Winden)
+  - platform: homeassistant
+    id: car_battery_level
+    entity_id: ${car_battery}
+    internal: true
+    on_value:
+      - lambda: 'extras::car().battery = x;'
+      - script.execute: car_render
+  - platform: homeassistant
+    id: car_range_km
+    entity_id: ${car_range}
+    internal: true
+    on_value:
+      - lambda: 'extras::car().range = x;'
+      - script.execute: car_render
+  - platform: homeassistant
+    id: car_charge_power
+    entity_id: ${car_power}
+    internal: true
+    on_value:
+      - lambda: 'extras::car().power = x;'
+      - script.execute: car_render
+  - platform: homeassistant
+    id: car_current_limit
+    entity_id: ${car_current}
+    internal: true
+    on_value:
+      - lambda: 'extras::car().current_limit = x;'
+      - script.execute: car_render
+  - platform: homeassistant
+    id: pv_power_w
+    entity_id: ${pv_power}
+    internal: true
+    on_value:
+      - lambda: 'extras::car().pv = x;'
+      - script.execute: car_render
+  - platform: homeassistant
+    id: grid_power_w
+    entity_id: ${grid_power}
+    internal: true
+    on_value:
+      - lambda: 'extras::car().grid = x;'
+      - script.execute: car_render
   # Device info (Optionen → Geräteinfo, page System)
   - platform: internal_temperature
     id: chip_temperature
@@ -6100,6 +6570,19 @@ sensor:
       - script.execute: {id: knob_turn, delta: -1}
 
 binary_sensor:
+  - platform: homeassistant
+    id: doorbell_pressed
+    entity_id: ${doorbell_sensor}
+    internal: true
+    on_press:
+      - script.execute: doorbell_ring
+  - platform: homeassistant
+    id: car_charging_on
+    entity_id: ${car_charging}
+    internal: true
+    on_state:
+      - lambda: 'extras::car().charging = x ? 1 : 0;'
+      - script.execute: car_render
   - platform: homeassistant
     id: work_tracking_on
     entity_id: ${work_time_tracking}

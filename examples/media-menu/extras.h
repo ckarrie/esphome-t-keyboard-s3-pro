@@ -361,6 +361,9 @@ inline Car &car() {
 
 inline bool car_known() { return !std::isnan(car().battery); }
 
+// Zuhause E5: only in Winden, where the car's Home Assistant is
+inline bool car_shown() { return car_known() && home::state().site == home::WINDEN; }
+
 inline int car_limit() {
   const auto &c = car();
   if (c.wanted_limit >= 0)
