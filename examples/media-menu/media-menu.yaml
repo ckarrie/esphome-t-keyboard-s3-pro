@@ -171,7 +171,7 @@ esphome:
           add(STENKULLA, LIGHT, "light.licht_4", "Außen rechts");
           add(STENKULLA, LIGHT, "light.garten_scheinwerfer", "Garten Flutlicht");
           // Sockets with power metering: the power sensor (W) as the last argument
-          add(STENKULLA, SWITCH, "switch.nous_a1t_stenkulla_001_switch", "Eingang/Wallbox", true,
+          add(STENKULLA, SWITCH, "switch.nous_a1t_stenkulla_001_switch", "Eingang WB", true,
               "sensor.nous_a1t_stenkulla_001_power");
           add(STENKULLA, SWITCH, "switch.nous_a1t_stenkulla_002_switch", "Waschmaschine", false,
               "sensor.nous_a1t_stenkulla_002_power");
@@ -731,7 +731,7 @@ font:
     id: time_36
     size: 36
     bpp: 4
-    glyphs: "0123456789:-% +=?"
+    glyphs: "0123456789:-–% +=?A"
   # Weather and indoor temperature, ring values
   - file: "gfonts://Outfit@600"
     id: value_44
@@ -5215,8 +5215,8 @@ script:
             lv_obj_set_style_text_color(id(car_pv_icon), lv_color_hex(0xFDD835), LV_PART_MAIN);
             set(id(car_pv), std::isnan(c.pv) ? "–" : extras::kw_text(c.pv / 1000.0f));
             set(id(car_grid), std::isnan(c.grid) ? ""
-                              : c.grid >= 0 ? "Bezug " + extras::kw_text(c.grid / 1000.0f)
-                                            : "Einspeisung " + extras::kw_text(-c.grid / 1000.0f));
+                              : c.grid >= 0 ? "Tibber " + extras::kw_text(c.grid / 1000.0f) + "\nWinden"
+                                            : "Einspeisung " + extras::kw_text(-c.grid / 1000.0f) + "\nWinden");
           }
   # A key or the knob ends the ambient screen saver or the doorbell picture (the press does nothing else)
   - id: interrupt_end
@@ -6896,7 +6896,12 @@ sensor:
     entity_id: ${car_plug_stenkulla}
     internal: true
     on_value:
-      - lambda: 'extras::car().plug = x;'
+      - lambda: |-
+          // Only the Home Assistant in Stenkulla knows the plug; ignore "unavailable" from elsewhere
+          if (std::isnan(x))
+            return;
+          ESP_LOGD("car", "Ladeziegel %.0f W", x);
+          extras::car().plug = x;
       - script.execute: car_render
   - platform: homeassistant
     id: pv_power_w
