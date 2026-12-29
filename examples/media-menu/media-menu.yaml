@@ -656,6 +656,17 @@ font:
              "\U000F0594", "\U000F0590", "\U000F05D6", "\U000F0591", "\U000F0592", "\U000F0593", "\U000F067E",
              "\U000F0595", "\U000F0596", "\U000F0597", "\U000F0598", "\U000F067F", "\U000F0599", "\U000F059D",
              "\U000F059E", "\U000F0625"]
+  # Zuhause and Arbeit: header, icon and state in one tile, with room between them
+  - file: *mdi_font
+    id: mdi_52
+    size: 52
+    bpp: 4
+    # creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off, microphone-off, briefcase-clock,
+    # weather (see mdi_64)
+    glyphs: ["\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6", "\U000F036D", "\U000F10D0",
+             "\U000F0594", "\U000F0590", "\U000F05D6", "\U000F0591", "\U000F0592", "\U000F0593", "\U000F067E",
+             "\U000F0595", "\U000F0596", "\U000F0597", "\U000F0598", "\U000F067F", "\U000F0599", "\U000F059D",
+             "\U000F059E", "\U000F0625"]
   - file: *mdi_font
     id: mdi_96
     size: 96
@@ -1654,6 +1665,9 @@ lvgl:
                       text_font: text_14
                       text_color: 0xABC4D2
                       text_align: center
+                      bg_color: 0x000000
+                      bg_opa: 60%
+                      radius: 4
                       text: ""
                   # Takes the free height and centres the title in it; a long title ends in "..."
                   - obj:
@@ -1674,6 +1688,9 @@ lvgl:
                           long_mode: dot
                           text_font: text_22
                           text_align: center
+                          bg_color: 0x000000
+                          bg_opa: 60%
+                          radius: 4
                           text: ""
                   - label:
                       id: sonos_artist
@@ -1682,6 +1699,9 @@ lvgl:
                       text_font: text_14
                       text_color: 0xABC4D2
                       text_align: center
+                      bg_color: 0x000000
+                      bg_opa: 60%
+                      radius: 4
                       text: ""
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
@@ -1992,8 +2012,8 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
-                  pad_bottom: 8
+                  pad_top: 8
+                  pad_bottom: 10
                   pad_left: 4
                   pad_right: 4
                   layout:
@@ -2002,7 +2022,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 2
+                    pad_row: 6
                   widgets:
                   - label:
                       id: home_scene_header
@@ -2016,7 +2036,7 @@ lvgl:
                       id: home_scene_icon
                       width: 120
                       long_mode: wrap
-                      text_font: mdi_64
+                      text_font: mdi_52
                       text_color: 0xFFB020
                       text_align: center
                       text: "\U000F0674"
@@ -2041,8 +2061,8 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
-                  pad_bottom: 8
+                  pad_top: 8
+                  pad_bottom: 10
                   pad_left: 4
                   pad_right: 4
                   layout:
@@ -2051,7 +2071,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 2
+                    pad_row: 6
                   widgets:
                   - label:
                       id: home_light_name
@@ -2065,7 +2085,7 @@ lvgl:
                       id: home_light_icon
                       width: 120
                       long_mode: wrap
-                      text_font: mdi_64
+                      text_font: mdi_52
                       text_color: 0xFFB020
                       text_align: center
                       text: "\U000F0336"
@@ -2101,8 +2121,8 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
-                  pad_bottom: 8
+                  pad_top: 8
+                  pad_bottom: 10
                   pad_left: 4
                   pad_right: 4
                   layout:
@@ -2111,7 +2131,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 2
+                    pad_row: 6
                   widgets:
                   - label:
                       id: home_switch_name
@@ -2125,7 +2145,7 @@ lvgl:
                       id: home_switch_icon
                       width: 120
                       long_mode: wrap
-                      text_font: mdi_64
+                      text_font: mdi_52
                       text_color: 0xFFB020
                       text_align: center
                       text: "\U000F06A5"
@@ -2163,8 +2183,8 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
-                  pad_bottom: 8
+                  pad_top: 8
+                  pad_bottom: 10
                   pad_left: 4
                   pad_right: 4
                   layout:
@@ -2173,7 +2193,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 2
+                    pad_row: 6
                   widgets:
                   - label:
                       id: home_weather_header
@@ -2186,7 +2206,7 @@ lvgl:
                   - label:
                       id: home_weather_icon
                       width: 120
-                      text_font: mdi_64
+                      text_font: mdi_52
                       text_color: 0xFFB020
                       text_align: center
                       text: "\U000F0625"
@@ -2300,8 +2320,8 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
-                  pad_bottom: 8
+                  pad_top: 8
+                  pad_bottom: 10
                   pad_left: 4
                   pad_right: 4
                   layout:
@@ -2310,7 +2330,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 2
+                    pad_row: 6
                   widgets:
                   - label:
                       id: work_timer_label
@@ -2360,8 +2380,8 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
-                  pad_bottom: 8
+                  pad_top: 8
+                  pad_bottom: 10
                   pad_left: 4
                   pad_right: 4
                   layout:
@@ -2370,7 +2390,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 2
+                    pad_row: 6
                   widgets:
                   - label:
                       id: work_clock
@@ -2401,8 +2421,8 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
-                  pad_bottom: 8
+                  pad_top: 8
+                  pad_bottom: 10
                   pad_left: 4
                   pad_right: 4
                   layout:
@@ -2411,7 +2431,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 2
+                    pad_row: 6
                   widgets:
                   - label:
                       id: work_mic_header
@@ -2425,7 +2445,7 @@ lvgl:
                       id: work_mic_icon
                       width: 120
                       long_mode: wrap
-                      text_font: mdi_64
+                      text_font: mdi_52
                       text_color: 0xFFFFFF
                       text_align: center
                       text: "\U000F036D"
@@ -2450,8 +2470,8 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
-                  pad_bottom: 8
+                  pad_top: 8
+                  pad_bottom: 10
                   pad_left: 4
                   pad_right: 4
                   layout:
@@ -2460,7 +2480,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 2
+                    pad_row: 6
                   widgets:
                   - label:
                       id: work_tracking_header
@@ -2474,7 +2494,7 @@ lvgl:
                       id: work_tracking_icon
                       width: 120
                       long_mode: wrap
-                      text_font: mdi_64
+                      text_font: mdi_52
                       text_color: 0xFFFFFF
                       text_align: center
                       text: "\U000F10D0"
