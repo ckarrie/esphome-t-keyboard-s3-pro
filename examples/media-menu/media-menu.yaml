@@ -172,6 +172,9 @@ esp32:
       # ESPHome sizes the socket pool from its own components only; the Sonos SSDP search, the HTTP clients and
       # the logo download need more, otherwise the API server finds no free socket at boot and stays off
       CONFIG_LWIP_MAX_SOCKETS: "24"
+      # CPU load in the device info (media_menu::cpu_load)
+      CONFIG_FREERTOS_USE_TRACE_FACILITY: y
+      CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: y
 
 psram:
   mode: octal
@@ -515,6 +518,10 @@ globals:
   # Pending press flashes for H1–H4; counters keep rapid repeat presses bright until the last one ends.
   # Options: selected entry and an armed action (H4 pressed once)
   - id: option_index
+    type: int
+    initial_value: '0'
+  # Device info: page 0 network, 1 system (H4 steps)
+  - id: info_page
     type: int
     initial_value: '0'
   - id: option_armed
@@ -3302,6 +3309,10 @@ script:
                     } else if (key == 1) {
                       id(option_index) = (id(option_index) + 1) % OPTION_COUNT;
                       id(option_armed) = false;
+                      id(info_page) = 0;
+                    } else if (key == 4 && id(option_index) == OPTION_INFO) {
+                      id(navigation_feedback).execute(key);
+                      id(info_page) = (id(info_page) + 1) % 2;
                     } else if (key == 3 || key == 4) {
                       id(option_change).execute(key == 4 ? 1 : -1);
                     }
@@ -3478,6 +3489,7 @@ script:
                     else
                       id(option_index) = ((id(option_index) + delta) % OPTION_COUNT + OPTION_COUNT) % OPTION_COUNT;
                     id(option_armed) = false;
+                    id(info_page) = 0;
                     id(options_render).execute();
                     break;
                   case SCREEN_SONOS:
@@ -3781,7 +3793,8 @@ script:
             case SCREEN_OPTIONS:
               pressable[0] = true;
               pressable[2] = lv_label_get_text(id(option_icon_3))[0] != 0;
-              pressable[3] = lv_label_get_text(id(option_icon_4))[0] != 0;
+              pressable[3] = lv_label_get_text(id(option_icon_4))[0] != 0 ||
+                             (!id(led_test_active) && id(option_index) == OPTION_INFO);
               break;
           }
           lv_obj_t *marks[] = {id(short_mark_1), id(short_mark_2), id(short_mark_3), id(short_mark_4)};
@@ -3817,6 +3830,8 @@ script:
             case SCREEN_OPTIONS:
               steps[0] = id(led_test_active) ? Steps{LED_TEST_COUNT, id(led_test_mode), COLOR_WORK}
                                              : Steps{OPTION_COUNT, id(option_index), COLOR_WORK};
+              if (!id(led_test_active) && id(option_index) == OPTION_INFO)
+                steps[3] = {2, id(info_page), COLOR_WORK};
               break;
           }
           for (int i = 0; i < 4; i++)
@@ -4550,6 +4565,7 @@ script:
           Info info[3];
           info[0].title = row_names[option];
           int signal = -1;  // Wi-Fi bars 0–4 in the device info
+          int info_ram = -1;  // used internal RAM in permille (device info, system page)
           int percent = 0;   // Signal quality: -100 dBm = 0 %, -50 dBm = 100 %
           uint32_t value_color = 0xFFFFFF;
           char buffer[64];
@@ -4649,6 +4665,42 @@ script:
               info[0].value = sonos::has_room() ? sonos::state().saved.name : "keiner";
               break;
             case OPTION_INFO: {
+              if (id(info_page) == 1) {
+                // System: memory, CPU, firmware
+                const size_t free_ram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+                const size_t total_ram = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
+                info[0].title = "Speicher frei";
+                snprintf(buffer, sizeof(buffer), "%u kB", unsigned(free_ram / 1024));
+                info[0].value = buffer;
+                // Lowest free RAM since the start, free PSRAM in MB with a decimal comma
+                const unsigned psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) * 10 / 1048576;
+                snprintf(buffer, sizeof(buffer), "min. %u kB\nPSRAM %u,%u MB",
+                         unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024), psram / 10, psram % 10);
+                info[0].detail = buffer;
+                info_ram = total_ram == 0 ? -1 : int(uint64_t(total_ram - free_ram) * 1000 / total_ram);
+                const auto load = media_menu::cpu_load();
+                info[1].title = "CPU-Last";
+                info[1].value = load.total < 0 ? "…" : std::to_string(load.total) + " %";
+                const float temperature = id(chip_temperature).state;
+                if (load.total >= 0)
+                  snprintf(buffer, sizeof(buffer), "Kern %d / %d %%\n%d MHz", load.core[0], load.core[1],
+                           CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
+                else
+                  snprintf(buffer, sizeof(buffer), "%d MHz", CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
+                info[1].detail = buffer;
+                if (!std::isnan(temperature)) {
+                  snprintf(buffer, sizeof(buffer), " · %.0f °C", temperature);
+                  info[1].detail += buffer;
+                }
+                info[2].title = "Firmware";
+                info[2].value = ESPHOME_VERSION;
+                char built[Application::BUILD_TIME_STR_SIZE];
+                App.get_build_time_string(std::span<char, Application::BUILD_TIME_STR_SIZE>(built));
+                snprintf(buffer, sizeof(buffer), "STM32 V%u\n%.16s",
+                         id(keyboard).get_firmware_version(tkeyboard_s3_pro::DEVICE_HOST), built);
+                info[2].detail = buffer;
+                break;
+              }
               auto *wifi = wifi::global_wifi_component;
               info[0].title = "WLAN";
               info[1].title = "IP-Adresse";
@@ -4666,6 +4718,7 @@ script:
                 if (dot != std::string::npos)
                   ip.insert(dot + 1, "\n");
                 info[1].value = ip;
+                info[1].detail = home::site_name(home::state().site);
               } else {
                 info[0].value = "getrennt";
                 info[1].value = "-";
@@ -4676,9 +4729,22 @@ script:
               else
                 snprintf(buffer, sizeof(buffer), "%u:%02u h", unsigned(uptime / 3600), unsigned(uptime / 60 % 60));
               info[2].value = buffer;
-              snprintf(buffer, sizeof(buffer), "ESPHome " ESPHOME_VERSION "\nSTM32-Firmware V%u",
-                       id(keyboard).get_firmware_version(tkeyboard_s3_pro::DEVICE_HOST));
-              info[2].detail = buffer;
+              {
+                const char *reason = "unbekannt";
+                switch (esp_reset_reason()) {
+                  case ESP_RST_POWERON: reason = "Einschalten"; break;
+                  case ESP_RST_SW: reason = "Neustart/OTA"; break;
+                  case ESP_RST_PANIC: reason = "Absturz"; break;
+                  case ESP_RST_INT_WDT:
+                  case ESP_RST_TASK_WDT:
+                  case ESP_RST_WDT: reason = "Watchdog"; break;
+                  case ESP_RST_BROWNOUT: reason = "Unterspannung"; break;
+                  case ESP_RST_DEEPSLEEP: reason = "Tiefschlaf"; break;
+                  case ESP_RST_USB: reason = "USB"; break;
+                  default: break;
+                }
+                info[2].detail = std::string("Start: ") + reason;
+              }
               break;
             }
           }
@@ -4732,7 +4798,9 @@ script:
                                    id(led_level).traits.get_max_value());
                   break;
                 case OPTION_INFO:
-                  permille = signal >= 0 ? percent * 10 : -1;
+                  permille = signal >= 0 ? percent * 10 : info_ram;
+                  if (info_ram >= 0)
+                    edge_color = info_ram > 850 ? 0xFF806D : info_ram > 700 ? 0xFFB347 : COLOR_WORK;
                   break;
               }
             }
@@ -4897,7 +4965,7 @@ script:
               const bool action = option == OPTION_SONOS || option == OPTION_RESTART || option == OPTION_LED_TEST;
               leds[0] = {true, 140, 100, uint8_t(flash(1) ? 45 : 12)};
               leds[2] = {option != OPTION_INFO && !action, 0, 0, uint8_t(flash(3) ? 45 : 12)};
-              leds[3] = {option != OPTION_INFO, 140, uint8_t(id(option_armed) ? 100 : 0),
+              leds[3] = {true, 140, uint8_t(id(option_armed) ? 100 : 0),
                          uint8_t(flash(4) || id(option_armed) ? 45 : 12)};
               break;
             }
@@ -5513,6 +5581,11 @@ text_sensor:
       - script.execute: work_appointment_update
 
 sensor:
+  # Device info (Optionen → Geräteinfo, page System)
+  - platform: internal_temperature
+    id: chip_temperature
+    internal: true
+    update_interval: 10s
   - platform: rotary_encoder
     id: volume_knob
     pin_a:

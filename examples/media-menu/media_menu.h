@@ -5,7 +5,13 @@
 #include <cmath>
 #include <cstdint>
 
+#include <vector>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <lvgl.h>
+
+#include "esphome/core/hal.h"
 
 namespace media_menu {
 
@@ -233,6 +239,40 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
     lv_obj_set_width(segment, width);
     lv_obj_set_style_bg_color(segment, lv_color_hex(i == current ? rgb : 0x4A5A64), LV_PART_MAIN);
   }
+}
+
+// CPU load per core in percent since the previous sample (at least a second apart, otherwise the previous values),
+// from the run time of the idle tasks (needs CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS), -1 before the second sample
+struct CpuLoad {
+  int core[2] = {-1, -1};
+  int total = -1;
+};
+
+inline CpuLoad cpu_load() {
+  static CpuLoad load;
+  static uint32_t sampled_at = 0;
+  static configRUN_TIME_COUNTER_TYPE last_idle[2] = {}, last_total = 0;
+  if (sampled_at != 0 && esphome::millis() - sampled_at < 1000)
+    return load;
+  std::vector<TaskStatus_t> tasks(uxTaskGetNumberOfTasks() + 4);
+  configRUN_TIME_COUNTER_TYPE total = 0;
+  tasks.resize(uxTaskGetSystemState(tasks.data(), tasks.size(), &total));
+  configRUN_TIME_COUNTER_TYPE idle[2] = {};
+  for (const auto &task : tasks)
+    for (int core = 0; core < 2; core++)
+      if (task.xHandle == xTaskGetIdleTaskHandleForCore(core))
+        idle[core] = task.ulRunTimeCounter;
+  if (sampled_at != 0 && total > last_total) {
+    const double elapsed = double(total - last_total);
+    for (int core = 0; core < 2; core++)
+      load.core[core] = std::clamp(int(std::lround(100 - (idle[core] - last_idle[core]) * 100 / elapsed)), 0, 100);
+    load.total = (load.core[0] + load.core[1]) / 2;
+  }
+  sampled_at = std::max<uint32_t>(esphome::millis(), 1);
+  last_total = total;
+  last_idle[0] = idle[0];
+  last_idle[1] = idle[1];
+  return load;
 }
 
 }  // namespace media_menu
