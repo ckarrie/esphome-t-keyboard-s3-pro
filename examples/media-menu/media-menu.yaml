@@ -88,12 +88,12 @@ esphome:
                                  id(page_bt_devices)->obj, id(page_sonos)->obj, id(page_games)->obj, id(page_draw)->obj,
                                  id(page_home)->obj, id(page_work)->obj, id(page_options)->obj, lv_layer_top()})
             media_menu::disable_scrolling(page);
-          // Press marks along the bottom frame: short press left, long press right of it
+          // Press marks at the bottom: a dash in the middle for a short press, dots up into the corners for a long one
           for (lv_obj_t *mark : {id(short_mark_1), id(short_mark_2), id(short_mark_3), id(short_mark_4)})
-            media_menu::set_bottom(mark, 0, media_menu::BOTTOM_SHORT, media_menu::MARK_GREY);
+            media_menu::set_dash(mark, media_menu::MARK_GREY);
           for (lv_obj_t *hint : {id(main_hold_hint), id(vlc_hold_hint), id(bt_hold_hint), id(sonos_hold_hint),
                                  id(home_light_hint), id(home_switch_hint), id(work_timer_hint)})
-            media_menu::set_bottom(hint, media_menu::BOTTOM_LONG, media_menu::BOTTOM_LENGTH, media_menu::MARK_GREY);
+            media_menu::set_hold_hint(hint);
           // Long appointment titles scroll (vertically once they need more lines than fit)
           media_menu::set_row_scrolling(id(work_event_title), true);
       # Radio stations for Sonos (H1 in the Sonos view), listed before the playable Sonos favourites.
@@ -744,17 +744,8 @@ lvgl:
   # Covers all panels while the backlight is off (see script screen_saver).
   top_layer:
     widgets:
-      # Fills the long press part of the bottom frame of the held key white (script key_hold)
-      - obj:
-          id: hold_bar
-          hidden: true
-          x: 0
-          y: 92
-          width: 128
-          height: 36
-          styles: tile
-      # Short grey dash on the left: the key takes a short press. Keys that also take a long press have a longer
-      # line to the right of it in their page (script key_marks).
+      # Short grey dash in the middle: the key takes a short press. Keys that also take a long press have grey dots
+      # up into both corners in their page (script key_marks).
       - obj:
           id: short_mark_1
           hidden: true
@@ -784,6 +775,16 @@ lvgl:
           hidden: true
           x: 0
           y: 476
+          width: 128
+          height: 36
+          styles: tile
+      # White dash of the pressed key, growing into the corners while a long press is held (key_hold, press_flash);
+      # after the dashes so it covers them
+      - obj:
+          id: hold_bar
+          hidden: true
+          x: 0
+          y: 92
           width: 128
           height: 36
           styles: tile
@@ -3250,6 +3251,7 @@ script:
             - light.turn_on: backlight
           else:
             - script.execute: display_activity
+            - script.execute: {id: press_flash, key: !lambda 'return key;'}
             - lambda: |-
                 using namespace media_menu;
                 const int screen = id(current_screen);
@@ -3845,19 +3847,38 @@ script:
   # Long presses (keys with a grey line): main menu H4 options, VLC H4 stop, BT-Control H1 host selection,
   # Sonos H1 room selection, Zuhause H2/H3 choose the light/switch, Arbeit H1 reset the timer.
   # A short press keeps its normal function.
-  - id: key_hold
+  # A short press turns the dash of H1–H4 white for a moment (not while it shows step dots or is hidden)
+  - id: press_flash
     mode: restart
     parameters:
       key: int
     then:
       - lambda: |-
           using namespace media_menu;
+          lv_obj_t *marks[] = {id(short_mark_1), id(short_mark_2), id(short_mark_3), id(short_mark_4)};
+          lv_obj_t *bar = id(hold_bar);
+          lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
+          if (key < 1 || key > 4 || lv_obj_has_flag(marks[key - 1], LV_OBJ_FLAG_HIDDEN) ||
+              lv_obj_get_style_opa(marks[key - 1], LV_PART_MAIN) == LV_OPA_TRANSP)
+            return;
+          lv_obj_set_y(bar, (key - 1) * 128 + BOTTOM_Y);
+          set_dash(bar, 0xFFFFFF);
+          lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
+      - delay: 180ms
+      - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
+  - id: key_hold
+    mode: restart
+    parameters:
+      key: int
+    then:
+      - script.stop: press_flash
+      - lambda: |-
+          using namespace media_menu;
           lv_obj_t *bar = id(hold_bar);
           // Host H1–H4 are keys 1–4, the extension displays E1–E5 (keys 6–10) follow below them
           lv_obj_set_y(bar, (key <= 4 ? key - 1 : key - 2) * 128 + BOTTOM_Y);
-          // Grey long press part (children 0–2), filled white from the left (3–5)
-          set_bottom(bar, BOTTOM_LONG, BOTTOM_LENGTH, MARK_GREY);
-          set_bottom(bar, BOTTOM_LONG, BOTTOM_LONG, 0xFFFFFF, 3);
+          // The dash turns white at once and grows along the dotted hint into both corners
+          set_dash(bar, 0xFFFFFF);
           lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
           lv_anim_delete(bar, nullptr);
           lv_anim_t anim;
@@ -3866,8 +3887,8 @@ script:
           lv_anim_set_values(&anim, 0, 1000);
           lv_anim_set_duration(&anim, 550);
           lv_anim_set_exec_cb(&anim, [](void *obj, int32_t value) {
-            set_bottom(static_cast<lv_obj_t *>(obj), BOTTOM_LONG,
-                       BOTTOM_LONG + (BOTTOM_LENGTH - BOTTOM_LONG) * value / 1000.0f, 0xFFFFFF, 3);
+            const float half = DASH_HALF + (BOTTOM_MID - DASH_HALF) * value / 1000.0f;
+            set_bottom(static_cast<lv_obj_t *>(obj), BOTTOM_MID - half, BOTTOM_MID + half, 0xFFFFFF);
           });
           lv_anim_start(&anim);
       - delay: 600ms

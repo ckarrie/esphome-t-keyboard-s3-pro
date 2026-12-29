@@ -190,69 +190,99 @@ inline void set_edge(lv_obj_t *container, int permille, uint32_t rgb) {
 
 // Press marks along the bottom of a key: left corner, bottom line, right corner, measured along that path.
 // A mark is a transparent container (128 wide, BOTTOM_HEIGHT high, at y = BOTTOM_Y of the key) whose children
-// draw the part from..to; several parts can share a container (first: index of the first of their 3 children).
+// draw parts of that path.
 constexpr int32_t BOTTOM_HEIGHT = 2 * EDGE_RADIUS, BOTTOM_Y = EDGE_SIZE - BOTTOM_HEIGHT;
 constexpr float BOTTOM_CORNER = 1.5708f * (EDGE_RADIUS - EDGE_WIDTH / 2.0f), BOTTOM_LINE = EDGE_SIZE - 2 * EDGE_RADIUS,
-                BOTTOM_LENGTH = 2 * BOTTOM_CORNER + BOTTOM_LINE;
-// Short press: left corner and a piece of the line; long press: after a gap the rest up to the right corner
-constexpr float BOTTOM_SHORT = BOTTOM_CORNER + 16, BOTTOM_LONG = BOTTOM_SHORT + 6;
+                BOTTOM_LENGTH = 2 * BOTTOM_CORNER + BOTTOM_LINE, BOTTOM_MID = BOTTOM_LENGTH / 2;
+// Short press: a dash in the middle, as long as the orange dash printed on the key caps. Long press: dotted
+// extensions up into both corners; holding the key grows the dash along them.
+constexpr float DASH_HALF = 15, HINT_GAP = 5, HINT_DOT = 3, HINT_DOT_GAP = 4;
 constexpr uint32_t MARK_GREY = 0x4A5A64;
 
-inline void set_bottom(lv_obj_t *container, float from, float to, uint32_t rgb, uint32_t first = 0) {
-  while (lv_obj_get_child_count(container) < first + 3) {
-    const uint32_t i = lv_obj_get_child_count(container) - first;
-    lv_obj_t *part;
-    if (i != 1) {
-      part = lv_arc_create(container);
-      lv_obj_set_size(part, 2 * EDGE_RADIUS, 2 * EDGE_RADIUS);
-      lv_obj_set_pos(part, i == 0 ? 0 : EDGE_SIZE - 2 * EDGE_RADIUS, 0);
-      lv_arc_set_bg_angles(part, 0, 0);
-      lv_obj_set_style_arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
-      lv_obj_set_style_arc_width(part, EDGE_WIDTH, LV_PART_INDICATOR);
-      lv_obj_set_style_arc_rounded(part, false, LV_PART_INDICATOR);
-      lv_obj_set_style_bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
-      lv_obj_set_style_pad_all(part, 0, LV_PART_KNOB);
-      lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
-    } else {
-      part = lv_obj_create(container);
-      lv_obj_set_style_border_width(part, 0, LV_PART_MAIN);
-      lv_obj_set_style_radius(part, 0, LV_PART_MAIN);
-      lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
-      lv_obj_set_style_bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
-      lv_obj_set_y(part, BOTTOM_HEIGHT - EDGE_WIDTH);
-      lv_obj_set_height(part, EDGE_WIDTH);
-    }
-    lv_obj_remove_flag(part, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(part, LV_OBJ_FLAG_SCROLLABLE);
+// One child drawing a part of the path: an arc for a corner (index 0 left, 2 right) or a rectangle for the line (1)
+inline lv_obj_t *bottom_part(lv_obj_t *container, int segment) {
+  lv_obj_t *part;
+  if (segment != 1) {
+    part = lv_arc_create(container);
+    lv_obj_set_size(part, 2 * EDGE_RADIUS, 2 * EDGE_RADIUS);
+    lv_obj_set_pos(part, segment == 0 ? 0 : EDGE_SIZE - 2 * EDGE_RADIUS, 0);
+    lv_arc_set_bg_angles(part, 0, 0);
+    lv_obj_set_style_arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(part, EDGE_WIDTH, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(part, false, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(part, 0, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
+  } else {
+    part = lv_obj_create(container);
+    lv_obj_set_style_border_width(part, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(part, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_y(part, BOTTOM_HEIGHT - EDGE_WIDTH);
+    lv_obj_set_height(part, EDGE_WIDTH);
   }
-  const float starts[3] = {0, BOTTOM_CORNER, BOTTOM_CORNER + BOTTOM_LINE};
-  const float lengths[3] = {BOTTOM_CORNER, BOTTOM_LINE, BOTTOM_CORNER};
-  for (int i = 0; i < 3; i++) {
-    lv_obj_t *part = lv_obj_get_child(container, first + i);
-    const float a = std::max(0.0f, std::min(lengths[i], from - starts[i]));
-    const float b = std::max(0.0f, std::min(lengths[i], to - starts[i]));
-    if (i == 1) {
-      const int32_t x = EDGE_RADIUS + std::lround(a), width = std::lround(b) - std::lround(a);
-      lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, width <= 0);
-      lv_obj_set_x(part, x);
-      lv_obj_set_width(part, std::max<int32_t>(width, 1));
-      lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
-      continue;
-    }
-    // Left corner from the side (180°) down to the bottom (90°), right corner from the bottom (90°) up to 0°
-    const int32_t base = i == 0 ? 180 : 90;
-    const int32_t start = base - std::lround(90 * b / BOTTOM_CORNER), end = base - std::lround(90 * a / BOTTOM_CORNER);
-    lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, end <= start);
-    lv_arc_set_angles(part, start, end);
-    lv_obj_set_style_arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
-  }
+  lv_obj_remove_flag(part, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(part, LV_OBJ_FLAG_SCROLLABLE);
+  return part;
 }
 
-// Keys whose short presses step through a fixed number of views: one segment per view along the bottom of the
-// key instead of the short dash, the current one coloured. mark: the short dash of the key (top layer);
+// Shows from..to (path positions, clipped to the segment) on a part made by bottom_part
+inline void show_bottom_part(lv_obj_t *part, int segment, float from, float to, uint32_t rgb) {
+  const float starts[3] = {0, BOTTOM_CORNER, BOTTOM_CORNER + BOTTOM_LINE};
+  const float lengths[3] = {BOTTOM_CORNER, BOTTOM_LINE, BOTTOM_CORNER};
+  const float a = std::max(0.0f, std::min(lengths[segment], from - starts[segment]));
+  const float b = std::max(0.0f, std::min(lengths[segment], to - starts[segment]));
+  if (segment == 1) {
+    const int32_t x = EDGE_RADIUS + std::lround(a), width = std::lround(b) - std::lround(a);
+    lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, width <= 0);
+    lv_obj_set_x(part, x);
+    lv_obj_set_width(part, std::max<int32_t>(width, 1));
+    lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+    return;
+  }
+  // Left corner from the side (180°) down to the bottom (90°), right corner from the bottom (90°) up to 0°
+  const int32_t base = segment == 0 ? 180 : 90;
+  const int32_t start = base - std::lround(90 * b / BOTTOM_CORNER), end = base - std::lround(90 * a / BOTTOM_CORNER);
+  lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, end <= start);
+  lv_arc_set_angles(part, start, end);
+  lv_obj_set_style_arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
+}
+
+// Draws from..to with three children (left corner, line, right corner) starting at child index first
+inline void set_bottom(lv_obj_t *container, float from, float to, uint32_t rgb, uint32_t first = 0) {
+  while (lv_obj_get_child_count(container) < first + 3)
+    bottom_part(container, int(lv_obj_get_child_count(container) - first));
+  for (int i = 0; i < 3; i++)
+    show_bottom_part(lv_obj_get_child(container, first + i), i, from, to, rgb);
+}
+
+// The short press dash in the middle
+inline void set_dash(lv_obj_t *container, uint32_t rgb) {
+  set_bottom(container, BOTTOM_MID - DASH_HALF, BOTTOM_MID + DASH_HALF, rgb);
+}
+
+// Long press hint: dots from beside the dash up into both corners (one child per dot, drawn once)
+inline void set_hold_hint(lv_obj_t *container) {
+  if (lv_obj_get_child_count(container) != 0)
+    return;
+  auto dot = [&](float from, float to) {
+    const float middle = (from + to) / 2;
+    const int segment = middle < BOTTOM_CORNER ? 0 : middle < BOTTOM_CORNER + BOTTOM_LINE ? 1 : 2;
+    show_bottom_part(bottom_part(container, segment), segment, from, to, MARK_GREY);
+  };
+  const float inner = DASH_HALF + HINT_GAP;
+  for (float end = BOTTOM_MID - inner; end - HINT_DOT >= 0; end -= HINT_DOT + HINT_DOT_GAP)
+    dot(end - HINT_DOT, end);
+  for (float start = BOTTOM_MID + inner; start + HINT_DOT <= BOTTOM_LENGTH; start += HINT_DOT + HINT_DOT_GAP)
+    dot(start, start + HINT_DOT);
+}
+
+// Keys whose short presses step through a fixed number of views: one small dot per view in the middle of the
+// bottom instead of the dash, the current one coloured. mark: the short dash of the key (top layer);
 // count < 2 shows the dash again.
 constexpr int32_t STEP_MAX = 12;
-constexpr float STEP_GAP = 4;
+constexpr float STEP_DOT = 4, STEP_GAP = 3;
 
 inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
   static lv_obj_t *rows[4] = {};
@@ -285,13 +315,15 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
   lv_obj_set_style_opa(mark, steps ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
   if (!steps)
     return;
-  // One part of the bottom path per view (3 children each, created when first needed), the rest hidden
-  const float width = (BOTTOM_LENGTH - STEP_GAP * (count - 1)) / count;
+  // All dots lie on the straight line (12 dots need 81 of its 92 px); the rest of the children hidden
+  const float first = BOTTOM_MID - (count * STEP_DOT + (count - 1) * STEP_GAP) / 2;
   for (int i = 0; i < count; i++) {
-    const float from = i * (width + STEP_GAP);
-    set_bottom(row, from, from + width, i == current ? rgb : MARK_GREY, 3 * i);
+    if (lv_obj_get_child_count(row) <= uint32_t(i))
+      bottom_part(row, 1);
+    const float from = first + i * (STEP_DOT + STEP_GAP);
+    show_bottom_part(lv_obj_get_child(row, i), 1, from, from + STEP_DOT, i == current ? rgb : MARK_GREY);
   }
-  for (uint32_t i = 3 * count; i < lv_obj_get_child_count(row); i++)
+  for (uint32_t i = count; i < lv_obj_get_child_count(row); i++)
     lv_obj_add_flag(lv_obj_get_child(row, i), LV_OBJ_FLAG_HIDDEN);
 }
 
