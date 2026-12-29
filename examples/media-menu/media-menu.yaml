@@ -130,10 +130,10 @@ ota:
   - platform: esphome
     password: !secret ota_password
 
-# WireGuard tunnel to the server in Winden: HA Winden reaches the keyboard at 10.200.200.16 from any network, and
+# WireGuard tunnel to the server in Winden: HA Winden reaches the keyboard at 10.200.200.18 from any network, and
 # the keyboard reaches HA Stenkulla at 10.200.200.5. Only the tunnel network goes through it.
 wireguard:
-  address: 10.200.200.16
+  address: 10.200.200.18
   netmask: 255.255.255.0
   private_key: !secret wireguard_private_key
   peer_endpoint: 65.108.178.148
