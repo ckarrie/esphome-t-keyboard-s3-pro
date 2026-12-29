@@ -110,7 +110,9 @@ inline void disable_scrolling(lv_obj_t *obj) {
 
 // Gauge along the screen edge: up the left side, over the rounded top, down the right side; open at the bottom
 // for the press marks. The container (128×128) gets a grey track and the coloured indicator as children.
-constexpr int32_t EDGE_RADIUS = 18, EDGE_WIDTH = 6, EDGE_BOTTOM = 112, EDGE_SIZE = 128;
+// The press marks continue the same rounded frame along the bottom, EDGE_GAP below the end of the sides.
+constexpr int32_t EDGE_RADIUS = 18, EDGE_WIDTH = 6, EDGE_GAP = 4, EDGE_SIZE = 128;
+constexpr int32_t EDGE_BOTTOM = EDGE_SIZE - EDGE_RADIUS - EDGE_GAP;
 
 inline void edge_parts(lv_obj_t *parent, uint32_t rgb) {
   for (int i = 0; i < 5; i++) {
@@ -186,10 +188,71 @@ inline void set_edge(lv_obj_t *container, int permille, uint32_t rgb) {
   }
 }
 
+// Press marks along the bottom of a key: left corner, bottom line, right corner, measured along that path.
+// A mark is a transparent container (128 wide, BOTTOM_HEIGHT high, at y = BOTTOM_Y of the key) whose children
+// draw the part from..to; several parts can share a container (first: index of the first of their 3 children).
+constexpr int32_t BOTTOM_HEIGHT = 2 * EDGE_RADIUS, BOTTOM_Y = EDGE_SIZE - BOTTOM_HEIGHT;
+constexpr float BOTTOM_CORNER = 1.5708f * (EDGE_RADIUS - EDGE_WIDTH / 2.0f), BOTTOM_LINE = EDGE_SIZE - 2 * EDGE_RADIUS,
+                BOTTOM_LENGTH = 2 * BOTTOM_CORNER + BOTTOM_LINE;
+// Short press: left corner and a piece of the line; long press: after a gap the rest up to the right corner
+constexpr float BOTTOM_SHORT = BOTTOM_CORNER + 16, BOTTOM_LONG = BOTTOM_SHORT + 6;
+constexpr uint32_t MARK_GREY = 0x4A5A64;
+
+inline void set_bottom(lv_obj_t *container, float from, float to, uint32_t rgb, uint32_t first = 0) {
+  while (lv_obj_get_child_count(container) < first + 3) {
+    const uint32_t i = lv_obj_get_child_count(container) - first;
+    lv_obj_t *part;
+    if (i != 1) {
+      part = lv_arc_create(container);
+      lv_obj_set_size(part, 2 * EDGE_RADIUS, 2 * EDGE_RADIUS);
+      lv_obj_set_pos(part, i == 0 ? 0 : EDGE_SIZE - 2 * EDGE_RADIUS, 0);
+      lv_arc_set_bg_angles(part, 0, 0);
+      lv_obj_set_style_arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
+      lv_obj_set_style_arc_width(part, EDGE_WIDTH, LV_PART_INDICATOR);
+      lv_obj_set_style_arc_rounded(part, false, LV_PART_INDICATOR);
+      lv_obj_set_style_bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
+      lv_obj_set_style_pad_all(part, 0, LV_PART_KNOB);
+      lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
+    } else {
+      part = lv_obj_create(container);
+      lv_obj_set_style_border_width(part, 0, LV_PART_MAIN);
+      lv_obj_set_style_radius(part, 0, LV_PART_MAIN);
+      lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
+      lv_obj_set_style_bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
+      lv_obj_set_y(part, BOTTOM_HEIGHT - EDGE_WIDTH);
+      lv_obj_set_height(part, EDGE_WIDTH);
+    }
+    lv_obj_remove_flag(part, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(part, LV_OBJ_FLAG_SCROLLABLE);
+  }
+  const float starts[3] = {0, BOTTOM_CORNER, BOTTOM_CORNER + BOTTOM_LINE};
+  const float lengths[3] = {BOTTOM_CORNER, BOTTOM_LINE, BOTTOM_CORNER};
+  for (int i = 0; i < 3; i++) {
+    lv_obj_t *part = lv_obj_get_child(container, first + i);
+    const float a = std::max(0.0f, std::min(lengths[i], from - starts[i]));
+    const float b = std::max(0.0f, std::min(lengths[i], to - starts[i]));
+    if (i == 1) {
+      const int32_t x = EDGE_RADIUS + std::lround(a), width = std::lround(b) - std::lround(a);
+      lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, width <= 0);
+      lv_obj_set_x(part, x);
+      lv_obj_set_width(part, std::max<int32_t>(width, 1));
+      lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+      continue;
+    }
+    // Left corner from the side (180°) down to the bottom (90°), right corner from the bottom (90°) up to 0°
+    const int32_t base = i == 0 ? 180 : 90;
+    const int32_t start = base - std::lround(90 * b / BOTTOM_CORNER), end = base - std::lround(90 * a / BOTTOM_CORNER);
+    lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, end <= start);
+    lv_arc_set_angles(part, start, end);
+    lv_obj_set_style_arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
+  }
+}
+
 // Keys whose short presses step through a fixed number of views: one segment per view along the bottom of the
 // key instead of the short dash, the current one coloured. mark: the short dash of the key (top layer);
 // count < 2 shows the dash again.
-constexpr int32_t STEP_MAX = 12, STEP_GAP = 3, STEP_LEFT = 8, STEP_RIGHT = 120;
+constexpr int32_t STEP_MAX = 12;
+constexpr float STEP_GAP = 4;
 
 inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
   static lv_obj_t *rows[4] = {};
@@ -209,12 +272,6 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
     lv_obj_set_size(row, 128, lv_obj_get_height(mark));
     // Right after the dash, so later top layer widgets (e.g. the screen saver) still cover it
     lv_obj_move_to_index(row, lv_obj_get_index(mark) + 1);
-    for (int i = 0; i < STEP_MAX; i++) {
-      lv_obj_t *segment = lv_obj_create(row);
-      lv_obj_remove_style_all(segment);
-      lv_obj_set_style_bg_opa(segment, LV_OPA_COVER, LV_PART_MAIN);
-      lv_obj_set_height(segment, lv_obj_get_height(mark));
-    }
   }
   const bool steps = count >= 2 && !lv_obj_has_flag(mark, LV_OBJ_FLAG_HIDDEN);
   // Only redraw on changes (called every 200 ms)
@@ -228,17 +285,14 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
   lv_obj_set_style_opa(mark, steps ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
   if (!steps)
     return;
-  const int32_t width = (STEP_RIGHT - STEP_LEFT - STEP_GAP * (count - 1)) / count;
-  const int32_t left = STEP_LEFT + (STEP_RIGHT - STEP_LEFT - width * count - STEP_GAP * (count - 1)) / 2;
-  for (int i = 0; i < STEP_MAX; i++) {
-    lv_obj_t *segment = lv_obj_get_child(row, i);
-    lv_obj_set_flag(segment, LV_OBJ_FLAG_HIDDEN, i >= count);
-    if (i >= count)
-      continue;
-    lv_obj_set_pos(segment, left + i * (width + STEP_GAP), 0);
-    lv_obj_set_width(segment, width);
-    lv_obj_set_style_bg_color(segment, lv_color_hex(i == current ? rgb : 0x4A5A64), LV_PART_MAIN);
+  // One part of the bottom path per view (3 children each, created when first needed), the rest hidden
+  const float width = (BOTTOM_LENGTH - STEP_GAP * (count - 1)) / count;
+  for (int i = 0; i < count; i++) {
+    const float from = i * (width + STEP_GAP);
+    set_bottom(row, from, from + width, i == current ? rgb : MARK_GREY, 3 * i);
   }
+  for (uint32_t i = 3 * count; i < lv_obj_get_child_count(row); i++)
+    lv_obj_add_flag(lv_obj_get_child(row, i), LV_OBJ_FLAG_HIDDEN);
 }
 
 // CPU load per core in percent since the previous sample (at least a second apart, otherwise the previous values),
