@@ -4,17 +4,30 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <span>
+#include <utility>
 #include <string>
 #include <vector>
 
 #include "esphome/components/api/api_server.h"
+#include "esphome/components/wifi/wifi_component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/log.h"
 
 namespace home {
 
 enum Kind : uint8_t { SCENE, LIGHT, SWITCH };
 
+// Each site has its own Home Assistant; Zuhause shows the entries of the current site only
+enum Site : uint8_t { STENKULLA, WINDEN, SITE_COUNT };
+// Option "Standort": automatic (by Wi-Fi name) or fixed
+enum SiteMode : uint8_t { SITE_AUTO, SITE_STENKULLA, SITE_WINDEN, SITE_MODE_COUNT };
+
+inline const char *site_name(int site) { return site == WINDEN ? "Winden" : "Stenkulla"; }
+
 struct Entry {
+  Site site;
   Kind kind;
   std::string entity;
   std::string name;
@@ -33,6 +46,8 @@ struct State {
   int light = -1;       // entry shown on H2 (knob: its brightness)
   int socket = -1;      // entry shown on H3
   int last_scene = -1;  // shown on H1
+  Site site = STENKULLA;
+  bool site_known = false;  // false: no Wi-Fi name matched yet in automatic mode
   uint32_t changes = 0;
 };
 
@@ -46,7 +61,7 @@ inline void changed() { state().changes++; }
 inline std::vector<int> of_kind(Kind kind) {
   std::vector<int> result;
   for (size_t i = 0; i < state().entries.size(); i++)
-    if (state().entries[i].kind == kind)
+    if (state().entries[i].kind == kind && state().entries[i].site == state().site)
       result.push_back(i);
   return result;
 }
@@ -54,20 +69,95 @@ inline std::vector<int> of_kind(Kind kind) {
 inline std::vector<int> favourites() {
   std::vector<int> result;
   for (size_t i = 0; i < state().entries.size(); i++)
-    if (state().entries[i].favourite)
+    if (state().entries[i].favourite && state().entries[i].site == state().site)
       result.push_back(i);
   return result;
 }
 
-// Adds an entity; lights and switches follow their state in Home Assistant.
-inline void add(Kind kind, const std::string &entity, const std::string &name, bool favourite = false) {
+// First favourite of the kind on the current site, otherwise the first entry, -1 if none
+inline int first_of_kind(Kind kind) {
+  const auto entries = of_kind(kind);
+  for (int index : entries)
+    if (state().entries[index].favourite)
+      return index;
+  return entries.empty() ? -1 : entries[0];
+}
+
+// Comma separated Wi-Fi names of the sites, set in on_boot
+inline std::string &site_ssids(Site site) {
+  static std::string ssids[SITE_COUNT];
+  return ssids[site];
+}
+
+// Home Assistant of Stenkulla by its address (comma separated), every other client belongs to Winden
+inline std::string &stenkulla_peers() {
+  static std::string peers;
+  return peers;
+}
+
+inline bool in_list(const std::string &list, const std::string &value) {
+  size_t start = 0;
+  while (start <= list.size()) {
+    size_t end = list.find(',', start);
+    if (end == std::string::npos)
+      end = list.size();
+    if (list.compare(start, end - start, value) == 0)
+      return true;
+    start = end + 1;
+  }
+  return false;
+}
+
+// Site of the Wi-Fi the keyboard is connected to; false if it matches none
+inline bool site_of_wifi(Site &site) {
+  auto *wifi = esphome::wifi::global_wifi_component;
+  if (wifi == nullptr || !wifi->is_connected())
+    return false;
+  char buffer[esphome::wifi::SSID_BUFFER_SIZE];
+  const std::string ssid = wifi->wifi_ssid_to(std::span<char, esphome::wifi::SSID_BUFFER_SIZE>(buffer));
+  for (int i = 0; i < SITE_COUNT; i++)
+    if (in_list(site_ssids(Site(i)), ssid)) {
+      site = Site(i);
+      return true;
+    }
+  return false;
+}
+
+// Applies the option "Standort"; in automatic mode an unknown Wi-Fi keeps the last site. True if it changed.
+inline bool update_site(int mode) {
+  auto &s = state();
+  Site site = s.site;
+  bool known = true;
+  if (mode == SITE_STENKULLA)
+    site = STENKULLA;
+  else if (mode == SITE_WINDEN)
+    site = WINDEN;
+  else
+    known = site_of_wifi(site) || s.site_known;
+  if (site == s.site && known == s.site_known)
+    return false;
+  const bool moved = site != s.site;
+  s.site = site;
+  s.site_known = known;
+  if (moved) {
+    s.list = LIST_NONE;
+    s.last_scene = -1;
+    s.light = first_of_kind(LIGHT);
+    s.socket = first_of_kind(SWITCH);
+  }
+  changed();
+  return moved;
+}
+
+// Adds an entity of a site; lights and switches follow their state in Home Assistant.
+inline void add(Site site, Kind kind, const std::string &entity, const std::string &name, bool favourite = false) {
   auto &s = state();
   const int index = s.entries.size();
-  s.entries.push_back({kind, entity, name, favourite});
-  if (kind == LIGHT && s.light < 0)
-    s.light = index;
-  if (kind == SWITCH && s.socket < 0)
-    s.socket = index;
+  s.entries.push_back({site, kind, entity, name, favourite});
+  if (site == s.site) {
+    s.light = first_of_kind(LIGHT);
+    s.socket = first_of_kind(SWITCH);
+  }
   if (kind == SCENE)
     return;
   auto *api = esphome::api::global_api_server;
@@ -91,6 +181,50 @@ inline void add(Kind kind, const std::string &entity, const std::string &name, b
       changed();
     });
   }
+}
+
+// Sends a Home Assistant action only to the Home Assistant of the site (both may be connected via the tunnel).
+// data: key/value pairs, entity_id first.
+inline bool call(Site site, const char *action, const std::vector<std::pair<std::string, std::string>> &data) {
+  using namespace esphome::api;
+  auto *api = global_api_server;
+  if (api == nullptr)
+    return false;
+  HomeassistantActionRequest request;
+  request.service = esphome::ProgmemStringRef(action, strlen(action));
+  request.data.init(data.size());
+  for (const auto &item : data) {
+    auto &kv = request.data.emplace_back();
+    kv.key = esphome::ProgmemStringRef(item.first.c_str(), item.first.size());
+    kv.value = esphome::ProgmemStringRef(item.second.c_str(), item.second.size());
+  }
+  bool sent = false;
+  for (auto &client : api->active_clients()) {
+    if (!client->is_authenticated())
+      continue;
+    char buffer[esphome::socket::SOCKADDR_STR_LEN];
+    const std::string peer = client->get_peername_to(std::span<char, esphome::socket::SOCKADDR_STR_LEN>(buffer));
+    if (in_list(stenkulla_peers(), peer) != (site == STENKULLA))
+      continue;
+    sent |= client->send_homeassistant_action(request);
+  }
+  if (!sent)
+    ESP_LOGW("home", "%s: Home Assistant %s not connected", action, site_name(site));
+  return sent;
+}
+
+inline bool call(int index, const char *action) {
+  const auto &entry = state().entries[index];
+  return call(entry.site, action, {{"entity_id", entry.entity}});
+}
+
+// Lights and switch.* entities of the current site, for "Alles aus"
+inline std::string all_off_entities() {
+  std::string result;
+  for (const auto &entry : state().entries)
+    if (entry.site == state().site && (entry.kind == LIGHT || entry.entity.rfind("switch.", 0) == 0))
+      result += (result.empty() ? "" : ",") + entry.entity;
+  return result;
 }
 
 // What a press does: the entity is switched optimistically, Home Assistant reports the real state afterwards.
