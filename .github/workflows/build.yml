@@ -56,6 +56,12 @@ jobs:
               printf 'vlc_base_url: "http://192.0.2.1:8080"\nvlc_authorization: "Basic OmNp"\nota_password: "ci"\n' >> "$SECRETS"
               ;;
           esac
+          case "$CONFIG" in
+            */media-menu.yaml)
+              printf 'api_encryption_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n' >> "$SECRETS"
+              printf 'wireguard_private_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n' >> "$SECRETS"
+              ;;
+          esac
           echo "CONFIG=$CONFIG" >> "$GITHUB_ENV"
 
       - name: Validate config

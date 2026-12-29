@@ -7,8 +7,10 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <string>
@@ -30,6 +32,7 @@ enum Purpose : uint8_t {
   TOPOLOGY,
   TRANSPORT_INFO,
   POSITION_INFO,
+  MEDIA_INFO,
   TRANSPORT_SETTINGS,
   MUTE,
   FAVOURITES,
@@ -61,6 +64,7 @@ struct Favourite {
   std::string title;
   std::string uri;
   std::string metadata;
+  std::string logo;  // station logo or cover (absolute URL); empty when unknown
   bool container;
 };
 
@@ -77,8 +81,23 @@ struct State {
   int group_size = 1;
 
   std::string transport;  // PLAYING, PAUSED_PLAYBACK, STOPPED, TRANSITIONING, ...
-  std::string title;
-  std::string artist;
+  std::string title;   // shown: song, track or station name
+  std::string artist;  // shown: artist or station name
+  // Raw values of the last polls; compose() turns them into title and artist
+  std::string track_title;
+  std::string track_artist;
+  std::string track_stream;
+  std::string track_uri;
+  std::string media_uri;
+  std::string media_title;
+  bool media_broadcast = false;
+  std::string track_art;  // cover or station logo Sonos reports (absolute URL)
+  std::string media_art;
+  bool radio = false;
+  // Last source started from the keyboard; its name and logo replace stream addresses
+  std::string started_uri;
+  std::string started_name;
+  std::string started_logo;
   // Extension module only: play mode, group mute and the playing position for seeking
   std::string play_mode;  // NORMAL, REPEAT_ALL, REPEAT_ONE, SHUFFLE_NOREPEAT, SHUFFLE, SHUFFLE_REPEAT_ONE
   int muted = -1;         // -1 = unknown
@@ -93,6 +112,7 @@ struct State {
   ListMode list = LIST_NONE;
   bool list_loaded = false;
   int list_index = 0;
+  bool list_moved = false;  // the user scrolled; a late list update keeps the cursor
   std::string list_message;
   std::vector<Room> rooms;
   std::vector<Favourite> favourites;
@@ -271,6 +291,15 @@ inline std::string attribute(const std::string &xml, size_t tag_start, const cha
   return xml.substr(value, quote - value);
 }
 
+// Cover addresses from Sonos are often relative to the speaker ("/getaa?s=1&u=...")
+inline std::string art_url(const std::string &uri) {
+  if (uri.empty())
+    return "";
+  if (uri[0] == '/')
+    return std::string("http://") + state().saved.ip + ":1400" + uri;
+  return uri.rfind("http", 0) == 0 ? uri : "";
+}
+
 // --- Requests ---
 
 struct Service {
@@ -328,10 +357,11 @@ inline void request_topology(const std::string &ip) {
 // Playback state and title; skipped while the last poll still waits in the queue.
 // modes: also play mode and mute, which only the extension module shows.
 inline void request_status(bool modes = false) {
-  if (!has_room() || pending(TRANSPORT_INFO) || pending(POSITION_INFO))
+  if (!has_room() || pending(TRANSPORT_INFO) || pending(POSITION_INFO) || pending(MEDIA_INFO))
     return;
   const std::string ip = command_ip();
   enqueue(make_request(TRANSPORT_INFO, ip, AV_TRANSPORT, "GetTransportInfo", "<InstanceID>0</InstanceID>"));
+  enqueue(make_request(MEDIA_INFO, ip, AV_TRANSPORT, "GetMediaInfo", "<InstanceID>0</InstanceID>"));
   enqueue(make_request(POSITION_INFO, ip, AV_TRANSPORT, "GetPositionInfo", "<InstanceID>0</InstanceID>"));
   if (modes && !pending(TRANSPORT_SETTINGS) && !pending(MUTE)) {
     enqueue(make_request(TRANSPORT_SETTINGS, ip, AV_TRANSPORT, "GetTransportSettings", "<InstanceID>0</InstanceID>"));
@@ -473,6 +503,7 @@ inline void move_list(int delta) {
   if (count == 0)
     return;
   state().list_index = ((state().list_index + delta) % count + count) % count;
+  state().list_moved = true;
   changed();
 }
 
@@ -483,10 +514,12 @@ inline std::vector<Favourite> &stations() {
 }
 
 // url: plain MP3/AAC stream (http:// works best). Sonos plays it as a radio station without the app.
-inline void add_station(const std::string &title, const std::string &url) {
+// logo: optional PNG/JPEG address (http:// is fastest), shown behind the title while selected or playing.
+inline void add_station(const std::string &title, const std::string &url, const std::string &logo = "") {
   const size_t scheme = url.find("://");
   Favourite station;
   station.title = title;
+  station.logo = logo;
   station.uri = "x-rincon-mp3radio://" + (scheme == std::string::npos ? url : url.substr(scheme + 3));
   station.metadata = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
                      "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" "
@@ -501,6 +534,8 @@ inline void add_station(const std::string &title, const std::string &url) {
   stations().push_back(std::move(station));
 }
 
+int current_source_index();
+
 // Sources: the stations right away, the playable Sonos favourites follow once loaded
 inline void open_favourites() {
   if (!has_room())
@@ -510,10 +545,11 @@ inline void open_favourites() {
   s.favourites = stations();
   s.list_loaded = !s.favourites.empty();
   s.list_message = s.list_loaded ? "" : "Lade Quellen ...";
-  s.list_index = 0;
+  s.list_moved = false;
+  s.list_index = std::max(0, current_source_index());
   enqueue(make_request(FAVOURITES, s.saved.ip, CONTENT_DIRECTORY, "Browse",
                        "<ObjectID>FV:2</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
-                       "<Filter>dc:title,res,upnp:class,r:resMD</Filter><StartingIndex>0</StartingIndex>"
+                       "<Filter>dc:title,res,upnp:class,r:resMD,upnp:albumArtURI</Filter><StartingIndex>0</StartingIndex>"
                        "<RequestedCount>40</RequestedCount><SortCriteria></SortCriteria>",
                        5000));
   changed();
@@ -661,6 +697,9 @@ inline bool play_favourite(const Favourite &favourite) {
                              "</CurrentURI><CurrentURIMetaData>" + metadata + "</CurrentURIMetaData>"));
   }
   play();
+  s.started_uri = favourite.container ? "" : favourite.uri;
+  s.started_name = favourite.title;
+  s.started_logo = favourite.logo;
   ESP_LOGI(TAG, "Playing favourite %s", favourite.title.c_str());
   return true;
 }
@@ -763,6 +802,9 @@ inline void parse_favourites(const std::string &body) {
     favourite.title = unescape(element(item, "dc:title"));
     favourite.uri = unescape(element(item, "res"));
     favourite.metadata = unescape(element(item, "r:resMD"));
+    favourite.logo = art_url(unescape(element(item, "upnp:albumArtURI")));
+    if (favourite.logo.empty())
+      favourite.logo = art_url(unescape(element(favourite.metadata, "upnp:albumArtURI")));
     favourite.container = favourite.uri.rfind("x-rincon-cpcontainer:", 0) == 0 ||
                           favourite.uri.rfind("file:", 0) == 0 ||
                           element(favourite.metadata, "upnp:class").rfind("object.container", 0) == 0;
@@ -777,28 +819,254 @@ inline void parse_favourites(const std::string &body) {
   ESP_LOGI(TAG, "Sources: %u", (unsigned) s.favourites.size());
   s.list_loaded = !s.favourites.empty();
   s.list_message = s.favourites.empty() ? "Keine Quellen" : "";
+  if (!s.list_moved)
+    s.list_index = std::max(0, current_source_index());
   changed();
 }
 
-inline void parse_position(const std::string &body) {
-  auto &s = state();
-  const std::string metadata = unescape(element(body, "TrackMetaData"));
-  std::string title = unescape(element(metadata, "dc:title"));
-  std::string artist = unescape(element(metadata, "dc:creator"));
-  // Radio: the station is the title, the song comes as "Artist - Title" in streamContent
-  const std::string stream = unescape(element(metadata, "r:streamContent"));
-  if (!stream.empty()) {
-    artist = title;
-    title = stream;
+// --- Display texts ---
+
+inline bool starts_with(const std::string &text, const char *prefix) { return text.rfind(prefix, 0) == 0; }
+
+inline bool ends_with_ci(const std::string &text, const char *suffix) {
+  const size_t length = strlen(suffix);
+  if (text.size() < length)
+    return false;
+  for (size_t i = 0; i < length; i++)
+    if (tolower((unsigned char) text[text.size() - length + i]) != suffix[i])
+      return false;
+  return true;
+}
+
+inline bool radio_uri(const std::string &uri) {
+  static const char *const schemes[] = {"x-rincon-mp3radio:", "x-sonosapi-stream:", "x-sonosapi-radio:",
+                                        "x-sonosapi-hls:", "hls-radio:", "aac:", "x-rincon-stream:"};
+  for (const char *scheme : schemes)
+    if (starts_with(uri, scheme))
+      return true;
+  return false;
+}
+
+// Address without scheme, query and fragment; sources compare equal across http/https and Sonos prefixes
+inline std::string bare_address(const std::string &uri) {
+  std::string out = uri;
+  size_t scheme;
+  while ((scheme = out.find("://")) != std::string::npos && scheme < 24)
+    out = out.substr(scheme + 3);
+  const size_t query = out.find_first_of("?#");
+  return query == std::string::npos ? out : out.substr(0, query);
+}
+
+// Texts Sonos sends instead of a name: addresses, stream file names and internal codes
+inline bool useless_text(const std::string &text) {
+  if (text.empty() || starts_with(text, "ZPSTR_") || starts_with(text, "x-") || text.find("://") != std::string::npos)
+    return true;
+  static const char *const files[] = {".mp3", ".aac", ".m3u", ".m3u8", ".pls", ".ogg", ".flac", ".m4a", ".mp4", ".asx", ".wav"};
+  if (text.find(' ') == std::string::npos) {
+    for (const char *file : files)
+      if (ends_with_ci(text, file))
+        return true;
+    if (text.find('/') != std::string::npos || text.find('?') != std::string::npos)
+      return true;
   }
-  s.position_s = parse_time(element(body, "RelTime"));
-  s.duration_s = std::max(0, parse_time(element(body, "TrackDuration")));
-  s.position_at = esphome::millis();
+  return false;
+}
+
+// Known name for a stream address: the last source started here, then the YAML stations
+inline std::string known_name(const std::string &uri) {
+  if (uri.empty())
+    return "";
+  const std::string address = bare_address(uri);
+  const auto &s = state();
+  if (!s.started_uri.empty() && bare_address(s.started_uri) == address)
+    return s.started_name;
+  for (const auto &station : stations())
+    if (bare_address(station.uri) == address)
+      return station.title;
+  return "";
+}
+
+inline std::string url_decode(const std::string &text) {
+  std::string out;
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] == '%' && i + 2 < text.size() && isxdigit((unsigned char) text[i + 1]) &&
+        isxdigit((unsigned char) text[i + 2])) {
+      out += char(strtoul(text.substr(i + 1, 2).c_str(), nullptr, 16));
+      i += 2;
+    } else {
+      out += text[i] == '_' || text[i] == '+' ? ' ' : text[i];
+    }
+  }
+  return out;
+}
+
+// "Some_Song%20Name.mp3" from a file address becomes "Some Song Name"
+inline std::string name_from_file(const std::string &uri) {
+  std::string name = bare_address(uri);
+  const size_t slash = name.rfind('/');
+  if (slash != std::string::npos)
+    name = name.substr(slash + 1);
+  const size_t dot = name.rfind('.');
+  if (dot != std::string::npos && dot > 0 && name.size() - dot <= 5)
+    name = name.substr(0, dot);
+  name = url_decode(name);
+  return useless_text(name) ? "" : name;
+}
+
+// Radio without a known name: "mp3.ffh.de/..." becomes "ffh"
+inline std::string name_from_host(const std::string &uri) {
+  std::string host = bare_address(uri);
+  host = host.substr(0, host.find_first_of("/:"));
+  std::vector<std::string> parts;
+  size_t start = 0;
+  while (start <= host.size()) {
+    const size_t dot = host.find('.', start);
+    parts.push_back(host.substr(start, dot == std::string::npos ? std::string::npos : dot - start));
+    if (dot == std::string::npos)
+      break;
+    start = dot + 1;
+  }
+  if (parts.size() >= 2)
+    return parts[parts.size() - 2];
+  return "";
+}
+
+// Sonos Radio and some services send "TYPE=SNG|TITLE x|ARTIST y|ALBUM z"
+inline std::string song_from_stream(const std::string &stream) {
+  if (useless_text(stream))
+    return "";
+  if (!starts_with(stream, "TYPE="))
+    return stream;
+  std::string title, artist;
+  size_t start = 0;
+  while (start < stream.size()) {
+    size_t bar = stream.find('|', start);
+    if (bar == std::string::npos)
+      bar = stream.size();
+    const std::string field = stream.substr(start, bar - start);
+    if (starts_with(field, "TITLE "))
+      title = field.substr(6);
+    else if (starts_with(field, "ARTIST "))
+      artist = field.substr(7);
+    start = bar + 1;
+  }
+  if (!starts_with(stream, "TYPE=SNG") || title.empty())
+    return "";
+  return artist.empty() ? title : artist + " - " + title;
+}
+
+// Known logo for a stream address: the last source started here, then the YAML stations
+inline std::string known_logo(const std::string &uri) {
+  if (uri.empty())
+    return "";
+  const std::string address = bare_address(uri);
+  const auto &s = state();
+  if (!s.started_uri.empty() && bare_address(s.started_uri) == address)
+    return s.started_logo;
+  for (const auto &station : stations())
+    if (bare_address(station.uri) == address)
+      return station.logo;
+  return "";
+}
+
+inline void compose() {
+  auto &s = state();
+  std::string title, artist;
+  const bool radio = s.media_broadcast || radio_uri(s.track_uri) || radio_uri(s.media_uri);
+  s.radio = radio;
+  if (radio) {
+    std::string station = known_name(s.media_uri);
+    if (station.empty())
+      station = known_name(s.track_uri);
+    if (station.empty() && !useless_text(s.media_title))
+      station = s.media_title;
+    if (station.empty() && !useless_text(s.track_title))
+      station = s.track_title;
+    if (station.empty())
+      station = name_from_host(s.media_uri.empty() ? s.track_uri : s.media_uri);
+    if (station.empty())
+      station = "Radio";
+    const std::string song = song_from_stream(s.track_stream);
+    // Song as title, station below; without song info the station alone
+    title = song.empty() || song == station ? station : song;
+    artist = song.empty() || song == station ? "Radio" : station;
+  } else {
+    title = s.track_title;
+    if (useless_text(title)) {
+      title = known_name(s.track_uri);
+      if (title.empty())
+        title = name_from_file(s.track_uri);
+    }
+    artist = useless_text(s.track_artist) ? "" : s.track_artist;
+  }
   if (title != s.title || artist != s.artist) {
     s.title = title;
     s.artist = artist;
     changed();
   }
+}
+
+inline void parse_media_info(const std::string &body) {
+  auto &s = state();
+  s.media_uri = unescape(element(body, "CurrentURI"));
+  const std::string metadata = unescape(element(body, "CurrentURIMetaData"));
+  s.media_title = unescape(element(metadata, "dc:title"));
+  s.media_broadcast = element(metadata, "upnp:class").find("audioBroadcast") != std::string::npos;
+  s.media_art = art_url(unescape(element(metadata, "upnp:albumArtURI")));
+  compose();
+}
+
+inline void parse_position(const std::string &body) {
+  auto &s = state();
+  const std::string metadata = unescape(element(body, "TrackMetaData"));
+  s.track_title = unescape(element(metadata, "dc:title"));
+  s.track_artist = unescape(element(metadata, "dc:creator"));
+  s.track_stream = unescape(element(metadata, "r:streamContent"));
+  s.track_uri = unescape(element(body, "TrackURI"));
+  s.track_art = art_url(unescape(element(metadata, "upnp:albumArtURI")));
+  s.position_s = parse_time(element(body, "RelTime"));
+  s.duration_s = std::max(0, parse_time(element(body, "TrackDuration")));
+  s.position_at = esphome::millis();
+  compose();
+}
+
+// Entry of the open source list that plays right now; -1 when none matches
+inline int current_source_index() {
+  const auto &s = state();
+  const std::string media = bare_address(s.media_uri);
+  const bool queue = starts_with(s.media_uri, "x-rincon-queue:");
+  for (size_t i = 0; i < s.favourites.size(); i++) {
+    const auto &entry = s.favourites[i];
+    if (!media.empty() && !entry.container && bare_address(entry.uri) == media)
+      return i;
+    // Playlists and albums play from the queue; only the name started here identifies them
+    if (queue && entry.container && entry.title == s.started_name)
+      return i;
+  }
+  return -1;
+}
+
+// Picture behind the title: the logo of the selected source while the list is open, otherwise the logo of the
+// playing station or the cover of the playing track; empty when there is none
+inline std::string logo_url() {
+  const auto &s = state();
+  if (!has_room() || !s.reachable)
+    return "";
+  if (s.list == LIST_FAVOURITES) {
+    if (!s.list_loaded || s.list_index >= (int) s.favourites.size())
+      return "";
+    return s.favourites[s.list_index].logo;
+  }
+  if (s.list != LIST_NONE || s.transport.empty() || s.transport == "NO_MEDIA_PRESENT")
+    return "";
+  std::string logo = known_logo(s.media_uri);
+  if (logo.empty())
+    logo = known_logo(s.track_uri);
+  if (logo.empty() && s.radio)
+    logo = s.media_art.empty() ? s.track_art : s.media_art;
+  if (logo.empty())
+    logo = s.track_art.empty() ? s.media_art : s.track_art;
+  return logo;
 }
 
 inline void handle_failure(const Request &request, int status) {
@@ -860,6 +1128,9 @@ inline void handle_response(int status, const std::string &body) {
     }
     case POSITION_INFO:
       parse_position(body);
+      break;
+    case MEDIA_INFO:
+      parse_media_info(body);
       break;
     case TRANSPORT_SETTINGS: {
       const std::string mode = element(body, "PlayMode");

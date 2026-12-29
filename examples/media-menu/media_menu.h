@@ -17,8 +17,20 @@ enum Screen : int {
   SCREEN_SONOS = 5,
   SCREEN_GAMES = 6,
   SCREEN_DRAW = 7,
-  SCREEN_OPTIONS = 8,
+  SCREEN_HOME = 8,
+  SCREEN_WORK = 9,
+  SCREEN_OPTIONS = 10,
 };
+
+// Area colours: icons in the main menu and key LEDs (hue for the LEDs, RGB for the displays)
+constexpr uint16_t HUE_MEDIA = 215;
+constexpr uint16_t HUE_HOME = 38;
+constexpr uint16_t HUE_GAMES = 270;
+constexpr uint16_t HUE_WORK = 140;
+constexpr uint32_t COLOR_MEDIA = 0x5AA9FF;
+constexpr uint32_t COLOR_HOME = 0xFFB020;
+constexpr uint32_t COLOR_GAMES = 0xB57BFF;
+constexpr uint32_t COLOR_WORK = 0x2ECC71;
 
 // Entries of the options list
 enum Option : int {
@@ -56,6 +68,15 @@ constexpr uint16_t KEY_PLAY_PAUSE = 0x00CD;
 constexpr uint16_t KEY_MUTE = 0x00E2;
 constexpr uint16_t KEY_VOLUME_UP = 0x00E9;
 constexpr uint16_t KEY_VOLUME_DOWN = 0x00EA;
+
+// Keyboard shortcuts of the Arbeit area (HID keyboard page 0x07), sent over Bluetooth like the media keys
+constexpr uint8_t MOD_CTRL = 0x01;
+constexpr uint8_t MOD_SHIFT = 0x02;
+constexpr uint8_t MOD_GUI = 0x08;  // Windows key
+constexpr uint8_t HID_K = 0x0E;
+constexpr uint8_t HID_L = 0x0F;
+constexpr uint8_t HID_M = 0x10;
+constexpr uint8_t HID_O = 0x12;
 
 // Ticker speed in pixels per second (LVGL default: 40)
 constexpr uint32_t SCROLL_SPEED = 25;

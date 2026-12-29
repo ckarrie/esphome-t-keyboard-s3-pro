@@ -1,9 +1,14 @@
-# Menu for the host module (no extension module): main menu -> media control (VLC, BT-Control, Sonos) or games (ABC, numbers, colours).
-# H1–H4 open the entry shown on their display, pressing the knob returns to the previous view.
+# Operating panel with the same concept for the host module alone (family: media, Home Assistant, games) and with
+# the extension module (office: everything of the host plus the five most important actions of the view on E1–E5).
 #
-#   Main menu:      H1 Media control, H2 Games, H4 Options
-#   Media control:  H1 VLC, H2 BT-Control, H3 Sonos
-#   VLC:            as examples/vlc-http: knob volume, H2/H3 previous/next, H4 play/pause (hold: stop),
+# Rules everywhere: H1–H4 open or trigger what their display shows; the knob changes the value of the view
+# (volume, brightness, list entry, timer); pressing the knob goes back, holding it returns to the main menu.
+# A grey line under a key means it also has a long press (the line fills while the key is held).
+# Each area has its colour (icons, key LEDs): media blue, Zuhause yellow-orange, games purple, Arbeit green.
+#
+#   Main menu:      H1 Medien, H2 Zuhause, H3 Spiele, H4 Arbeit (hold: options)
+#   Medien:         H1 VLC, H2 BT-Control, H3 Sonos
+#   VLC:            as examples/vlc-http: knob volume, H2/H3 previous/next, H4 pause/resume (hold: stop),
 #                   H1 opens the playlist; there the knob selects, H1 starts the entry, the knob press goes back
 #   BT-Control:     Bluetooth LE keyboard for media keys: H1 previous, H2 play/pause, H3 next, H4 mute,
 #                   knob volume. Pair "T-Keyboard" once in the PC's Bluetooth settings.
@@ -12,22 +17,39 @@
 #   Sonos:          local UPnP API of the speakers: knob (group) volume, H2/H3 previous/next, H4 play/pause,
 #                   H1 opens the sources: radio stations (on_boot) and the playable Sonos favourites
 #                   (H1 plays the selected one), holding H1 selects the room.
-#   Games:          H1 ABC (letters without repetition), H2 numbers (1-6, 1-10 or 1-100, like a die),
+#   Zuhause:        Home Assistant (entities in on_boot): H1 scenes (list: knob selects, H1 activates),
+#                   H2 light (press: on/off, knob: brightness, hold: choose the light), H3 switch (press: on/off,
+#                   hold: choose the switch), H4 "Alles aus" (scene or script ${home_all_off}).
+#   Arbeit:         H1 timer (press: start/pause, knob: duration, hold: reset), H2 clock and next appointment
+#                   (${work_calendar}), H3 Teams microphone (Ctrl+Shift+M over Bluetooth, PC paired as in
+#                   BT-Control), H4 time tracking (${work_time_tracking}).
+#   Spiele:         H1 ABC (letters without repetition), H2 numbers (1-6, 1-10 or 1-100, like a die),
 #                   H3 colours (six colours). In a game H1 draws (animated reveal), H2 shows the drawn values,
 #                   H3 changes the mode (ABC: without Q X Y, numbers: range), H4 starts a new round.
 #   Options:        the knob or H1 selects a setting in the list on H1, H2 shows its value, H3/H4 lower/raise it.
 #                   Actions (reset the Sonos room, restart) run with H4 pressed twice.
 #
 # Optional extension module (E1–E5, can be plugged in and out at any time); without it everything stays as above:
-#   Main menu:      E1 VLC, E2 BT-Control, E3 Sonos, E4 ABC, E5 numbers (shortcuts)
-#   Media control:  E1 VLC, E2 BT-Control, E3 Sonos with what is playing; a press opens the view
+#   Main menu:      E1/E2 the first two Zuhause favourites, E3 Sonos play/pause, E4 timer (start/pause),
+#                   E5 clock and next appointment (opens Arbeit)
+#   Medien:         E1 VLC, E2 BT-Control, E3 Sonos with what is playing; a press opens the view
 #   VLC:            E1 -10 s, E2 +10 s, E3 fullscreen, E4 next subtitle track (or off), E5 random order
 #   Sonos:          E1 shuffle, E2 repeat (off, all, one track), E3 mute, E4 -15 s, E5 +15 s
 #   BT-Control:     E1 rewind, E2 fast forward, E3 stop, E4 volume down, E5 volume up
+#   Zuhause:        E1–E5 the favourites (home::add(..., true)): scenes, lights and switches
+#   Arbeit:         E1 Teams camera (Ctrl+Shift+O), E2 raise hand (Ctrl+Shift+K), E3 lock the PC (Win+L),
+#                   E4 focus timer 25 min, E5 break timer 5 min
 #   Games:          E1–E5 show the five values drawn before the current one (E1 the latest)
+#
+# Home Assistant: add the device in the ESPHome integration and enable "Allow the device to perform Home Assistant
+# actions" in its options. Without Home Assistant everything else works; Zuhause then shows unknown states.
 
 substitutions:
   vlc_base_url: !secret vlc_base_url
+  # Home Assistant entities (the Zuhause entries are added in on_boot)
+  home_all_off: scene.alles_aus # scene or script for "Alles aus"
+  work_calendar: calendar.arbeit # attribute "message": next appointment
+  work_time_tracking: input_boolean.zeiterfassung
 
 esphome:
   name: t-keyboard-media
@@ -39,20 +61,40 @@ esphome:
     - sonos.h
     - games.h
     - extension.h
+    - home.h
   on_boot:
     priority: -100
     then:
       - script.execute: bt_status
       # Radio stations for Sonos (H1 in the Sonos view), listed before the playable Sonos favourites.
-      # Plain MP3/AAC stream addresses; http:// works best.
+      # Name, plain MP3/AAC stream address (http:// works best) and optionally a PNG/JPEG logo (here from TuneIn),
+      # which shows behind the title while the station is selected or playing.
       - lambda: |-
-          sonos::add_station("Deutschlandfunk", "http://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3");
-          sonos::add_station("SWR3", "http://liveradio.swr.de/sw282p3/swr3/play.mp3");
-          sonos::add_station("1LIVE", "http://wdr-1live-live.icecast.wdr.de/wdr/1live/live/mp3/128/stream.mp3");
-          sonos::add_station("hr3", "http://dispatcher.rndfnk.com/hr/hr3/live/mp3/high");
-          sonos::add_station("HIT RADIO FFH", "http://mp3.ffh.de/radioffh/hqlivestream.mp3");
-          sonos::add_station("sunshine live", "http://stream.sunshine-live.de/live/mp3-128");
-          sonos::add_station("Radio TEDDY", "http://streamtdy.ir-media-tec.com/live/mp3-128/web/play.mp3");
+          sonos::add_station("Deutschlandfunk", "http://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3",
+                             "http://cdn-profiles.tunein.com/s42828/images/logoq.png");
+          sonos::add_station("SWR3", "http://liveradio.swr.de/sw282p3/swr3/play.mp3",
+                             "http://cdn-profiles.tunein.com/s24896/images/logoq.png");
+          sonos::add_station("1LIVE", "http://wdr-1live-live.icecast.wdr.de/wdr/1live/live/mp3/128/stream.mp3",
+                             "http://cdn-profiles.tunein.com/s25260/images/logoq.jpg");
+          sonos::add_station("hr3", "http://dispatcher.rndfnk.com/hr/hr3/live/mp3/high",
+                             "http://cdn-profiles.tunein.com/s57109/images/logoq.png");
+          sonos::add_station("HIT RADIO FFH", "http://mp3.ffh.de/radioffh/hqlivestream.mp3",
+                             "http://cdn-profiles.tunein.com/s17490/images/logoq.png");
+          sonos::add_station("sunshine live", "http://stream.sunshine-live.de/live/mp3-128",
+                             "http://cdn-profiles.tunein.com/s10637/images/logoq.png");
+          sonos::add_station("Radio TEDDY", "http://streamtdy.ir-media-tec.com/live/mp3-128/web/play.mp3",
+                             "http://cdn-radiotime-logos.tunein.com/s80044q.png");
+      # Zuhause: Home Assistant scenes (also scripts), lights and switches. true = favourite on the extension
+      # module (E1–E5 in Zuhause, the first two also in the main menu).
+      - lambda: |-
+          home::add(home::SCENE, "scene.abend", "Abend", true);
+          home::add(home::SCENE, "scene.kino", "Kino");
+          home::add(home::SCENE, "scene.hell", "Hell");
+          home::add(home::LIGHT, "light.wohnzimmer", "Wohnzimmer", true);
+          home::add(home::LIGHT, "light.esstisch", "Esstisch", true);
+          home::add(home::LIGHT, "light.kueche", "Küche");
+          home::add(home::SWITCH, "switch.lichterkette", "Lichterkette", true);
+          home::add(home::SWITCH, "switch.ventilator", "Ventilator");
 
 esp32:
   variant: esp32s3
@@ -62,6 +104,9 @@ esp32:
     sdkconfig_options:
       # GATT client for reading the name of the connected host (bt_devices.h)
       CONFIG_BT_GATTC_ENABLE: y
+      # ESPHome sizes the socket pool from its own components only; the Sonos SSDP search, the HTTP clients and
+      # the logo download need more, otherwise the API server finds no free socket at boot and stays off
+      CONFIG_LWIP_MAX_SOCKETS: "24"
 
 psram:
   mode: octal
@@ -69,14 +114,40 @@ psram:
 
 external_components:
   - source: github://ckarrie/esphome-t-keyboard-s3-pro
-    components: [tkeyboard_s3_pro]
+    components: [tkeyboard_s3_pro, esp32_ble_server]
 
 logger:
   hardware_uart: USB_SERIAL_JTAG
 
+# Home Assistant: scenes, lights and switches (Zuhause), calendar and time tracking (Arbeit)
+api:
+  encryption:
+    key: !secret api_encryption_key
+  # Keep running without Home Assistant
+  reboot_timeout: 0s
+
 ota:
   - platform: esphome
     password: !secret ota_password
+
+# WireGuard tunnel to the server in Winden: HA Winden reaches the keyboard at 10.200.200.9 from any network, and
+# the keyboard reaches HA Stenkulla at 10.200.200.5. Only the tunnel network goes through it.
+wireguard:
+  address: 10.200.200.9
+  netmask: 255.255.255.0
+  private_key: !secret wireguard_private_key
+  peer_endpoint: 65.108.178.148
+  peer_port: 51820
+  peer_public_key: b906r2iOll0LTPgR0lbrj9qJCE4MghixJqIP+4zXI2U=
+  peer_allowed_ips:
+    - 10.200.200.0/24
+  # Keeps the NAT mapping open, so the server (and HA Winden behind it) can reach the keyboard
+  peer_persistent_keepalive: 25s
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/Berlin
 
 wifi:
   ssid: !secret wifi_ssid
@@ -90,7 +161,7 @@ http_request:
   timeout: 1s
   follow_redirects: false
 
-# BT-Control: HID over GATT with a single Consumer Control report (media keys only).
+# BT-Control: HID over GATT with a Consumer Control report (media keys) and a keyboard report (Arbeit shortcuts).
 # Just Works pairing with bonding, so the PC reconnects on its own.
 esp32_ble:
   name: T-Keyboard
@@ -136,6 +207,30 @@ esp32_ble_server:
             0x95, 0x01,       #   Report Count (1)
             0x81, 0x00,       #   Input (Data, Array, Absolute)
             0xC0,             # End Collection
+            # Keyboard for the shortcuts of the Arbeit area: modifiers, reserved byte, six keys
+            0x05, 0x01,       # Usage Page (Generic Desktop)
+            0x09, 0x06,       # Usage (Keyboard)
+            0xA1, 0x01,       # Collection (Application)
+            0x85, 0x02,       #   Report ID (2)
+            0x05, 0x07,       #   Usage Page (Keyboard)
+            0x19, 0xE0,       #   Usage Minimum (Left Control)
+            0x29, 0xE7,       #   Usage Maximum (Right GUI)
+            0x15, 0x00,       #   Logical Minimum (0)
+            0x25, 0x01,       #   Logical Maximum (1)
+            0x75, 0x01,       #   Report Size (1)
+            0x95, 0x08,       #   Report Count (8)
+            0x81, 0x02,       #   Input (Data, Variable, Absolute)
+            0x75, 0x08,       #   Report Size (8)
+            0x95, 0x01,       #   Report Count (1)
+            0x81, 0x01,       #   Input (Constant)
+            0x75, 0x08,       #   Report Size (8)
+            0x95, 0x06,       #   Report Count (6)
+            0x15, 0x00,       #   Logical Minimum (0)
+            0x25, 0x65,       #   Logical Maximum (101)
+            0x19, 0x00,       #   Usage Minimum (0)
+            0x29, 0x65,       #   Usage Maximum (101)
+            0x81, 0x00,       #   Input (Data, Array, Absolute)
+            0xC0,             # End Collection
           ]
         - uuid: 0x2A4C # HID Control Point (suspend/exit suspend, ignored)
           write_no_response: true
@@ -151,6 +246,16 @@ esp32_ble_server:
             - uuid: 0x2908 # Report Reference: report ID 1, input
               write: false
               value: [0x01, 0x01]
+        - id: hid_keyboard
+          uuid: 0x2A4D # Report: modifiers, reserved, six key codes; all 0 = released
+          read: true
+          notify: true
+          read_encrypt: true
+          value: [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+          descriptors:
+            - uuid: 0x2908 # Report Reference: report ID 2, input
+              write: false
+              value: [0x02, 0x01]
 
 i2c:
   sda: GPIO42
@@ -274,6 +379,13 @@ light:
           sonos::close_list();
 
 globals:
+  # Sonos logo behind the title: the address sonos_render wants and the one the image holds
+  - id: sonos_logo_wanted
+    type: std::string
+  - id: sonos_logo_requested
+    type: std::string
+  - id: sonos_logo_loaded
+    type: std::string
   - id: current_screen
     type: int
     initial_value: media_menu::SCREEN_MAIN
@@ -361,6 +473,12 @@ globals:
   - id: vlc_fullscreen
     type: bool
     initial_value: 'false'
+  # Arbeit: time tracking in Home Assistant (-1 unknown, 0 off, 1 on) and the next appointment
+  - id: work_tracking
+    type: int
+    initial_value: '-1'
+  - id: work_next_text
+    type: std::string
   # The media control view only asks VLC while it answers, since an unreachable VLC blocks for the HTTP timeout
   - id: vlc_reachable
     type: bool
@@ -386,6 +504,28 @@ display:
       - {device: ext, index: 3, x: 0, y: 768}
       - {device: ext, index: 4, x: 0, y: 896}
       - {device: ext, index: 5, x: 0, y: 1024}
+
+# Sonos: station logo or cover behind the title, downloaded when the selected or playing source changes
+image:
+  - platform: online_image
+    id: sonos_logo
+    url: http://127.0.0.1/logo.png
+    format: AUTO
+    type: RGB565
+    transparency: alpha_channel
+    resize: 128x128
+    buffer_size: 16384
+    on_download_finished:
+      - lvgl.image.update:
+          id: sonos_logo_image
+          src: sonos_logo
+      - lambda: |-
+          id(sonos_logo_loaded) = id(sonos_logo_requested);
+          lv_obj_set_hidden(id(sonos_logo_image), id(sonos_logo_loaded) != id(sonos_logo_wanted));
+    on_error:
+      - lambda: |-
+          id(sonos_logo_loaded).clear();
+          lv_obj_set_hidden(id(sonos_logo_image), true);
 
 # Montserrat like the built-in LVGL fonts, but with Latin glyphs (umlauts, accents) for titles and playlist entries.
 # Icons come from Material Design Icons in their final size; scaled labels would be transformed in software.
@@ -422,6 +562,12 @@ font:
     size: 56
     bpp: 4
     glyphs: "0123456789"
+  # Timer and clock (Arbeit)
+  - file: "gfonts://Montserrat@700"
+    id: time_36
+    size: 36
+    bpp: 4
+    glyphs: "0123456789:"
   - file: &mdi_font
       type: web
       url: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf
@@ -432,13 +578,19 @@ font:
     # format-letter-case, numeric, palette, cog, minus, plus, restart, play,
     # extension: rewind-10, fast-forward-10, rewind-15, fast-forward-15, rewind, fast-forward, stop, fullscreen,
     # subtitles, shuffle, shuffle-disabled, repeat, repeat-off, repeat-once, volume-off, volume-high, volume-minus,
-    # volume-plus
+    # volume-plus,
+    # areas: home, briefcase, creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off, power,
+    # microphone-off, video-off, hand-back-right, monitor-lock, target, coffee, briefcase-clock, pause,
+    # timer-outline, calendar-clock
     glyphs: ["\U000F075A", "\U000F057C", "\U000F00AF", "\U000F00B1", "\U000F01B4", "\U000F04C3", "\U000F0297",
              "\U000F100D", "\U000F099B", "\U000F0B34", "\U000F03A0", "\U000F03D8", "\U000F0493", "\U000F0374",
              "\U000F0415", "\U000F0709", "\U000F040A",
              "\U000F0D2A", "\U000F0D71", "\U000F1946", "\U000F193A", "\U000F045F", "\U000F0211", "\U000F04DB",
              "\U000F0293", "\U000F0A16", "\U000F049D", "\U000F049E", "\U000F0456", "\U000F0457", "\U000F0458",
-             "\U000F0581", "\U000F057E", "\U000F075E", "\U000F075D"]
+             "\U000F0581", "\U000F057E", "\U000F075E", "\U000F075D",
+             "\U000F02DC", "\U000F00D6", "\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6",
+             "\U000F0425", "\U000F036D", "\U000F0568", "\U000F0E47", "\U000F0DDB", "\U000F04FE", "\U000F0176",
+             "\U000F10D0", "\U000F03E4", "\U000F051B", "\U000F00F0"]
   - file: *mdi_font
     id: mdi_96
     size: 96
@@ -805,6 +957,7 @@ lvgl:
           bg_opa: COVER
           scrollbar_mode: "OFF"
   pages:
+    # Areas in their colour (media_menu.h); holding H4 opens the options
     - id: page_main
       bg_color: 0x000000
       widgets:
@@ -819,7 +972,7 @@ lvgl:
                   align: top_mid
                   y: 14
                   text_font: mdi_64
-                  text_color: 0x4FD1C5
+                  text_color: 0x5AA9FF
                   text: "\U000F075A" # mdi:music
               - label:
                   align: bottom_mid
@@ -831,6 +984,26 @@ lvgl:
         - obj:
             x: 0
             y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xFFB020
+                  text: "\U000F02DC" # mdi:home
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Zuhause"
+        - obj:
+            x: 0
+            y: 256
             width: 128
             height: 128
             styles: tile
@@ -859,15 +1032,26 @@ lvgl:
                   align: top_mid
                   y: 14
                   text_font: mdi_64
-                  text_color: 0xABC4D2
-                  text: "\U000F0493" # mdi:cog
+                  text_color: 0x2ECC71
+                  text: "\U000F00D6" # mdi:briefcase
               - label:
                   align: bottom_mid
                   y: -8
                   width: 124
                   text_font: text_22
                   text_align: center
-                  text: "Optionen"
+                  text: "Arbeit"
+              # Grey line: this key also supports a long press (fills white while held, see key_hold)
+              - obj:
+                  id: main_hold_hint
+                  x: 0
+                  y: 125
+                  width: 128
+                  height: 3
+                  styles: tile
+                  bg_color: 0x4A5A64
+                  bg_opa: COVER
+                  hidden: false
     - id: page_media
       bg_color: 0x000000
       widgets:
@@ -1329,8 +1513,16 @@ lvgl:
             height: 128
             styles: tile
             widgets:
+              # Logo of the selected or playing station (cover of the track), dimmed behind the texts
+              - image:
+                  id: sonos_logo_image
+                  src: sonos_logo
+                  align: center
+                  opa: 40%
+                  hidden: true
               # Room on top, artist at the bottom (both wrap), the title takes the space in between
               - obj:
+                  id: sonos_info
                   x: 0
                   y: 0
                   width: 128
@@ -1402,7 +1594,6 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  bg_opa: COVER
                   hidden: true
                   widgets:
                   - label:
@@ -1677,6 +1868,478 @@ lvgl:
                   text: "Neu"
 
     # Options: H1 settings list, H2 value of the selected setting, H3/H4 lower/raise or run it
+    # Zuhause: Home Assistant scenes, lights and switches (home.h), drawn by the script home_render
+    - id: page_home
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_top: 6
+                  pad_bottom: 8
+                  pad_left: 4
+                  pad_right: 4
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 2
+                  widgets:
+                  - label:
+                      id: home_scene_header
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0xFFB020
+                      text_align: center
+                      text: "Szenen"
+                  - label:
+                      id: home_scene_icon
+                      width: 120
+                      long_mode: wrap
+                      text_font: mdi_64
+                      text_color: 0xFFB020
+                      text_align: center
+                      text: "\U000F0674"
+                  - label:
+                      id: home_scene_name
+                      width: 124
+                      long_mode: dot
+                      text_font: text_22
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: ""
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_top: 6
+                  pad_bottom: 8
+                  pad_left: 4
+                  pad_right: 4
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 2
+                  widgets:
+                  - label:
+                      id: home_light_name
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0xFFB020
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: home_light_icon
+                      width: 120
+                      long_mode: wrap
+                      text_font: mdi_64
+                      text_color: 0xFFB020
+                      text_align: center
+                      text: "\U000F0336"
+                  - label:
+                      id: home_light_state
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_22
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: ""
+              # Grey line: this key also supports a long press (fills white while held, see key_hold)
+              - obj:
+                  id: home_light_hint
+                  x: 0
+                  y: 125
+                  width: 128
+                  height: 3
+                  styles: tile
+                  bg_color: 0x4A5A64
+                  bg_opa: COVER
+                  hidden: true
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_top: 6
+                  pad_bottom: 8
+                  pad_left: 4
+                  pad_right: 4
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 2
+                  widgets:
+                  - label:
+                      id: home_switch_name
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0xFFB020
+                      text_align: center
+                      text: ""
+                  - label:
+                      id: home_switch_icon
+                      width: 120
+                      long_mode: wrap
+                      text_font: mdi_64
+                      text_color: 0xFFB020
+                      text_align: center
+                      text: "\U000F06A5"
+                  - label:
+                      id: home_switch_state
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_22
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: ""
+              # Grey line: this key also supports a long press (fills white while held, see key_hold)
+              - obj:
+                  id: home_switch_hint
+                  x: 0
+                  y: 125
+                  width: 128
+                  height: 3
+                  styles: tile
+                  bg_color: 0x4A5A64
+                  bg_opa: COVER
+                  hidden: true
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xFF806D
+                  text: "\U000F0425" # mdi:power
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Alles aus"
+        # Scenes, lights or switches to choose from, drawn over the key that opened the list
+        - obj:
+            id: home_list
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            bg_opa: COVER
+            hidden: true
+            widgets:
+            - label:
+                id: home_row_0
+                x: 2
+                y: 4
+                width: 124
+                height: 22
+                pad_left: 4
+                pad_right: 4
+                pad_top: 2
+                radius: 4
+                long_mode: dot
+                text_font: text_14
+                text: ""
+            - label:
+                id: home_row_1
+                x: 2
+                y: 28
+                width: 124
+                height: 22
+                pad_left: 4
+                pad_right: 4
+                pad_top: 2
+                radius: 4
+                long_mode: dot
+                text_font: text_14
+                text: ""
+            - label:
+                id: home_row_2
+                x: 2
+                y: 52
+                width: 124
+                height: 22
+                pad_left: 4
+                pad_right: 4
+                pad_top: 2
+                radius: 4
+                long_mode: dot
+                text_font: text_14
+                text: ""
+            - label:
+                id: home_row_3
+                x: 2
+                y: 76
+                width: 124
+                height: 22
+                pad_left: 4
+                pad_right: 4
+                pad_top: 2
+                radius: 4
+                long_mode: dot
+                text_font: text_14
+                text: ""
+            - label:
+                id: home_row_4
+                x: 2
+                y: 100
+                width: 124
+                height: 22
+                pad_left: 4
+                pad_right: 4
+                pad_top: 2
+                radius: 4
+                long_mode: dot
+                text_font: text_14
+                text: ""
+    # Arbeit: timer, clock with the next appointment, Teams microphone, time tracking (script work_render)
+    - id: page_work
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_top: 6
+                  pad_bottom: 8
+                  pad_left: 4
+                  pad_right: 4
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 2
+                  widgets:
+                  - label:
+                      id: work_timer_label
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: "Timer"
+                  - label:
+                      id: work_timer_time
+                      width: 120
+                      long_mode: wrap
+                      text_font: time_36
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: "25:00"
+                  - label:
+                      id: work_timer_state
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0xABC4D2
+                      text_align: center
+                      text: "Start"
+              # Grey line: this key also supports a long press (fills white while held, see key_hold)
+              - obj:
+                  id: work_timer_hint
+                  x: 0
+                  y: 125
+                  width: 128
+                  height: 3
+                  styles: tile
+                  bg_color: 0x4A5A64
+                  bg_opa: COVER
+                  hidden: true
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_top: 6
+                  pad_bottom: 8
+                  pad_left: 4
+                  pad_right: 4
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 2
+                  widgets:
+                  - label:
+                      id: work_clock
+                      width: 120
+                      long_mode: wrap
+                      text_font: time_36
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: "--:--"
+                  - label:
+                      id: work_appointment
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0xABC4D2
+                      text_align: center
+                      text: ""
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_top: 6
+                  pad_bottom: 8
+                  pad_left: 4
+                  pad_right: 4
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 2
+                  widgets:
+                  - label:
+                      id: work_mic_header
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: "Teams"
+                  - label:
+                      id: work_mic_icon
+                      width: 120
+                      long_mode: wrap
+                      text_font: mdi_64
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: "\U000F036D"
+                  - label:
+                      id: work_mic_state
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_22
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: "Stumm"
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - obj:
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  pad_top: 6
+                  pad_bottom: 8
+                  pad_left: 4
+                  pad_right: 4
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: center
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: 2
+                  widgets:
+                  - label:
+                      id: work_tracking_header
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_14
+                      text_color: 0x2ECC71
+                      text_align: center
+                      text: "Zeiterfassung"
+                  - label:
+                      id: work_tracking_icon
+                      width: 120
+                      long_mode: wrap
+                      text_font: mdi_64
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: "\U000F10D0"
+                  - label:
+                      id: work_tracking_state
+                      width: 120
+                      long_mode: wrap
+                      text_font: text_22
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: "?"
     - id: page_options
       bg_color: 0x000000
       widgets:
@@ -1971,10 +2634,12 @@ interval:
       - if:
           condition:
             and:
+              # With the extension module the media control view and the main menu (E3) show the Sonos state
               - lambda: |-
                   const int screen = id(current_screen);
                   return screen == media_menu::SCREEN_SONOS ||
-                         (screen == media_menu::SCREEN_MEDIA && sonos::state().reachable &&
+                         ((screen == media_menu::SCREEN_MEDIA || screen == media_menu::SCREEN_MAIN) &&
+                          sonos::has_room() && sonos::state().reachable &&
                           id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT));
               - wifi.connected:
           then:
@@ -1999,6 +2664,28 @@ interval:
   - interval: 200ms
     then:
       - script.execute: ext_render
+  # Zuhause: draws Home Assistant state changes
+  - interval: 100ms
+    then:
+      - script.execute: home_render
+  # Arbeit: timer and clock
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: 'return home::check_done();'
+          then:
+            - logger.log: "Timer done"
+            # Shows the timer and its red LED, also when the display was off
+            - if:
+                condition:
+                  light.is_off: backlight
+                then:
+                  - light.turn_on: backlight
+                else:
+                  - script.execute: display_activity
+            - script.execute: refresh_leds
+      - script.execute: work_render
 
 script:
   # Menu navigation; the screen number is also the LVGL page index.
@@ -2010,6 +2697,7 @@ script:
       - script.stop: draw_reveal
       - lambda: |-
           sonos::close_list();
+          home::close_list();
           games::state().revealing = false;
           id(current_screen) = target;
           id(nav_flash_count) = {};
@@ -2036,6 +2724,8 @@ script:
           }
           if (target == media_menu::SCREEN_DRAW)
             id(draw_render).execute();
+          if (target == media_menu::SCREEN_WORK)
+            id(work_render).execute();
           id(option_armed) = false;
           id(led_test_active) = false;
           if (target == media_menu::SCREEN_OPTIONS)
@@ -2078,14 +2768,52 @@ script:
                 if (key >= 6) {
                   const int slot = key - 6;  // E1 = 0
                   switch (screen) {
-                    case SCREEN_MAIN:
-                      if (slot < 3) {
-                        static const int TARGETS[] = {SCREEN_VLC, SCREEN_BT, SCREEN_SONOS};
-                        id(show_screen).execute(TARGETS[slot]);
+                    case SCREEN_MAIN: {
+                      // Favourites: E1/E2 Zuhause, E3 Sonos, E4 timer, E5 Arbeit
+                      const auto favourites = home::favourites();
+                      id(navigation_feedback).execute(key);
+                      if (slot < 2) {
+                        if (slot < int(favourites.size()))
+                          id(ha_call).execute(home::action_for(favourites[slot]),
+                                              home::state().entries[favourites[slot]].entity);
+                      } else if (slot == 2) {
+                        if (sonos::has_room()) {
+                          sonos::toggle_play();
+                          sonos::request_status(true);
+                        }
+                      } else if (slot == 3) {
+                        if (home::timer().done)
+                          home::reset_timer();
+                        else
+                          home::toggle_timer();
+                        id(work_render).execute();
+                        id(refresh_leds).execute();
                       } else {
-                        games::select(slot == 3 ? games::GAME_ABC : games::GAME_NUMBERS);
-                        id(show_screen).execute(SCREEN_DRAW);
+                        id(show_screen).execute(SCREEN_WORK);
                       }
+                      break;
+                    }
+                    case SCREEN_HOME: {
+                      const auto favourites = home::favourites();
+                      if (slot < int(favourites.size())) {
+                        id(navigation_feedback).execute(key);
+                        home::close_list();
+                        id(ha_call).execute(home::action_for(favourites[slot]),
+                                            home::state().entries[favourites[slot]].entity);
+                      }
+                      break;
+                    }
+                    case SCREEN_WORK:
+                      id(navigation_feedback).execute(key);
+                      if (slot == 0)
+                        id(bt_shortcut).execute(MOD_CTRL | MOD_SHIFT, HID_O);
+                      else if (slot == 1)
+                        id(bt_shortcut).execute(MOD_CTRL | MOD_SHIFT, HID_K);
+                      else if (slot == 2)
+                        id(bt_shortcut).execute(MOD_GUI, HID_L);
+                      else
+                        home::start(slot == 3 ? 25 : 5, slot == 3 ? "Fokus" : "Pause");
+                      id(work_render).execute();
                       break;
                     case SCREEN_MEDIA:
                       if (slot < 3) {
@@ -2135,6 +2863,8 @@ script:
                     id(picker_close).execute();
                   else if (screen == SCREEN_SONOS && sonos::state().list != sonos::LIST_NONE)
                     sonos::close_list();
+                  else if (screen == SCREEN_HOME && home::state().list != home::LIST_NONE)
+                    home::close_list();
                   else if (screen == SCREEN_OPTIONS && id(led_test_active)) {
                     id(led_test_active) = false;
                     id(options_render).execute();
@@ -2143,20 +2873,69 @@ script:
                     id(show_screen).execute(SCREEN_MEDIA);
                   else if (screen == SCREEN_BT_DEVICES)
                     id(show_screen).execute(SCREEN_BT);
-                  else if (screen == SCREEN_MEDIA || screen == SCREEN_GAMES || screen == SCREEN_OPTIONS)
+                  else if (screen == SCREEN_MEDIA || screen == SCREEN_GAMES || screen == SCREEN_OPTIONS ||
+                           screen == SCREEN_HOME || screen == SCREEN_WORK)
                     id(show_screen).execute(SCREEN_MAIN);
                   else if (screen == SCREEN_DRAW)
                     id(show_screen).execute(SCREEN_GAMES);
                   return;
                 }
                 switch (screen) {
-                  case SCREEN_MAIN:
-                    if (key == 1)
-                      id(show_screen).execute(SCREEN_MEDIA);
-                    else if (key == 2)
-                      id(show_screen).execute(SCREEN_GAMES);
-                    else if (key == 4)
-                      id(show_screen).execute(SCREEN_OPTIONS);
+                  case SCREEN_MAIN: {
+                    // Holding H4 opens the options (key_hold)
+                    static const int TARGETS[] = {SCREEN_MEDIA, SCREEN_HOME, SCREEN_GAMES, SCREEN_WORK};
+                    id(show_screen).execute(TARGETS[key - 1]);
+                    break;
+                  }
+                  case SCREEN_HOME: {
+                    using namespace home;
+                    auto &s = home::state();
+                    if (s.list != LIST_NONE) {
+                      // The key that opened the list takes the selected entry, the others close it
+                      const int list_key = s.list == LIST_SCENES ? 1 : s.list == LIST_LIGHTS ? 2 : 3;
+                      const int entry = list_selection();
+                      const List list = s.list;
+                      close_list();
+                      if (key != list_key || entry < 0)
+                        break;
+                      if (list == LIST_SCENES)
+                        id(ha_call).execute(action_for(entry), s.entries[entry].entity);
+                      else if (list == LIST_LIGHTS)
+                        s.light = entry;
+                      else
+                        s.socket = entry;
+                      changed();
+                    } else if (key == 1) {
+                      if (!of_kind(SCENE).empty())
+                        open_list(LIST_SCENES);
+                    } else if (key == 2 || key == 3) {
+                      const int entry = key == 2 ? s.light : s.socket;
+                      if (entry >= 0) {
+                        id(navigation_feedback).execute(key);
+                        id(ha_call).execute(action_for(entry), s.entries[entry].entity);
+                      }
+                    } else if (key == 4) {
+                      id(navigation_feedback).execute(key);
+                      id(ha_call).execute("homeassistant.turn_on", "${home_all_off}");
+                    }
+                    break;
+                  }
+                  case SCREEN_WORK:
+                    if (key == 1) {
+                      if (home::timer().done)
+                        home::reset_timer();
+                      else
+                        home::toggle_timer();
+                      id(work_render).execute();
+                    } else if (key == 3) {
+                      id(navigation_feedback).execute(key);
+                      id(bt_shortcut).execute(MOD_CTRL | MOD_SHIFT, HID_M);
+                    } else if (key == 4) {
+                      id(navigation_feedback).execute(key);
+                      id(work_tracking) = id(work_tracking) == 1 ? 0 : 1;
+                      id(ha_call).execute("homeassistant.toggle", "${work_time_tracking}");
+                      id(work_render).execute();
+                    }
                     break;
                   case SCREEN_OPTIONS:
                     if (id(led_test_active)) {
@@ -2325,6 +3104,17 @@ script:
                     break;
                   case SCREEN_BT:
                     id(bt_send).execute(delta > 0 ? KEY_VOLUME_UP : KEY_VOLUME_DOWN);
+                    break;
+                  case SCREEN_HOME:
+                    if (home::state().list != home::LIST_NONE) {
+                      home::move_list(delta);
+                    } else if (home::change_level(10 * delta) >= 0) {
+                      id(home_level_send).execute();
+                    }
+                    break;
+                  case SCREEN_WORK:
+                    home::change_timer(delta);
+                    id(work_render).execute();
                     break;
                   case SCREEN_OPTIONS:
                     if (id(led_test_active))
@@ -2550,8 +3340,9 @@ script:
             lambda: 'return id(current_screen) == media_menu::SCREEN_BT_DEVICES;'
           then:
             - script.execute: bt_devices_render
-  # Holding H1 opens the host selection in BT-Control and the room selection in Sonos, holding H4 stops VLC;
-  # a short press keeps its normal function.
+  # Long presses (keys with a grey line): main menu H4 options, VLC H4 stop, BT-Control H1 host selection,
+  # Sonos H1 room selection, Zuhause H2/H3 choose the light/switch, Arbeit H1 reset the timer.
+  # A short press keeps its normal function.
   - id: key_hold
     mode: restart
     parameters:
@@ -2568,14 +3359,214 @@ script:
       - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
       - script.execute: display_activity
       - lambda: |-
-          if (key == 4) {
-            id(vlc_command).execute("pl_stop");
-          } else if (id(current_screen) == media_menu::SCREEN_BT) {
-            id(show_screen).execute(media_menu::SCREEN_BT_DEVICES);
-          } else {
-            sonos::open_rooms();
-            id(sonos_list_timeout).execute();
+          using namespace media_menu;
+          switch (id(current_screen)) {
+            case SCREEN_MAIN:
+              id(show_screen).execute(SCREEN_OPTIONS);
+              break;
+            case SCREEN_VLC:
+              id(vlc_command).execute("pl_stop");
+              break;
+            case SCREEN_BT:
+              id(show_screen).execute(SCREEN_BT_DEVICES);
+              break;
+            case SCREEN_SONOS:
+              sonos::open_rooms();
+              id(sonos_list_timeout).execute();
+              break;
+            case SCREEN_HOME:
+              home::open_list(key == 2 ? home::LIST_LIGHTS : home::LIST_SWITCHES);
+              break;
+            case SCREEN_WORK:
+              home::reset_timer();
+              id(work_render).execute();
+              id(refresh_leds).execute();
+              break;
           }
+  # Holding the knob returns to the main menu from everywhere; a short press goes back (key_press 5)
+  - id: knob_hold
+    mode: restart
+    then:
+      - delay: 600ms
+      - script.execute: display_activity
+      - script.execute: knob_feedback
+      - script.execute:
+          id: show_screen
+          target: !lambda 'return media_menu::SCREEN_MAIN;'
+  # Zuhause: draws the keys and the open list when home.h reports a change
+  - id: home_render
+    then:
+      - lambda: |-
+          using namespace home;
+          const auto &s = state();
+          static uint32_t rendered = UINT32_MAX;
+          if (s.changes == rendered)
+            return;
+          rendered = s.changes;
+          auto set_text = [](lv_obj_t *label, const std::string &text) {
+            if (text != lv_label_get_text(label))
+              lv_label_set_text(label, text.c_str());
+          };
+          auto set_color = [](lv_obj_t *label, uint32_t rgb) {
+            lv_obj_set_style_text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
+          };
+          constexpr uint32_t HOME = media_menu::COLOR_HOME, GREY = 0x50606A;
+          set_text(id(home_scene_name), s.last_scene >= 0 ? s.entries[s.last_scene].name : "Auswählen");
+          media_menu::set_row_scrolling(id(home_scene_name), true);
+          struct Key {
+            int entry;
+            Kind kind;
+            lv_obj_t *name, *icon, *text, *hint;
+            const char *on_icon, *off_icon;
+          };
+          const Key keys[] = {
+              {s.light, LIGHT, id(home_light_name), id(home_light_icon), id(home_light_state), id(home_light_hint),
+               "\U000F06E8", "\U000F0336"},
+              {s.socket, SWITCH, id(home_switch_name), id(home_switch_icon), id(home_switch_state),
+               id(home_switch_hint), "\U000F06A5", "\U000F06A6"},
+          };
+          for (const auto &key : keys) {
+            lv_obj_set_hidden(key.hint, of_kind(key.kind).size() < 2);
+            if (key.entry < 0) {
+              set_text(key.name, key.kind == LIGHT ? "Licht" : "Schalter");
+              set_text(key.icon, key.off_icon);
+              set_color(key.icon, GREY);
+              set_text(key.text, "–");
+              continue;
+            }
+            const Entry &entry = s.entries[key.entry];
+            set_text(key.name, entry.name);
+            set_text(key.icon, entry.on == 1 ? key.on_icon : key.off_icon);
+            set_color(key.icon, entry.on == 1 ? HOME : entry.on == 0 ? 0xFFFFFF : GREY);
+            std::string text = entry.on == 1 ? "an" : entry.on == 0 ? "aus" : "?";
+            if (entry.on == 1 && entry.kind == LIGHT && entry.level > 0)
+              text = std::to_string(entry.level) + " %";
+            set_text(key.text, text);
+          }
+          lv_obj_set_hidden(id(home_list), s.list == LIST_NONE);
+          if (s.list != LIST_NONE) {
+            const int key = s.list == LIST_SCENES ? 0 : s.list == LIST_LIGHTS ? 1 : 2;
+            lv_obj_set_y(id(home_list), key * 128);
+            const int current = key == 0 ? s.last_scene : key == 1 ? s.light : s.socket;
+            const auto entries = list_entries();
+            lv_obj_t *rows[] = {id(home_row_0), id(home_row_1), id(home_row_2), id(home_row_3), id(home_row_4)};
+            const int first = s.list_index / 5 * 5;
+            for (int i = 0; i < 5; i++) {
+              const int index = first + i;
+              const bool selected = index == s.list_index;
+              std::string text;
+              uint32_t color = 0xFFFFFF;
+              if (index < int(entries.size())) {
+                text = s.entries[entries[index]].name;
+                if (entries[index] == current)
+                  color = HOME;
+              }
+              if (selected)
+                color = 0x000000;
+              media_menu::set_row_scrolling(rows[i], selected);
+              set_text(rows[i], text);
+              lv_obj_set_style_text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
+              lv_obj_set_style_bg_color(rows[i], lv_color_hex(HOME), LV_PART_MAIN);
+              lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+            }
+          }
+          const int screen = id(current_screen);
+          if (screen == media_menu::SCREEN_HOME || screen == media_menu::SCREEN_MAIN)
+            id(refresh_leds).execute();
+  # Arbeit: timer, clock with the next appointment, microphone and time tracking
+  - id: work_render
+    then:
+      - lambda: |-
+          if (id(current_screen) != media_menu::SCREEN_WORK)
+            return;
+          auto set_text = [](lv_obj_t *label, const std::string &text) {
+            if (text != lv_label_get_text(label))
+              lv_label_set_text(label, text.c_str());
+          };
+          auto set_color = [](lv_obj_t *label, uint32_t rgb) {
+            lv_obj_set_style_text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
+          };
+          const auto &timer = home::timer();
+          const bool paused = !home::running() && timer.remaining != 0;
+          set_text(id(work_timer_label), timer.label);
+          set_text(id(work_timer_time), home::timer_text());
+          set_text(id(work_timer_state), timer.done ? "Fertig!" : home::running() ? "läuft" : paused ? "Pause" : "Start");
+          set_color(id(work_timer_state), timer.done ? 0xFF806D : home::running() ? 0x66E096 : paused ? 0xFFB347 : 0xABC4D2);
+          set_color(id(work_timer_time), timer.done ? 0xFF806D : 0xFFFFFF);
+          lv_obj_set_hidden(id(work_timer_hint), !home::running() && !paused);
+          auto now = id(sntp_time).now();
+          set_text(id(work_clock), now.is_valid() ? now.strftime("%H:%M") : "--:--");
+          set_text(id(work_appointment), id(work_next_text));
+          const bool bt = id(bt_connected);
+          set_color(id(work_mic_icon), bt ? 0xFFFFFF : 0x50606A);
+          set_text(id(work_mic_state), bt ? "Stumm" : "kein BT");
+          const int tracking = id(work_tracking);
+          set_color(id(work_tracking_icon), tracking == 1 ? media_menu::COLOR_WORK : tracking == 0 ? 0xFFFFFF : 0x50606A);
+          set_text(id(work_tracking_state), tracking == 1 ? "läuft" : tracking == 0 ? "aus" : "?");
+          id(refresh_leds).execute();
+  # Home Assistant action on an entity, e.g. homeassistant.toggle (needs the permission in the integration options)
+  - id: ha_call
+    mode: queued
+    max_runs: 8
+    parameters:
+      ha_action: string
+      entity: string
+    then:
+      - logger.log:
+          format: "Home Assistant: %s %s"
+          args: [ha_action.c_str(), entity.c_str()]
+      - homeassistant.action:
+          action: !lambda return ha_action;
+          data:
+            entity_id: !lambda return entity;
+  # Brightness of the Zuhause light, sent once the knob stops
+  - id: home_level_send
+    mode: restart
+    then:
+      - delay: 400ms
+      - if:
+          condition:
+            lambda: 'return home::state().light >= 0;'
+          then:
+            - if:
+                condition:
+                  lambda: 'return home::state().entries[home::state().light].level > 0;'
+                then:
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: !lambda 'return home::state().entries[home::state().light].entity;'
+                        brightness_pct: !lambda 'return to_string(home::state().entries[home::state().light].level);'
+                else:
+                  - homeassistant.action:
+                      action: light.turn_off
+                      data:
+                        entity_id: !lambda 'return home::state().entries[home::state().light].entity;'
+  # Arbeit: keyboard shortcut over Bluetooth (modifiers see media_menu.h)
+  - id: bt_shortcut
+    mode: queued
+    max_runs: 4
+    parameters:
+      modifiers: int
+      code: int
+    then:
+      - if:
+          condition:
+            lambda: 'return id(bt_connected);'
+          then:
+            - lambda: |-
+                id(hid_keyboard)->set_value(std::vector<uint8_t>{uint8_t(modifiers), 0, uint8_t(code), 0, 0, 0, 0, 0});
+                bt_devices::notify_all(id(hid_keyboard));
+            - delay: 30ms
+            - lambda: |-
+                id(hid_keyboard)->set_value(std::vector<uint8_t>(8, 0));
+                bt_devices::notify_all(id(hid_keyboard));
+            - delay: 30ms
+          else:
+            - logger.log:
+                level: WARN
+                tag: bt_control
+                format: "No Bluetooth host connected: pair T-Keyboard in the PC's Bluetooth settings"
   - id: display_activity
     mode: restart
     then:
@@ -2696,6 +3687,18 @@ script:
             id(sleep_check).execute();
           }
           lv_obj_set_hidden(id(sonos_list), s.list == LIST_NONE);
+          lv_obj_set_hidden(id(sonos_info), s.list != LIST_NONE);
+          // Logo: hidden at once on a change, shown again once the new one is downloaded (debounced while scrolling)
+          const std::string logo = logo_url();
+          if (logo != id(sonos_logo_wanted)) {
+            id(sonos_logo_wanted) = logo;
+            const bool ready = !logo.empty() && logo == id(sonos_logo_loaded);
+            lv_obj_set_hidden(id(sonos_logo_image), !ready);
+            if (ready || logo.empty())
+              id(sonos_logo_load).stop();
+            else
+              id(sonos_logo_load).execute();
+          }
           if (s.list != LIST_NONE) {
             lv_obj_t *rows[] = {id(sonos_row_0), id(sonos_row_1), id(sonos_row_2), id(sonos_row_3), id(sonos_row_4)};
             const bool message = !s.list_loaded || !s.list_message.empty();
@@ -2732,6 +3735,17 @@ script:
           }
           if (id(current_screen) == media_menu::SCREEN_SONOS)
             id(refresh_leds).execute();
+  - id: sonos_logo_load
+    mode: restart
+    then:
+      - delay: 400ms
+      - lambda: |-
+          id(sonos_logo_requested) = id(sonos_logo_wanted);
+          // The image buffer is replaced now; the old logo is no longer valid
+          id(sonos_logo_loaded).clear();
+      - online_image.set_url:
+          id: sonos_logo
+          url: !lambda 'return id(sonos_logo_wanted);'
   - id: sonos_list_timeout
     mode: restart
     then:
@@ -3158,15 +4172,44 @@ script:
           bool scaled = true;
           switch (id(current_screen)) {
             case SCREEN_MAIN:
-              leds[0] = {true, 175, 100, 12};
-              leds[1] = {true, 270, 60, 12};
-              leds[3] = {true, 0, 0, 12};
+              // Area colours; Arbeit turns red when the timer ran out
+              leds[0] = {true, HUE_MEDIA, 100, 12};
+              leds[1] = {true, HUE_HOME, 100, 12};
+              leds[2] = {true, HUE_GAMES, 60, 12};
+              leds[3] = home::timer().done ? Led{true, 0, 100, 45} : Led{true, HUE_WORK, 100, 12};
               break;
             case SCREEN_MEDIA:
               leds[0] = {true, 28, 100, 12};
               leds[1] = {true, 215, 100, 12};
               leds[2] = {true, 0, 0, 12};
               break;
+            case SCREEN_HOME: {
+              // Bright while on; the key of an open list is bright
+              const auto &home = home::state();
+              auto entity = [&](int index, int key) {
+                const int on = index < 0 ? -1 : home.entries[index].on;
+                leds[key - 1] = {index >= 0, HUE_HOME, uint8_t(on == 1 ? 100 : 0),
+                                 uint8_t(flash(key) ? 45 : on == 1 ? 30 : 12)};
+              };
+              leds[0] = {!home::of_kind(home::SCENE).empty(), HUE_HOME, 100, 12};
+              entity(home.light, 2);
+              entity(home.socket, 3);
+              leds[3] = {true, 0, 100, uint8_t(flash(4) ? 45 : 12)};
+              if (home.list != home::LIST_NONE)
+                leds[home.list == home::LIST_SCENES ? 0 : home.list == home::LIST_LIGHTS ? 1 : 2] = {true, HUE_HOME, 100, 70};
+              break;
+            }
+            case SCREEN_WORK: {
+              const auto &timer = home::timer();
+              const bool paused = !home::running() && timer.remaining != 0;
+              leds[0] = timer.done ? Led{true, 0, 100, 45}
+                                   : Led{true, uint16_t(paused ? 48 : HUE_WORK), 100, uint8_t(home::running() ? 30 : 12)};
+              leds[2] = {id(bt_connected) || flash(3), uint16_t(id(bt_connected) ? 215 : 0), 100,
+                         uint8_t(flash(3) ? 45 : 12)};
+              leds[3] = {id(work_tracking) >= 0 || flash(4), HUE_WORK, uint8_t(id(work_tracking) == 1 ? 100 : 0),
+                         uint8_t(flash(4) ? 45 : id(work_tracking) == 1 ? 30 : 12)};
+              break;
+            }
             case SCREEN_OPTIONS: {
               if (testing) {
                 // Unscaled, so the test does not depend on the LED brightness setting
@@ -3266,12 +4309,37 @@ script:
                            uint8_t(ext_flash(slot) ? 45 : on ? 30 : 12)};
             };
             switch (testing ? -1 : id(current_screen)) {
-              case SCREEN_MAIN:
-                ext[0] = {true, 28, 100, 12};
-                ext[1] = {true, 215, 100, 12};
-                ext[2] = {true, 0, 0, 12};
-                ext[3] = {true, 44, 100, 12};
-                ext[4] = {true, 175, 100, 12};
+              case SCREEN_MAIN: {
+                const auto favourites = home::favourites();
+                for (int slot = 0; slot < 2 && slot < int(favourites.size()); slot++) {
+                  const auto &entry = home::state().entries[favourites[slot]];
+                  toggle(slot, true, entry.on == 1);
+                  if (entry.kind == home::SCENE || entry.on == 1)
+                    ext[slot] = {true, HUE_HOME, 100, uint8_t(ext_flash(slot) ? 45 : entry.on == 1 ? 30 : 12)};
+                }
+                const bool sonos_known = sonos::has_room() && !sonos::state().transport.empty();
+                ext[2] = {sonos_known || ext_flash(2), uint16_t(sonos::playing() ? 12 : 145), 90,
+                          uint8_t(ext_flash(2) ? 45 : 12)};
+                const auto &timer = home::timer();
+                ext[3] = timer.done ? Led{true, 0, 100, 45}
+                                    : Led{true, HUE_WORK, 100, uint8_t(ext_flash(3) ? 45 : home::running() ? 30 : 12)};
+                ext[4] = {true, HUE_WORK, 100, uint8_t(ext_flash(4) ? 45 : 12)};
+                break;
+              }
+              case SCREEN_HOME: {
+                const auto favourites = home::favourites();
+                for (int slot = 0; slot < 5 && slot < int(favourites.size()); slot++) {
+                  const auto &entry = home::state().entries[favourites[slot]];
+                  ext[slot] = {true, HUE_HOME, uint8_t(entry.kind == home::SCENE || entry.on == 1 ? 100 : 0),
+                               uint8_t(ext_flash(slot) ? 45 : entry.on == 1 ? 30 : 12)};
+                }
+                break;
+              }
+              case SCREEN_WORK:
+                for (int slot = 0; slot < 3; slot++)
+                  step(slot, id(bt_connected), uint16_t(id(bt_connected) ? 215 : 0));
+                step(3, true, HUE_WORK);
+                step(4, true, 28);
                 break;
               case SCREEN_MEDIA:
                 ext[0] = {true, 28, 100, 12};
@@ -3330,15 +4398,57 @@ script:
           if (!id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT))
             return;
           constexpr uint32_t WHITE = 0xFFFFFF, BLUE = 0x68D9FF, GREEN = 0x66E096, GREY = 0x50606A, RED = 0xFF806D;
+          // Zuhause entry: scene, light (on/off) or switch
+          auto home_tile = [&](int index) {
+            const auto &entry = home::state().entries[index];
+            const bool on = entry.on == 1;
+            const uint32_t color = entry.kind == home::SCENE || on ? media_menu::COLOR_HOME : entry.on == 0 ? WHITE : GREY;
+            const char *icon = entry.kind == home::SCENE   ? "\U000F0674"
+                               : entry.kind == home::LIGHT ? (on ? "\U000F06E8" : "\U000F0336")
+                                                           : (on ? "\U000F06A5" : "\U000F06A6");
+            return extension::icon(icon, color, entry.name);
+          };
           Tile tiles[5];
           switch (id(current_screen)) {
-            case SCREEN_MAIN:
-              tiles[0] = extension::icon("\U000F057C", 0xFF8800, "VLC");
-              tiles[1] = extension::icon("\U000F00AF", 0x3D8BFF, "BT-Control");
-              tiles[2] = extension::icon("\U000F04C3", 0xE8E8E8, "Sonos");
-              tiles[3] = extension::icon("\U000F100D", 0xFFC845, "ABC");
-              tiles[4] = extension::icon("\U000F03A0", 0x4FD1C5, "Zahlen");
+            case SCREEN_MAIN: {
+              // Favourites of the day: Zuhause, Sonos, timer, clock with the next appointment
+              const auto favourites = home::favourites();
+              for (int slot = 0; slot < 2 && slot < int(favourites.size()); slot++)
+                tiles[slot] = home_tile(favourites[slot]);
+              const bool sonos_known = sonos::has_room() && !sonos::state().transport.empty();
+              tiles[2] = extension::icon(sonos::playing() ? "\U000F03E4" : "\U000F040A",
+                                         !sonos_known ? GREY : sonos::playing() ? RED : GREEN,
+                                         sonos::has_room() ? sonos::state().saved.name : "Sonos");
+              const auto &timer = home::timer();
+              const bool paused = !home::running() && timer.remaining != 0;
+              std::string timer_header = timer.label;
+              if (timer.done)
+                timer_header += " – fertig";
+              else if (home::running())
+                timer_header += " – läuft";
+              else if (paused)
+                timer_header += " – Pause";
+              tiles[3] = extension::info(timer_header, timer.done ? RED : media_menu::COLOR_WORK, home::timer_text());
+              auto now = id(sntp_time).now();
+              tiles[4] = extension::info(now.is_valid() ? now.strftime("%H:%M") : "Arbeit", media_menu::COLOR_WORK,
+                                         id(work_next_text).empty() ? "Keine Termine" : id(work_next_text));
               break;
+            }
+            case SCREEN_HOME: {
+              const auto favourites = home::favourites();
+              for (int slot = 0; slot < 5 && slot < int(favourites.size()); slot++)
+                tiles[slot] = home_tile(favourites[slot]);
+              break;
+            }
+            case SCREEN_WORK: {
+              const uint32_t base = id(bt_connected) ? WHITE : GREY;
+              tiles[0] = extension::icon("\U000F0568", base, "Kamera");
+              tiles[1] = extension::icon("\U000F0E47", base, "Hand");
+              tiles[2] = extension::icon("\U000F0DDB", base, "Sperren");
+              tiles[3] = extension::icon("\U000F04FE", media_menu::COLOR_WORK, "Fokus 25");
+              tiles[4] = extension::icon("\U000F0176", 0xFFB347, "Pause 5");
+              break;
+            }
             case SCREEN_MEDIA: {
               // What is playing; VLC and Sonos are polled in this view while they answer
               std::string vlc = "...";
@@ -3442,6 +4552,18 @@ script:
           };
           for (int slot = 0; slot < 5; slot++)
             extension::apply(slot, widgets[slot], tiles[slot]);
+  # Next appointment as "14:30 Title" (start_time: "2025-01-31 14:30:00")
+  - id: work_appointment_update
+    then:
+      - lambda: |-
+          const std::string &message = id(work_appointment_message).state;
+          const std::string &start = id(work_appointment_start).state;
+          if (message.empty() || message == "unknown" || message == "unavailable") {
+            id(work_next_text) = "Keine Termine";
+          } else {
+            id(work_next_text) = start.size() >= 16 ? start.substr(11, 5) + " " + message : message;
+          }
+      - script.execute: work_render
   - id: knob_feedback
     mode: restart
     then:
@@ -3700,6 +4822,22 @@ script:
                   tag: vlc_remote
                   format: "Cannot reach VLC: check Wi-Fi, the laptop address and the VLC web interface"
 
+text_sensor:
+  - platform: homeassistant
+    id: work_appointment_message
+    entity_id: ${work_calendar}
+    attribute: message
+    internal: true
+    on_value:
+      - script.execute: work_appointment_update
+  - platform: homeassistant
+    id: work_appointment_start
+    entity_id: ${work_calendar}
+    attribute: start_time
+    internal: true
+    on_value:
+      - script.execute: work_appointment_update
+
 sensor:
   - platform: rotary_encoder
     id: volume_knob
@@ -3715,6 +4853,13 @@ sensor:
       - script.execute: {id: knob_turn, delta: -1}
 
 binary_sensor:
+  - platform: homeassistant
+    id: work_tracking_on
+    entity_id: ${work_time_tracking}
+    internal: true
+    on_state:
+      - lambda: 'id(work_tracking) = x ? 1 : 0;'
+      - script.execute: work_render
   - platform: tkeyboard_s3_pro
     id: key_h1
     device: host
@@ -3726,7 +4871,10 @@ binary_sensor:
               const int screen = id(current_screen);
               const bool sonos_hold = screen == media_menu::SCREEN_SONOS && sonos::has_room() &&
                                       sonos::state().list == sonos::LIST_NONE;
-              return (screen == media_menu::SCREEN_BT || sonos_hold) && id(backlight).remote_values.is_on();
+              const bool timer_hold = screen == media_menu::SCREEN_WORK &&
+                                      (home::running() || home::timer().remaining != 0);
+              return (screen == media_menu::SCREEN_BT || sonos_hold || timer_hold) &&
+                     id(backlight).remote_values.is_on();
           then:
             - script.execute: {id: key_hold, key: 1}
           else:
@@ -3744,13 +4892,45 @@ binary_sensor:
     device: host
     key: 2
     on_press:
-      - script.execute: {id: key_press, key: 2}
+      - if:
+          condition:
+            lambda: |-
+              return id(current_screen) == media_menu::SCREEN_HOME && home::state().list == home::LIST_NONE &&
+                     home::of_kind(home::LIGHT).size() > 1 && id(backlight).remote_values.is_on();
+          then:
+            - script.execute: {id: key_hold, key: 2}
+          else:
+            - script.execute: {id: key_press, key: 2}
+    on_release:
+      - if:
+          condition:
+            script.is_running: key_hold
+          then:
+            - script.stop: key_hold
+            - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
+            - script.execute: {id: key_press, key: 2}
   - platform: tkeyboard_s3_pro
     id: key_h3
     device: host
     key: 3
     on_press:
-      - script.execute: {id: key_press, key: 3}
+      - if:
+          condition:
+            lambda: |-
+              return id(current_screen) == media_menu::SCREEN_HOME && home::state().list == home::LIST_NONE &&
+                     home::of_kind(home::SWITCH).size() > 1 && id(backlight).remote_values.is_on();
+          then:
+            - script.execute: {id: key_hold, key: 3}
+          else:
+            - script.execute: {id: key_press, key: 3}
+    on_release:
+      - if:
+          condition:
+            script.is_running: key_hold
+          then:
+            - script.stop: key_hold
+            - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
+            - script.execute: {id: key_press, key: 3}
   - platform: tkeyboard_s3_pro
     id: key_h4
     device: host
@@ -3759,7 +4939,8 @@ binary_sensor:
       - if:
           condition:
             lambda: |-
-              return id(current_screen) == media_menu::SCREEN_VLC && !id(vlc_stopped) &&
+              const int screen = id(current_screen);
+              return (screen == media_menu::SCREEN_MAIN || (screen == media_menu::SCREEN_VLC && !id(vlc_stopped))) &&
                      id(backlight).remote_values.is_on();
           then:
             - script.execute: {id: key_hold, key: 4}
@@ -3777,7 +4958,21 @@ binary_sensor:
     id: key_knob
     key: knob
     on_press:
-      - script.execute: {id: key_press, key: 5}
+      - if:
+          condition:
+            lambda: |-
+              return id(current_screen) != media_menu::SCREEN_MAIN && id(backlight).remote_values.is_on();
+          then:
+            - script.execute: knob_hold
+          else:
+            - script.execute: {id: key_press, key: 5}
+    on_release:
+      - if:
+          condition:
+            script.is_running: knob_hold
+          then:
+            - script.stop: knob_hold
+            - script.execute: {id: key_press, key: 5}
   # Extension module E1–E5
   - platform: tkeyboard_s3_pro
     id: key_e1
