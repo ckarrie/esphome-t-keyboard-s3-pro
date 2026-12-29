@@ -341,6 +341,54 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
     draw_steps(row, count, current, rgb);
 }
 
+// U+E000 in the text fonts: a 16 x 10 px Swedish flag (5:2:9 across, 4:2:4 down) as an image glyph, e.g. before
+// waste appointments in Stenkulla. A tiny font of its own becomes the fallback of each text font.
+constexpr uint32_t FLAG_GLYPH = 0xE000;
+
+inline const lv_image_dsc_t *flag_image() {
+  constexpr int W = 16, H = 10;
+  static uint16_t pixels[W * H];
+  static lv_image_dsc_t image{};
+  if (image.data == nullptr) {
+    const uint16_t blue = lv_color_to_u16(lv_color_hex(0x006AA7)), yellow = lv_color_to_u16(lv_color_hex(0xFECC00));
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++)
+        pixels[y * W + x] = x == 5 || x == 6 || y == 4 || y == 5 ? yellow : blue;
+    image.header.magic = LV_IMAGE_HEADER_MAGIC;
+    image.header.cf = LV_COLOR_FORMAT_RGB565;
+    image.header.w = W;
+    image.header.h = H;
+    image.header.stride = W * 2;
+    image.data_size = sizeof(pixels);
+    image.data = reinterpret_cast<const uint8_t *>(pixels);
+  }
+  return &image;
+}
+
+inline void install_flag_glyph(const lv_font_t *font) {
+  static lv_font_t flag{};
+  if (flag.get_glyph_dsc == nullptr) {
+    flag.get_glyph_dsc = [](const lv_font_t *, lv_font_glyph_dsc_t *dsc, uint32_t letter, uint32_t) {
+      if (letter != FLAG_GLYPH)
+        return false;
+      const lv_image_dsc_t *image = flag_image();
+      dsc->is_placeholder = 0;
+      dsc->adv_w = image->header.w + 4;  // the gap to the title
+      dsc->box_w = image->header.w;
+      dsc->box_h = image->header.h;
+      dsc->ofs_x = 0;
+      dsc->ofs_y = 1;
+      dsc->format = LV_FONT_GLYPH_FORMAT_IMAGE;
+      dsc->gid.src = image;
+      return true;
+    };
+    flag.get_glyph_bitmap = [](lv_font_glyph_dsc_t *dsc, lv_draw_buf_t *) -> const void * { return dsc->gid.src; };
+    flag.line_height = 10;
+    flag.subpx = LV_FONT_SUBPX_NONE;
+  }
+  const_cast<lv_font_t *>(font)->fallback = &flag;
+}
+
 // Small flag of the current site on Zuhause in the main menu: Sweden (blue, yellow cross) or Germany (black, red,
 // gold). The 24 x 15 px flag sits in a grey 1 px frame, so the black stripe stays visible on the black tile.
 inline void set_site_flag(lv_obj_t *flag, bool sweden) {

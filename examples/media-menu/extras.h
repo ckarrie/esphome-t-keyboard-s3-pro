@@ -90,7 +90,9 @@ inline Waste waste_due() {
       break;
     result.date = item.date;
     result.tomorrow = days == 1;
-    result.kinds.push_back(item.summary);
+    // Without the flag: the reminder only shows the bins of the current site
+    const std::string flag = calendar::FLAG_SWEDEN;
+    result.kinds.push_back(item.summary.rfind(flag, 0) == 0 ? item.summary.substr(flag.size()) : item.summary);
   }
   return result;
 }

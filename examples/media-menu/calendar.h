@@ -28,8 +28,8 @@ enum Role : uint8_t { LISTED, BIRTHDAYS };
 
 // A calendar with its short name and colour (shown above the title). site: the Home Assistant that knows it (only
 // that one is asked, an unknown entity fails the whole request); local: only shown and reminded of at that site
-// (e.g. the waste calendar of each house); shown_away: a local calendar still listed at the other site, with the
-// site name after the title (no reminder there).
+// (e.g. the waste calendar of each house); shown_away: a local calendar still listed at the other site (no
+// reminder there). Titles of local calendars in Stenkulla start with a small Swedish flag (FLAG_SWEDEN).
 struct Source {
   std::string entity;
   std::string name;
@@ -99,6 +99,9 @@ inline bool listed(const Appointment &item) {
          (source->role == LISTED && (!source->local || source->shown_away || source->site == home::state().site));
 }
 
+// Private-use character drawn as a Swedish flag (media_menu::install_flag_glyph adds it to the text fonts)
+constexpr const char *FLAG_SWEDEN = "\uE000";
+
 // A local calendar of the other site (listed there with shown_away)
 inline bool away(const Appointment &item) {
   const Source *source = source_of(item);
@@ -112,8 +115,9 @@ inline std::vector<Appointment> upcoming() {
   for (const auto &item : state().appointments)
     if (listed(item) && (now.empty() || item.end.empty() || item.end > now)) {
       result.push_back(item);
-      if (away(item))
-        result.back().summary += std::string(" (") + home::site_name(source_of(item)->site) + ")";
+      const Source *source = source_of(item);
+      if (source != nullptr && source->local && source->site == home::STENKULLA)
+        result.back().summary = FLAG_SWEDEN + result.back().summary;
     }
   return result;
 }
