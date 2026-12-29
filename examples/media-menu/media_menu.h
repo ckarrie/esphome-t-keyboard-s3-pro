@@ -93,4 +93,11 @@ inline void set_row_scrolling(lv_obj_t *row, bool scroll) {
   }
 }
 
+inline void disable_scrolling(lv_obj_t *obj) {
+  lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollbar_mode(obj, LV_SCROLLBAR_MODE_OFF);
+  for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++)
+    disable_scrolling(lv_obj_get_child(obj, i));
+}
+
 }  // namespace media_menu

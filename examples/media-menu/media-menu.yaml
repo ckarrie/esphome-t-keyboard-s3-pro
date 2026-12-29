@@ -76,6 +76,12 @@ esphome:
     priority: -100
     then:
       - script.execute: bt_status
+      # Nothing scrolls; without this LVGL shows a scrollbar on tiles whose content is a little too tall
+      - lambda: |-
+          for (lv_obj_t *page : {id(page_main)->obj, id(page_media)->obj, id(page_vlc)->obj, id(page_bt)->obj,
+                                 id(page_bt_devices)->obj, id(page_sonos)->obj, id(page_games)->obj, id(page_draw)->obj,
+                                 id(page_home)->obj, id(page_work)->obj, id(page_options)->obj, lv_layer_top()})
+            media_menu::disable_scrolling(page);
       # Radio stations for Sonos (H1 in the Sonos view), listed before the playable Sonos favourites.
       # Name, plain MP3/AAC stream address (http:// works best) and optionally a PNG/JPEG logo (here from TuneIn),
       # which shows behind the title while the station is selected or playing.
@@ -690,9 +696,9 @@ lvgl:
           id: hold_bar
           hidden: true
           x: 32
-          y: 127
+          y: 126
           width: 88
-          height: 1
+          height: 2
           min_value: 0
           max_value: 100
           value: 0
@@ -708,9 +714,9 @@ lvgl:
           id: short_mark_1
           hidden: true
           x: 8
-          y: 127
+          y: 126
           width: 16
-          height: 1
+          height: 2
           styles: tile
           bg_color: 0x4A5A64
           bg_opa: COVER
@@ -718,9 +724,9 @@ lvgl:
           id: short_mark_2
           hidden: true
           x: 8
-          y: 255
+          y: 254
           width: 16
-          height: 1
+          height: 2
           styles: tile
           bg_color: 0x4A5A64
           bg_opa: COVER
@@ -728,9 +734,9 @@ lvgl:
           id: short_mark_3
           hidden: true
           x: 8
-          y: 383
+          y: 382
           width: 16
-          height: 1
+          height: 2
           styles: tile
           bg_color: 0x4A5A64
           bg_opa: COVER
@@ -738,9 +744,9 @@ lvgl:
           id: short_mark_4
           hidden: true
           x: 8
-          y: 511
+          y: 510
           width: 16
-          height: 1
+          height: 2
           styles: tile
           bg_color: 0x4A5A64
           bg_opa: COVER
@@ -1146,9 +1152,9 @@ lvgl:
               - obj:
                   id: main_hold_hint
                   x: 32
-                  y: 127
+                  y: 126
                   width: 88
-                  height: 1
+                  height: 2
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -1363,9 +1369,9 @@ lvgl:
                   id: vlc_hold_hint
                   hidden: true
                   x: 32
-                  y: 127
+                  y: 126
                   width: 88
-                  height: 1
+                  height: 2
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -1399,9 +1405,9 @@ lvgl:
               - obj:
                   id: bt_hold_hint
                   x: 32
-                  y: 127
+                  y: 126
                   width: 88
-                  height: 1
+                  height: 2
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -1681,9 +1687,9 @@ lvgl:
               - obj:
                   id: sonos_hold_hint
                   x: 32
-                  y: 127
+                  y: 126
                   width: 88
-                  height: 1
+                  height: 2
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -2001,7 +2007,7 @@ lvgl:
                   - label:
                       id: home_scene_header
                       width: 120
-                      long_mode: wrap
+                      long_mode: dot
                       text_font: text_14
                       text_color: 0xFFB020
                       text_align: center
@@ -2050,7 +2056,7 @@ lvgl:
                   - label:
                       id: home_light_name
                       width: 120
-                      long_mode: wrap
+                      long_mode: dot
                       text_font: text_14
                       text_color: 0xFFB020
                       text_align: center
@@ -2066,7 +2072,7 @@ lvgl:
                   - label:
                       id: home_light_state
                       width: 120
-                      long_mode: wrap
+                      long_mode: dot
                       text_font: text_22
                       text_color: 0xFFFFFF
                       text_align: center
@@ -2075,9 +2081,9 @@ lvgl:
               - obj:
                   id: home_light_hint
                   x: 32
-                  y: 127
+                  y: 126
                   width: 88
-                  height: 1
+                  height: 2
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -2110,7 +2116,7 @@ lvgl:
                   - label:
                       id: home_switch_name
                       width: 120
-                      long_mode: wrap
+                      long_mode: dot
                       text_font: text_14
                       text_color: 0xFFB020
                       text_align: center
@@ -2127,6 +2133,7 @@ lvgl:
                   - label:
                       id: home_switch_state
                       width: 120
+                      long_mode: dot
                       text_font: text_22
                       text_color: 0xFFFFFF
                       text_align: center
@@ -2135,9 +2142,9 @@ lvgl:
               - obj:
                   id: home_switch_hint
                   x: 32
-                  y: 127
+                  y: 126
                   width: 88
-                  height: 1
+                  height: 2
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -2333,9 +2340,9 @@ lvgl:
               - obj:
                   id: work_timer_hint
                   x: 32
-                  y: 127
+                  y: 126
                   width: 88
-                  height: 1
+                  height: 2
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -2409,7 +2416,7 @@ lvgl:
                   - label:
                       id: work_mic_header
                       width: 120
-                      long_mode: wrap
+                      long_mode: dot
                       text_font: text_14
                       text_color: 0x2ECC71
                       text_align: center
@@ -2425,7 +2432,7 @@ lvgl:
                   - label:
                       id: work_mic_state
                       width: 120
-                      long_mode: wrap
+                      long_mode: dot
                       text_font: text_22
                       text_color: 0xFFFFFF
                       text_align: center
@@ -2458,7 +2465,7 @@ lvgl:
                   - label:
                       id: work_tracking_header
                       width: 120
-                      long_mode: wrap
+                      long_mode: dot
                       text_font: text_14
                       text_color: 0x2ECC71
                       text_align: center
@@ -2474,7 +2481,7 @@ lvgl:
                   - label:
                       id: work_tracking_state
                       width: 120
-                      long_mode: wrap
+                      long_mode: dot
                       text_font: text_22
                       text_color: 0xFFFFFF
                       text_align: center
@@ -3497,7 +3504,7 @@ script:
     then:
       - lambda: |-
           lv_obj_t *bar = id(hold_bar);
-          lv_obj_set_y(bar, (key - 1) * 128 + 127);
+          lv_obj_set_y(bar, (key - 1) * 128 + 126);
           lv_bar_set_value(bar, 0, LV_ANIM_OFF);
           lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
           lv_obj_set_style_anim_duration(bar, 550, LV_PART_MAIN);
@@ -3612,7 +3619,7 @@ script:
           // Header: the site, so it is clear which Home Assistant the keys control
           set_text(id(home_scene_header), site_name(s.site));
           set_text(id(home_scene_name), s.last_scene >= 0          ? s.entries[s.last_scene].name
-                                        : of_kind(SCENE).empty() ? "Keine Szenen"
+                                        : of_kind(SCENE).empty() ? "–"
                                                                  : "Szenen");
           media_menu::set_row_scrolling(id(home_scene_name), true);
           struct Key {
