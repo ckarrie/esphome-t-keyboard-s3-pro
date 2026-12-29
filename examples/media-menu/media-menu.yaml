@@ -620,6 +620,12 @@ font:
     size: 16
     bpp: 4
     glyphsets: [GF_Latin_Core]
+  # Appointment titles on the extension module
+  - file: "gfonts://Barlow Semi Condensed@500"
+    id: text_18
+    size: 19
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
   - file: "gfonts://Outfit@500"
     id: text_22
     size: 22
@@ -857,7 +863,7 @@ lvgl:
                 width: 116
                 height: 80
                 long_mode: dot
-                text_font: text_14
+                text_font: text_18
                 text_align: center
                 text: ""
             - label:
@@ -940,7 +946,7 @@ lvgl:
                 width: 116
                 height: 80
                 long_mode: dot
-                text_font: text_14
+                text_font: text_18
                 text_align: center
                 text: ""
             - label:
@@ -1023,7 +1029,7 @@ lvgl:
                 width: 116
                 height: 80
                 long_mode: dot
-                text_font: text_14
+                text_font: text_18
                 text_align: center
                 text: ""
             - label:
@@ -1106,7 +1112,7 @@ lvgl:
                 width: 116
                 height: 80
                 long_mode: dot
-                text_font: text_14
+                text_font: text_18
                 text_align: center
                 text: ""
             - label:
@@ -1189,7 +1195,7 @@ lvgl:
                 width: 116
                 height: 80
                 long_mode: dot
-                text_font: text_14
+                text_font: text_18
                 text_align: center
                 text: ""
             - label:
@@ -3278,8 +3284,9 @@ script:
                       if (slot < 4) {
                         calendar::next_group_view(slot);
                         id(work_calendar_close).execute();
-                      } else {
-                        id(bt_shortcut).execute(MOD_CTRL | MOD_SHIFT, HID_O);
+                      } else if (id(bt_connected)) {
+                        // Meta+L locks the screen in KDE Plasma (CachyOS) and Windows
+                        id(bt_shortcut).execute(MOD_GUI, HID_L);
                       }
                       id(work_render).execute();
                       break;
@@ -5364,10 +5371,10 @@ script:
               break;
             }
             case SCREEN_WORK: {
-              // E1–E4: one calendar group each (press: its next appointment), E5: Teams camera
+              // E1–E4: one calendar group each (press: its next appointment), E5: lock the PC
               const auto groups = calendar::groups();
               for (int slot = 0; slot < 4 && slot < int(groups.size()); slot++) {
-                const auto items = calendar::upcoming_of(groups[slot].name);
+                const auto items = calendar::views_of(groups[slot].name);
                 std::string header = groups[slot].name;
                 std::string text = calendar::state().fetched == 0 ? "..." : "Keine Termine";
                 if (!items.empty()) {
@@ -5380,7 +5387,7 @@ script:
                 }
                 tiles[slot] = extension::info(header, groups[slot].color, text);
               }
-              tiles[4] = extension::icon("\U000F0568", id(bt_connected) ? WHITE : GREY, "Kamera");
+              tiles[4] = extension::icon("\U000F0DDB", id(bt_connected) ? WHITE : GREY, "Sperren");
               break;
             }
             case SCREEN_MEDIA: {

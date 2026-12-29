@@ -460,7 +460,7 @@ Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken:
 | BT-Control | Rücklauf | Vorlauf | Stopp | leiser | lauter |
 | Sonos | Zufall an/aus | Wiederholen (aus / alle / Titel) | Stumm an/aus | −15 s | +15 s |
 | Zuhause | Favorit 1 | Favorit 2 | Favorit 3 | Favorit 4 | Favorit 5 |
-| Arbeit | Kalender 1 (z. B. Arbeit) | Kalender 2 (Familie) | Kalender 3 (Charlotte) | Kalender 4 (Müll) | Teams-Kamera (Strg+Umschalt+O) |
+| Arbeit | Kalender 1 (z. B. Arbeit) | Kalender 2 (Familie) | Kalender 3 (Charlotte) | Kalender 4 (Müll) | PC sperren (Meta+L) |
 | ABC / Zahlen / Farben | vorheriger Wert | davor | … | … | fünftletzter Wert |
 | Spiele, Optionen, Geräteauswahl | – | – | – | – | – |
 
@@ -470,7 +470,7 @@ Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken:
 - **VLC Untertitel** schaltet per VLC-Hotkey zur nächsten Untertitelspur und nach der letzten wieder aus; bei nur einer Spur also an/aus. Neue Playlist-Einträge starten weiterhin ohne Untertitel.
 - **Sonos spulen**: Sonos kann nur zu einer absoluten Position springen. Die Tastatur rechnet deshalb von der zuletzt abgefragten Position aus.
 - **BT-Control**: Ob Rücklauf, Vorlauf und Stopp wirken, entscheidet der PC bzw. die abspielende App; viele Player reagieren nur auf Play/Pause und Titelwechsel.
-- **Arbeit**: E1–E4 zeigen je einen Kalender (die Kalender mit gleichem Namen aus `calendar::add`, in der Reihenfolge des ersten Auftretens, z. B. alle Müllkalender zusammen) mit dem nächsten Termin: klein darunter „heute 14:30“, „läuft“ oder „in 17 T“, darunter der Titel in kleiner Schrift über bis zu vier Zeilen. Jeder Druck zeigt den nächsten Termin dieses Kalenders (Zähler im Kopf, z. B. „Müll 2/5“), ein langer Druck wieder den ersten (der Balken unten füllt sich wie bei den Host-Tasten). Die LED leuchtet in der Kalenderfarbe, solange er Termine hat.
+- **Arbeit**: E1–E4 zeigen je einen Kalender (die Kalender mit gleichem Namen aus `calendar::add`, in der Reihenfolge des ersten Auftretens, z. B. alle Müllkalender zusammen) mit dem nächsten Termin: klein darunter „heute 14:30“, „läuft“ oder „in 17 T“, darunter der Titel über bis zu drei Zeilen. Termine eines Kalenders mit gleichem Beginn und Ende (z. B. Bioabfall, Gelber Sack und Papier am selben Tag) stehen zusammen auf einer Ansicht, ein Titel pro Zeile. Jeder Druck zeigt den nächsten Termin dieses Kalenders (Zähler im Kopf, z. B. „Müll 2/5“), ein langer Druck wieder den ersten (der Balken unten füllt sich wie bei den Host-Tasten). Die LED leuchtet in der Kalenderfarbe, solange er Termine hat. E5 sperrt den per Bluetooth verbundenen PC (Meta+L, Standard unter KDE Plasma/CachyOS und Windows); ohne Verbindung ist das Symbol grau.
 - **Spiele**: E1 zeigt den Wert vor dem aktuellen auf H1, E5 den fünftletzten, jeweils mit seiner Nummer in der Runde. Bei Farben füllt sich das Display mit der Farbe und die LED leuchtet passend.
 - Die neun Displays liegen auf einer gemeinsamen LVGL-Fläche (128×1152, Host oben, Erweiterung darunter); LVGL zeichnet sie in einem Puffer im PSRAM, sodass jedes Display beim vollständigen Neuzeichnen nur einmal angewählt wird.
 

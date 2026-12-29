@@ -204,6 +204,19 @@ inline std::vector<Appointment> upcoming_of(const std::string &group) {
   return result;
 }
 
+// Appointments of a group as shown on the extension module: those with the same start and end (e.g. several
+// waste collections on one day) become one entry with one title per line
+inline std::vector<Appointment> views_of(const std::string &group) {
+  std::vector<Appointment> result;
+  for (const auto &item : upcoming_of(group)) {
+    if (!result.empty() && result.back().start == item.start && result.back().end == item.end)
+      result.back().summary += "\n" + item.summary;
+    else
+      result.push_back(item);
+  }
+  return result;
+}
+
 inline void changed() { state().changes++; }
 
 // E1–E4 long press: the first appointment of that group again
@@ -222,7 +235,7 @@ inline void next_group_view(int slot) {
   const auto list = groups();
   if (slot < 0 || slot >= 4 || slot >= int(list.size()))
     return;
-  const int count = int(upcoming_of(list[slot].name).size());
+  const int count = int(views_of(list[slot].name).size());
   auto &view = state().group_view[slot];
   view = count == 0 ? 0 : (view + 1) % count;
   changed();
