@@ -464,7 +464,7 @@ Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken:
 | ABC / Zahlen / Farben | vorheriger Wert | davor | … | … | fünftletzter Wert |
 | Spiele, Optionen, Geräteauswahl | – | – | – | – | – |
 
-- **Hauptmenü**: E1/E2 schalten die ersten beiden Zuhause-Favoriten (`home::add(..., true)`), E3 pausiert Sonos, E4 startet den Timer, E5 öffnet Arbeit. In Medien öffnet ein Druck auf E1–E3 die jeweilige Ansicht.
+- **Hauptmenü**: E1/E2 schalten die ersten beiden Zuhause-Favoriten (`home::add(..., true)`), E3 pausiert Sonos, E4 startet den Timer (große Restzeit, darunter „läuft“, „Pause“ oder „fertig“), E5 öffnet Arbeit (große Uhrzeit, darunter klein „läuft“, „heute 14:30“ usw. und der Titel des nächsten Termins). Zu lange Beschriftungen unter Symbolen erscheinen in kleinerer Schrift und laufen durch, wenn auch die nicht reicht. In Medien öffnet ein Druck auf E1–E3 die jeweilige Ansicht.
 - **Was läuft**: Mit Erweiterungsmodul fragt die Ansicht Medien VLC und Sonos alle 2 Sekunden ab, solange sie antworten. Ist VLC nicht erreichbar, erscheint „nicht erreichbar“ und die Abfrage ruht, bis die VLC-Ansicht VLC wieder erreicht (ein nicht erreichbarer VLC blockiert die Tastatur jeweils für das HTTP-Timeout).
 - **Zustände**: Grüne Symbole und LEDs zeigen eingeschaltete Funktionen (Vollbild, Zufall, Wiederholen), rot ist eine stummgeschaltete Sonos-Gruppe. Grau bedeutet: Status unbekannt bzw. nicht verfügbar (z. B. Spulen bei Radiosendern, die Sonos nicht spulen kann).
 - **VLC Untertitel** schaltet per VLC-Hotkey zur nächsten Untertitelspur und nach der letzten wieder aus; bei nur einer Spur also an/aus. Neue Playlist-Einträge starten weiterhin ohne Untertitel.

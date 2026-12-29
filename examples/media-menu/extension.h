@@ -15,6 +15,7 @@ enum Kind : uint8_t {
   KIND_ICON,   // icon with caption, like the host keys
   KIND_INFO,   // small coloured header with a wrapped text (now playing)
   KIND_VALUE,  // drawn value of a game; colours fill the display
+  KIND_TIME,   // large time (clock, timer) with a small note and optionally a title below
 };
 
 struct Tile {
@@ -24,11 +25,14 @@ struct Tile {
   std::string text;           // caption, info text or value
   std::string header;         // info and value tiles
   uint32_t fill = 0;          // value tiles: background colour, 0 = none
-  std::string note;           // appointment tiles: small line below the header ("in 3 T")
+  std::string note;           // appointment and time tiles: small line ("in 3 T", "läuft")
+  std::string title;          // time tiles: appointment title below the note
+  uint32_t time_color = 0xFFFFFF;
 
   bool operator==(const Tile &other) const {
     return kind == other.kind && std::string(icon) == other.icon && color == other.color && text == other.text &&
-           header == other.header && fill == other.fill && note == other.note;
+           header == other.header && fill == other.fill && note == other.note && title == other.title &&
+           time_color == other.time_color;
   }
 };
 
@@ -57,6 +61,20 @@ inline Tile appointment(const std::string &header, uint32_t color, const std::st
   return tile;
 }
 
+// Large time: a timer (header, time, state) or the clock (time, relative day, appointment title)
+inline Tile time(const std::string &header, uint32_t color, const std::string &value, uint32_t value_color,
+                 const std::string &note, const std::string &title = "") {
+  Tile tile;
+  tile.kind = KIND_TIME;
+  tile.header = header;
+  tile.color = color;
+  tile.text = value;
+  tile.time_color = value_color;
+  tile.note = note;
+  tile.title = title;
+  return tile;
+}
+
 // The labels of one extension display (see the top_layer in media-menu.yaml)
 struct Widgets {
   lv_obj_t *tile;
@@ -67,7 +85,8 @@ struct Widgets {
   lv_obj_t *large;    // draw_80: letters, one and two digits
   lv_obj_t *small;    // draw_56: three digits
   lv_obj_t *note;     // text_12 below the header (appointments)
-  lv_obj_t *text;     // text_14, wrapped below the note (appointments)
+  lv_obj_t *text;     // text_18, wrapped below the note (appointments)
+  lv_obj_t *time;     // time_36 (clock, timer)
 };
 
 inline void set_text(lv_obj_t *label, const std::string &text) {
@@ -86,6 +105,25 @@ inline void show(lv_obj_t *label, bool visible) {
 
 inline void set_color(lv_obj_t *label, uint32_t rgb) {
   lv_obj_set_style_text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
+}
+
+// Icon captions in text_22, in text_18 when too wide, and scrolling when even that does not fit in one line
+inline void fit_caption(const Widgets &w, const std::string &text) {
+  constexpr int32_t MAX_WIDTH = 120;
+  const lv_font_t *fonts[] = {lv_obj_get_style_text_font(w.body, LV_PART_MAIN),
+                              lv_obj_get_style_text_font(w.text, LV_PART_MAIN)};
+  lv_obj_t *caption = w.caption;
+  lv_label_set_long_mode(caption, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_width(caption, LV_SIZE_CONTENT);
+  set_text(caption, text);
+  for (const lv_font_t *font : fonts) {
+    lv_obj_set_style_text_font(caption, font, LV_PART_MAIN);
+    lv_obj_update_layout(caption);
+    if (lv_obj_get_width(caption) <= MAX_WIDTH)
+      return;
+  }
+  lv_obj_set_width(caption, MAX_WIDTH);
+  lv_label_set_long_mode(caption, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
 }
 
 inline void apply(int slot, const Widgets &w, const Tile &tile) {
@@ -107,20 +145,34 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
   if (tile.kind == KIND_ICON) {
     set_text(w.icon, tile.icon);
     set_color(w.icon, tile.color);
-    set_text(w.caption, tile.text);
+    fit_caption(w, tile.text);
   }
 
-  show(w.header, tile.kind == KIND_INFO || value);
+  const bool time = tile.kind == KIND_TIME;
+  const bool timer = time && !tile.header.empty();
+  show(w.time, time);
+  if (time) {
+    set_text(w.time, tile.text);
+    set_color(w.time, tile.time_color);
+    // Timer: header, time, state; clock: time, relative day, title
+    lv_obj_set_y(w.time, timer ? 34 : 8);
+  }
+
+  show(w.header, tile.kind == KIND_INFO || value || timer);
+  lv_obj_set_y(w.header, timer ? 12 : 6);
   set_text(w.header, tile.header);
   set_color(w.header, value ? (filled ? tile.color : 0xABC4D2) : tile.color);
 
   // Info text below the header; the colour name of a filled value tile in the middle
   const bool compact = tile.kind == KIND_INFO && !tile.note.empty();
-  show(w.note, compact);
-  show(w.text, compact);
-  if (compact) {
+  show(w.note, compact || (time && !tile.note.empty()));
+  show(w.text, compact || (time && !tile.title.empty()));
+  if (compact || time) {
     set_text(w.note, tile.note);
-    set_text(w.text, tile.text);
+    set_text(w.text, time ? tile.title : tile.text);
+    lv_obj_set_y(w.note, !time ? 24 : timer ? 82 : 52);
+    lv_obj_set_y(w.text, time ? 70 : 42);
+    lv_obj_set_height(w.text, time ? 50 : 80);
   }
   const bool body = (tile.kind == KIND_INFO && !compact) || filled;
   show(w.body, body);

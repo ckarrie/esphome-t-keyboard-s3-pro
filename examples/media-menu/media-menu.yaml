@@ -658,7 +658,7 @@ font:
     id: time_36
     size: 36
     bpp: 4
-    glyphs: "0123456789:"
+    glyphs: "0123456789:-"
   # Weather and indoor temperature, ring values
   - file: "gfonts://Outfit@600"
     id: value_44
@@ -880,6 +880,13 @@ lvgl:
                 y: 8
                 text_font: draw_56
                 text: ""
+            - label:
+                id: ext_time_1
+                hidden: true
+                align: top_mid
+                y: 8
+                text_font: time_36
+                text: ""
       # E2
       - obj:
           id: ext_tile_2
@@ -962,6 +969,13 @@ lvgl:
                 align: center
                 y: 8
                 text_font: draw_56
+                text: ""
+            - label:
+                id: ext_time_2
+                hidden: true
+                align: top_mid
+                y: 8
+                text_font: time_36
                 text: ""
       # E3
       - obj:
@@ -1046,6 +1060,13 @@ lvgl:
                 y: 8
                 text_font: draw_56
                 text: ""
+            - label:
+                id: ext_time_3
+                hidden: true
+                align: top_mid
+                y: 8
+                text_font: time_36
+                text: ""
       # E4
       - obj:
           id: ext_tile_4
@@ -1129,6 +1150,13 @@ lvgl:
                 y: 8
                 text_font: draw_56
                 text: ""
+            - label:
+                id: ext_time_4
+                hidden: true
+                align: top_mid
+                y: 8
+                text_font: time_36
+                text: ""
       # E5
       - obj:
           id: ext_tile_5
@@ -1211,6 +1239,13 @@ lvgl:
                 align: center
                 y: 8
                 text_font: draw_56
+                text: ""
+            - label:
+                id: ext_time_5
+                hidden: true
+                align: top_mid
+                y: 8
+                text_font: time_36
                 text: ""
       - obj:
           id: saver_layer
@@ -5349,19 +5384,21 @@ script:
                                          sonos::has_room() ? sonos::state().saved.name : "Sonos");
               const auto &timer = home::timer();
               const bool paused = !home::running() && timer.remaining != 0;
-              std::string timer_header = timer.label;
-              if (timer.done)
-                timer_header += " – fertig";
-              else if (home::running())
-                timer_header += " – läuft";
-              else if (paused)
-                timer_header += " – Pause";
-              tiles[3] = extension::info(timer_header, timer.done ? RED : media_menu::COLOR_WORK, home::timer_text());
+              const char *timer_state = timer.done ? "fertig" : home::running() ? "läuft" : paused ? "Pause" : "";
+              tiles[3] = extension::time(timer.label, timer.done ? RED : media_menu::COLOR_WORK, home::timer_text(),
+                                         timer.done ? RED : paused ? 0xFFB347 : WHITE, timer_state);
+              // Clock with the next appointment: relative day small, title below
               auto now = id(sntp_time).now();
-              tiles[4] = extension::info(now.is_valid() ? now.strftime("%H:%M") : "Arbeit", media_menu::COLOR_WORK,
-                                         !calendar::next_text().empty() ? calendar::next_text()
-                                         : id(work_next_text).empty()   ? "Keine Termine"
-                                                                        : id(work_next_text));
+              const auto next = calendar::upcoming();
+              std::string note, title;
+              if (!next.empty()) {
+                note = calendar::when_text(next.front());
+                title = next.front().summary;
+              } else {
+                title = calendar::state().fetched != 0 ? "Keine Termine" : id(work_next_text);
+              }
+              tiles[4] = extension::time("", media_menu::COLOR_WORK, now.is_valid() ? now.strftime("%H:%M") : "--:--",
+                                         WHITE, note, title);
               break;
             }
             case SCREEN_HOME: {
@@ -5481,15 +5518,20 @@ script:
           }
           const extension::Widgets widgets[5] = {
               {id(ext_tile_1), id(ext_icon_1), id(ext_caption_1), id(ext_header_1), id(ext_body_1), id(ext_large_1),
-               id(ext_small_1), id(ext_note_1), id(ext_text_1)},
+               id(ext_small_1), id(ext_note_1), id(ext_text_1),
+               id(ext_time_1)},
               {id(ext_tile_2), id(ext_icon_2), id(ext_caption_2), id(ext_header_2), id(ext_body_2), id(ext_large_2),
-               id(ext_small_2), id(ext_note_2), id(ext_text_2)},
+               id(ext_small_2), id(ext_note_2), id(ext_text_2),
+               id(ext_time_2)},
               {id(ext_tile_3), id(ext_icon_3), id(ext_caption_3), id(ext_header_3), id(ext_body_3), id(ext_large_3),
-               id(ext_small_3), id(ext_note_3), id(ext_text_3)},
+               id(ext_small_3), id(ext_note_3), id(ext_text_3),
+               id(ext_time_3)},
               {id(ext_tile_4), id(ext_icon_4), id(ext_caption_4), id(ext_header_4), id(ext_body_4), id(ext_large_4),
-               id(ext_small_4), id(ext_note_4), id(ext_text_4)},
+               id(ext_small_4), id(ext_note_4), id(ext_text_4),
+               id(ext_time_4)},
               {id(ext_tile_5), id(ext_icon_5), id(ext_caption_5), id(ext_header_5), id(ext_body_5), id(ext_large_5),
-               id(ext_small_5), id(ext_note_5), id(ext_text_5)},
+               id(ext_small_5), id(ext_note_5), id(ext_text_5),
+               id(ext_time_5)},
           };
           for (int slot = 0; slot < 5; slot++)
             extension::apply(slot, widgets[slot], tiles[slot]);
