@@ -114,10 +114,12 @@ inline std::vector<Appointment> upcoming() {
   std::vector<Appointment> result;
   for (const auto &item : state().appointments)
     if (listed(item) && (now.empty() || item.end.empty() || item.end > now)) {
-      result.push_back(item);
+      // The flag goes before this appointment's own title, before views_of() joins titles of the same day
+      Appointment shown = item;
       const Source *source = source_of(item);
       if (source != nullptr && source->local && source->site == home::STENKULLA)
-        result.back().summary = FLAG_SWEDEN + result.back().summary;
+        shown.summary = FLAG_SWEDEN + item.summary;
+      result.push_back(shown);
     }
   return result;
 }
