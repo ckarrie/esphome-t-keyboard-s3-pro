@@ -86,6 +86,7 @@ constexpr uint8_t HID_K = 0x0E;
 constexpr uint8_t HID_L = 0x0F;
 constexpr uint8_t HID_M = 0x10;
 constexpr uint8_t HID_O = 0x12;
+constexpr uint8_t HID_F20 = 0x6F;
 
 // Ticker speed in pixels per second (LVGL default: 40)
 constexpr uint32_t SCROLL_SPEED = 25;
