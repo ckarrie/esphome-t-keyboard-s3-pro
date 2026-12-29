@@ -58,8 +58,8 @@ jobs:
           esac
           case "$CONFIG" in
             */media-menu.yaml)
-              printf 'api_encryption_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n' >> "$SECRETS"
-              printf 'wireguard_private_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n' >> "$SECRETS"
+              printf 'api_encryption_key: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="\n' >> "$SECRETS"
+              printf 'wireguard_private_key: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="\n' >> "$SECRETS"
               ;;
           esac
           echo "CONFIG=$CONFIG" >> "$GITHUB_ENV"
