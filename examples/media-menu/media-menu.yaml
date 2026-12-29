@@ -22,7 +22,7 @@
 #                   (press: on/off, hold: choose the switch), H4 weather of the site (each press: details with
 #                   indoor temperature, then the forecast day by day, then back).
 #   Arbeit:         H1 timer (press: start/pause, knob: duration, hold: reset), H2 clock and next appointment
-#                   (${work_calendar}), H3 Teams microphone (Ctrl+Shift+M over Bluetooth, PC paired as in
+#                   (${work_calendar}; each press: the next 10 appointments one by one, then back), H3 Teams microphone (Ctrl+Shift+M over Bluetooth, PC paired as in
 #                   BT-Control), H4 time tracking (${work_time_tracking}).
 #   Spiele:         H1 ABC (letters without repetition), H2 numbers (1-6, 1-10 or 1-100, like a die),
 #                   H3 colours (six colours). In a game H1 draws (animated reveal), H2 shows the drawn values,
@@ -76,6 +76,7 @@ esphome:
     - games.h
     - extension.h
     - home.h
+    - calendar.h
   on_boot:
     priority: -100
     then:
@@ -112,6 +113,7 @@ esphome:
           site_ssids(WINDEN) = "${site_winden_ssids}";
           stenkulla_peers() = "${ha_stenkulla_peers}";
           update_site(id(site_mode));
+          calendar::state().entity = "${work_calendar}";
           set_weather(STENKULLA, "${weather_stenkulla}");
           set_weather(WINDEN, "${weather_winden}");
           set_indoor(STENKULLA, "${indoor_stenkulla}");
@@ -2455,6 +2457,7 @@ lvgl:
             styles: tile
             widgets:
               - obj:
+                  id: work_clock_box
                   x: 0
                   y: 0
                   width: 128
@@ -2488,6 +2491,44 @@ lvgl:
                       text_color: 0xABC4D2
                       text_align: center
                       text: ""
+              # One appointment (H2 presses): relative day, title, date and time
+              - obj:
+                  id: work_event_box
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  hidden: true
+                  widgets:
+                    - label:
+                        id: work_event_when
+                        x: 8
+                        y: 12
+                        width: 112
+                        long_mode: clip
+                        text_font: text_14
+                        text_color: 0x2ECC71
+                        text: ""
+                    - label:
+                        id: work_event_title
+                        x: 8
+                        y: 34
+                        width: 112
+                        height: 66
+                        long_mode: dot
+                        text_font: text_22
+                        text_color: 0xFFFFFF
+                        text: ""
+                    - label:
+                        id: work_event_day
+                        x: 8
+                        y: 102
+                        width: 112
+                        long_mode: clip
+                        text_font: text_12
+                        text_color: 0xABC4D2
+                        text: ""
         - obj:
             x: 0
             y: 256
@@ -2943,10 +2984,12 @@ interval:
             permille = std::min(1000, position * 1000 / s.duration_s);
           }
           media_menu::set_edge(id(sonos_edge), permille, color);
-  # Weather forecast of the current site (home::refresh_forecast decides when)
+  # Weather forecast of the current site and the work appointments (refresh_forecast / calendar::refresh decide when)
   - interval: 1min
     then:
-      - lambda: 'home::refresh_forecast();'
+      - lambda: |-
+          home::refresh_forecast();
+          calendar::refresh();
   # Short-press marks of H1–H4
   - interval: 200ms
     then:
@@ -3216,6 +3259,14 @@ script:
                         home::reset_timer();
                       else
                         home::toggle_timer();
+                      id(work_render).execute();
+                    } else if (key == 2) {
+                      id(navigation_feedback).execute(key);
+                      if (calendar::count() == 0)
+                        calendar::refresh_soon();
+                      calendar::next_view();
+                      if (calendar::state().view != 0)
+                        id(work_calendar_close).execute();
                       id(work_render).execute();
                     } else if (key == 3) {
                       id(navigation_feedback).execute(key);
@@ -3710,7 +3761,7 @@ script:
               break;
             }
             case SCREEN_WORK:
-              pressable[0] = pressable[2] = pressable[3] = true;
+              pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
               break;
             case SCREEN_OPTIONS:
               pressable[0] = true;
@@ -3736,6 +3787,10 @@ script:
               steps[3] = {2 + int(s.weather[s.site].days.size()), s.weather_view, COLOR_HOME};
               break;
             }
+            case SCREEN_WORK:
+              if (calendar::count() > 0)
+                steps[1] = {1 + calendar::count(), calendar::state().view, COLOR_WORK};
+              break;
             case SCREEN_DRAW: {
               const auto game = games::state().game;
               const int count = game == games::GAME_ABC       ? 2
@@ -3963,7 +4018,42 @@ script:
           lv_obj_set_hidden(id(work_timer_hint), !home::running() && !paused);
           auto now = id(sntp_time).now();
           set_text(id(work_clock), now.is_valid() ? now.strftime("%H:%M") : "--:--");
-          set_text(id(work_appointment), id(work_next_text));
+          const std::string next = calendar::next_text();
+          set_text(id(work_appointment), next.empty() ? id(work_next_text) : next);
+          {
+            // H2 presses: one appointment per view
+            const auto items = calendar::upcoming();
+            const int view = calendar::state().view;
+            const bool event = view > 0 && view <= int(items.size());
+            if (lv_obj_has_flag(id(work_clock_box), LV_OBJ_FLAG_HIDDEN) != event)
+              lv_obj_set_hidden(id(work_clock_box), event);
+            if (lv_obj_has_flag(id(work_event_box), LV_OBJ_FLAG_HIDDEN) == event)
+              lv_obj_set_hidden(id(work_event_box), !event);
+            if (event) {
+              const auto &item = items[view - 1];
+              const bool today = calendar::days_from_today(item) <= 0;
+              const bool running = calendar::running(item);
+              std::string when = running ? "jetzt" : calendar::relative_day(item);
+              if (today && !item.all_day && !running)
+                when += " " + calendar::time_of(item);
+              set_text(id(work_event_when), when);
+              static uint32_t when_color = 0;
+              const uint32_t color = running ? 0xFFB347 : today ? media_menu::COLOR_WORK : 0xABC4D2;
+              if (color != when_color) {
+                when_color = color;
+                set_color(id(work_event_when), color);
+              }
+              set_text(id(work_event_title), item.summary);
+              std::string day = home::day_text(item.date);
+              if (item.all_day)
+                day += " ganztägig";
+              else
+                day += " " + calendar::time_of(item) + (item.end.size() >= 16 && item.end.substr(0, 10) == item.date
+                                                            ? "–" + item.end.substr(11, 5)
+                                                            : "");
+              set_text(id(work_event_day), day);
+            }
+          }
           const bool bt = id(bt_connected);
           set_color(id(work_mic_icon), bt ? 0xFFFFFF : 0x50606A);
           set_text(id(work_mic_state), bt ? "Stumm" : "kein BT");
@@ -3998,6 +4088,13 @@ script:
           capture_response: true
           on_success:
             - logger.log: "Forecast received"
+  # Arbeit H2: back from the appointments after a while
+  - id: work_calendar_close
+    mode: restart
+    then:
+      - delay: 15s
+      - lambda: 'calendar::close();'
+      - script.execute: work_render
   # Zuhause H4: back from the weather details or forecast after a while
   - id: home_weather_close
     mode: restart
@@ -4742,6 +4839,10 @@ script:
               const bool paused = !home::running() && timer.remaining != 0;
               leds[0] = timer.done ? TIMER_DONE
                                    : Led{true, uint16_t(paused ? 48 : HUE_WORK), 100, uint8_t(home::running() ? 30 : 12)};
+              {
+                const bool open = calendar::state().view != 0;
+                leds[1] = {true, HUE_WORK, uint8_t(open ? 100 : 0), uint8_t(flash(2) ? 45 : open ? 30 : 12)};
+              }
               leds[2] = {id(bt_connected) || flash(3), uint16_t(id(bt_connected) ? 215 : 0), 100,
                          uint8_t(flash(3) ? 45 : 12)};
               leds[3] = {id(work_tracking) >= 0 || flash(4), HUE_WORK, uint8_t(id(work_tracking) == 1 ? 100 : 0),
@@ -4972,7 +5073,9 @@ script:
               tiles[3] = extension::info(timer_header, timer.done ? RED : media_menu::COLOR_WORK, home::timer_text());
               auto now = id(sntp_time).now();
               tiles[4] = extension::info(now.is_valid() ? now.strftime("%H:%M") : "Arbeit", media_menu::COLOR_WORK,
-                                         id(work_next_text).empty() ? "Keine Termine" : id(work_next_text));
+                                         !calendar::next_text().empty() ? calendar::next_text()
+                                         : id(work_next_text).empty()   ? "Keine Termine"
+                                                                        : id(work_next_text));
               break;
             }
             case SCREEN_HOME: {
@@ -5104,6 +5207,7 @@ script:
           } else {
             id(work_next_text) = start.size() >= 16 ? start.substr(11, 5) + " " + message : message;
           }
+          calendar::refresh_soon();
       - script.execute: work_render
   - id: knob_feedback
     mode: restart
