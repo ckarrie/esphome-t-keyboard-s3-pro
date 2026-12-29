@@ -1,6 +1,8 @@
 // Constants for media-menu.yaml.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 #include <lvgl.h>
@@ -98,6 +100,80 @@ inline void disable_scrolling(lv_obj_t *obj) {
   lv_obj_set_scrollbar_mode(obj, LV_SCROLLBAR_MODE_OFF);
   for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++)
     disable_scrolling(lv_obj_get_child(obj, i));
+}
+
+// Gauge along the screen edge: up the left side, over the rounded top, down the right side; open at the bottom
+// for the press marks. The container (128×128) gets a grey track and the coloured indicator as children.
+constexpr int32_t EDGE_RADIUS = 18, EDGE_WIDTH = 6, EDGE_BOTTOM = 112, EDGE_SIZE = 128;
+
+inline void edge_parts(lv_obj_t *parent, uint32_t rgb) {
+  for (int i = 0; i < 5; i++) {
+    lv_obj_t *part;
+    if (i % 2 == 1) {
+      part = lv_arc_create(parent);
+      lv_obj_set_size(part, 2 * EDGE_RADIUS, 2 * EDGE_RADIUS);
+      lv_obj_set_pos(part, i == 1 ? 0 : EDGE_SIZE - 2 * EDGE_RADIUS, 0);
+      lv_arc_set_bg_angles(part, 0, 0);
+      lv_obj_set_style_arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
+      lv_obj_set_style_arc_width(part, EDGE_WIDTH, LV_PART_INDICATOR);
+      lv_obj_set_style_arc_rounded(part, false, LV_PART_INDICATOR);
+      lv_obj_set_style_arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
+      lv_obj_set_style_bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
+      lv_obj_set_style_pad_all(part, 0, LV_PART_KNOB);
+      lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
+      lv_arc_set_angles(part, i == 1 ? 180 : 270, i == 1 ? 270 : 360);
+    } else {
+      part = lv_obj_create(parent);
+      lv_obj_set_style_border_width(part, 0, LV_PART_MAIN);
+      lv_obj_set_style_radius(part, 0, LV_PART_MAIN);
+      lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
+      lv_obj_set_style_bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
+      lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+      if (i == 2) {
+        lv_obj_set_pos(part, EDGE_RADIUS, 0);
+        lv_obj_set_size(part, EDGE_SIZE - 2 * EDGE_RADIUS, EDGE_WIDTH);
+      } else {
+        lv_obj_set_pos(part, i == 0 ? 0 : EDGE_SIZE - EDGE_WIDTH, EDGE_RADIUS);
+        lv_obj_set_size(part, EDGE_WIDTH, EDGE_BOTTOM - EDGE_RADIUS);
+      }
+    }
+    lv_obj_remove_flag(part, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(part, LV_OBJ_FLAG_SCROLLABLE);
+  }
+}
+
+// permille: 0–1000 of the length
+inline void set_edge(lv_obj_t *container, int permille, uint32_t rgb) {
+  if (lv_obj_get_child_count(container) == 0) {
+    edge_parts(container, 0x2C323D);
+    edge_parts(container, rgb);
+  }
+  constexpr float SIDE = EDGE_BOTTOM - EDGE_RADIUS, TOP = EDGE_SIZE - 2 * EDGE_RADIUS,
+                  CORNER = 1.5708f * (EDGE_RADIUS - EDGE_WIDTH / 2.0f);
+  const float lengths[5] = {SIDE, CORNER, TOP, CORNER, SIDE};
+  float left = (SIDE * 2 + TOP + CORNER * 2) * std::max(0, std::min(1000, permille)) / 1000.0f;
+  for (int i = 0; i < 5; i++) {
+    lv_obj_t *part = lv_obj_get_child(container, 5 + i);
+    const float share = std::max(0.0f, std::min(1.0f, left / lengths[i]));
+    left -= lengths[i];
+    lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, share <= 0.0f);
+    if (i % 2 == 1) {
+      const int32_t start = i == 1 ? 180 : 270;
+      lv_arc_set_angles(part, start, start + int32_t(std::lround(90 * share)));
+      lv_obj_set_style_arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
+      continue;
+    }
+    const int32_t length = std::lround(lengths[i] * share);
+    if (i == 0) {
+      lv_obj_set_pos(part, 0, EDGE_BOTTOM - length);
+      lv_obj_set_height(part, length);
+    } else if (i == 2) {
+      lv_obj_set_width(part, length);
+    } else {
+      lv_obj_set_height(part, length);
+    }
+    lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+  }
 }
 
 }  // namespace media_menu

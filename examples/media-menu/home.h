@@ -78,6 +78,8 @@ struct State {
   int list_index = 0;
   int light = -1;       // entry shown on H2 (knob: its brightness)
   int socket = -1;      // entry shown on H3
+  int armed = -1;       // socket waiting for the confirming second press (see confirmed)
+  uint32_t armed_at = 0;
   int last_scene = -1;  // shown on H1
   Site site = STENKULLA;
   bool site_known = false;  // false: no Wi-Fi name matched yet in automatic mode
@@ -529,6 +531,44 @@ inline std::string power_text(float watts) {
 }
 
 // What a press does: the entity is switched optimistically, Home Assistant reports the real state afterwards.
+// Sockets (switch.*) switch only on a second press within CONFIRM_MS; the first one arms them
+constexpr uint32_t CONFIRM_MS = 3000;
+
+inline bool needs_confirm(int index) {
+  const auto &entry = state().entries[index];
+  return entry.kind == SWITCH && entry.entity.rfind("switch.", 0) == 0;
+}
+
+inline bool is_armed(int index) {
+  const auto &s = state();
+  return s.armed == index && esphome::millis() - s.armed_at < CONFIRM_MS;
+}
+
+// true: switch now; false: armed, press again
+inline bool confirmed(int index) {
+  auto &s = state();
+  if (!needs_confirm(index) || is_armed(index)) {
+    if (s.armed >= 0) {
+      s.armed = -1;
+      changed();
+    }
+    return true;
+  }
+  s.armed = index;
+  s.armed_at = esphome::millis();
+  changed();
+  return false;
+}
+
+// Every second: disarm after CONFIRM_MS
+inline void expire_armed() {
+  auto &s = state();
+  if (s.armed >= 0 && !is_armed(s.armed)) {
+    s.armed = -1;
+    changed();
+  }
+}
+
 inline const char *action_for(int index) {
   auto &entry = state().entries[index];
   if (entry.kind == SCENE) {
