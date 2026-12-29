@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <span>
@@ -39,8 +40,20 @@ struct Entry {
 // List opened on one of the keys H1–H3 of the Zuhause view
 enum List : uint8_t { LIST_NONE, LIST_SCENES, LIST_LIGHTS, LIST_SWITCHES };
 
+// Weather of a site (H4): condition and attributes of a weather entity
+struct Weather {
+  std::string entity;
+  std::string condition;  // Home Assistant condition, e.g. "partlycloudy"; empty while unknown
+  float temperature = NAN;
+  float humidity = NAN;
+  float wind = NAN;       // km/h
+  float pressure = NAN;   // hPa
+};
+
 struct State {
   std::vector<Entry> entries;
+  Weather weather[SITE_COUNT];
+  bool weather_details = false;  // H4 shows humidity, wind and pressure instead of the condition
   List list = LIST_NONE;
   int list_index = 0;
   int light = -1;       // entry shown on H2 (knob: its brightness)
@@ -57,6 +70,10 @@ inline State &state() {
 }
 
 inline void changed() { state().changes++; }
+
+// Both Home Assistants may know the same entity id (e.g. a stale copy of a mirrored entity, always
+// "unavailable"). Such a state must not overwrite a real one from the other Home Assistant.
+inline bool is_unavailable(const std::string &value) { return value == "unavailable" || value == "unknown"; }
 
 inline std::vector<int> of_kind(Kind kind) {
   std::vector<int> result;
@@ -141,6 +158,7 @@ inline bool update_site(int mode) {
   s.site_known = known;
   if (moved) {
     s.list = LIST_NONE;
+    s.weather_details = false;
     s.last_scene = -1;
     s.light = first_of_kind(LIGHT);
     s.socket = first_of_kind(SWITCH);
@@ -166,6 +184,8 @@ inline void add(Site site, Kind kind, const std::string &entity, const std::stri
   api->subscribe_home_assistant_state(entity, {}, [index](esphome::StringRef value) {
     auto &entry = state().entries[index];
     const std::string text = value.str();
+    if (is_unavailable(text) && entry.on >= 0)
+      return;
     entry.on = text == "on" ? 1 : text == "off" ? 0 : -1;
     if (entry.on != 1 && entry.kind == LIGHT)
       entry.level = entry.on == 0 ? 0 : -1;
@@ -181,6 +201,76 @@ inline void add(Site site, Kind kind, const std::string &entity, const std::stri
       changed();
     });
   }
+}
+
+// Weather entity of a site; its state and attributes follow Home Assistant
+inline void set_weather(Site site, const std::string &entity) {
+  state().weather[site].entity = entity;
+  auto *api = esphome::api::global_api_server;
+  if (api == nullptr)
+    return;
+  api->subscribe_home_assistant_state(entity, {}, [site](esphome::StringRef value) {
+    const std::string text = value.str();
+    auto &weather = state().weather[site];
+    if (is_unavailable(text) && !weather.condition.empty())
+      return;
+    weather.condition = is_unavailable(text) ? "" : text;
+    changed();
+  });
+  // Numbers only, a stale copy sends none
+  auto number = [api, site, &entity](const char *attribute, float Weather::*field) {
+    api->subscribe_home_assistant_state(entity, std::string(attribute), [site, field](esphome::StringRef value) {
+      const std::string text = value.str();
+      char *end = nullptr;
+      const float number = strtof(text.c_str(), &end);
+      if (text.empty() || end == text.c_str())
+        return;
+      state().weather[site].*field = number;
+      changed();
+    });
+  };
+  number("temperature", &Weather::temperature);
+  number("humidity", &Weather::humidity);
+  number("wind_speed", &Weather::wind);
+  number("pressure", &Weather::pressure);
+}
+
+// MDI icon and German text of a Home Assistant weather condition
+inline const char *weather_icon(const std::string &condition) {
+  static const struct {
+    const char *condition, *icon;
+  } ICONS[] = {
+      {"clear-night", "\U000F0594"}, {"cloudy", "\U000F0590"},        {"exceptional", "\U000F05D6"},
+      {"fog", "\U000F0591"},         {"hail", "\U000F0592"},          {"lightning", "\U000F0593"},
+      {"lightning-rainy", "\U000F067E"}, {"partlycloudy", "\U000F0595"}, {"pouring", "\U000F0596"},
+      {"rainy", "\U000F0597"},       {"snowy", "\U000F0598"},         {"snowy-rainy", "\U000F067F"},
+      {"sunny", "\U000F0599"},       {"windy", "\U000F059D"},         {"windy-variant", "\U000F059E"},
+  };
+  for (const auto &item : ICONS)
+    if (condition == item.condition)
+      return item.icon;
+  return "\U000F0625";  // help-circle-outline
+}
+
+inline const char *weather_text(const std::string &condition) {
+  static const struct {
+    const char *condition, *text;
+  } TEXTS[] = {
+      {"clear-night", "Klar"},        {"cloudy", "Bewölkt"},        {"exceptional", "Unwetter"},
+      {"fog", "Nebel"},               {"hail", "Hagel"},            {"lightning", "Gewitter"},
+      {"lightning-rainy", "Gewitter"}, {"partlycloudy", "Wolkig"}, {"pouring", "Starkregen"},
+      {"rainy", "Regen"},             {"snowy", "Schnee"},          {"snowy-rainy", "Schneeregen"},
+      {"sunny", "Sonnig"},            {"windy", "Windig"},          {"windy-variant", "Windig"},
+  };
+  for (const auto &item : TEXTS)
+    if (condition == item.condition)
+      return item.text;
+  return condition.empty() ? "Wetter" : "Unbekannt";
+}
+
+inline void toggle_weather_details() {
+  state().weather_details = !state().weather_details;
+  changed();
 }
 
 // Sends a Home Assistant action only to the Home Assistant of the site (both may be connected via the tunnel).
@@ -216,15 +306,6 @@ inline bool call(Site site, const char *action, const std::vector<std::pair<std:
 inline bool call(int index, const char *action) {
   const auto &entry = state().entries[index];
   return call(entry.site, action, {{"entity_id", entry.entity}});
-}
-
-// Lights and switch.* entities of the current site, for "Alles aus"
-inline std::string all_off_entities() {
-  std::string result;
-  for (const auto &entry : state().entries)
-    if (entry.site == state().site && (entry.kind == LIGHT || entry.entity.rfind("switch.", 0) == 0))
-      result += (result.empty() ? "" : ",") + entry.entity;
-  return result;
 }
 
 // What a press does: the entity is switched optimistically, Home Assistant reports the real state afterwards.
