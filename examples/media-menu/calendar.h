@@ -15,6 +15,8 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
+#include "home.h"
+
 namespace calendar {
 
 constexpr size_t MAX_APPOINTMENTS = 10;
@@ -24,12 +26,16 @@ constexpr int LOOKAHEAD_DAYS = 60;
 // LISTED: shown in Arbeit (H2 and the extension module); BIRTHDAYS: only for the birthday confetti
 enum Role : uint8_t { LISTED, BIRTHDAYS };
 
-// A calendar with its short name and colour (shown above the title)
+// A calendar with its short name and colour (shown above the title). site: the Home Assistant that knows it (only
+// that one is asked, an unknown entity fails the whole request); local: only shown and reminded of at that site
+// (e.g. the waste calendar of each house).
 struct Source {
   std::string entity;
   std::string name;
   uint32_t color;
   Role role = LISTED;
+  home::Site site = home::WINDEN;
+  bool local = false;
 };
 
 struct Appointment {
@@ -43,7 +49,8 @@ struct Appointment {
 
 struct State {
   std::vector<Source> sources;
-  std::string entities;  // comma separated
+  std::string entities;  // comma separated, all sites
+  std::string site_entities[home::SITE_COUNT];
   std::vector<Appointment> appointments;  // sorted, at most MAX_APPOINTMENTS
   uint32_t requested = 0;  // millis of the last request, 0: never
   uint32_t fetched = 0;    // millis of the last answer with the entity, 0: never
@@ -59,10 +66,13 @@ inline State &state() {
   return s;
 }
 
-inline void add(const std::string &entity, const std::string &name, uint32_t color, Role role = LISTED) {
+inline void add(const std::string &entity, const std::string &name, uint32_t color, Role role = LISTED,
+                home::Site site = home::WINDEN, bool local = false) {
   auto &s = state();
-  s.sources.push_back({entity, name, color, role});
+  s.sources.push_back({entity, name, color, role, site, local});
   s.entities += (s.entities.empty() ? "" : ",") + entity;
+  auto &list = s.site_entities[site];
+  list += (list.empty() ? "" : ",") + entity;
 }
 
 inline const Source *source_of(const Appointment &item) {
@@ -83,7 +93,8 @@ inline std::string now_key() {
 
 inline bool listed(const Appointment &item) {
   const Source *source = source_of(item);
-  return source == nullptr || source->role == LISTED;
+  return source == nullptr ||
+         (source->role == LISTED && (!source->local || source->site == home::state().site));
 }
 
 // Listed appointments not over yet
@@ -333,15 +344,25 @@ inline void parse(uint32_t round, JsonArrayConst events) {
                              [&now](const Appointment &item) {
                                if (!now.empty() && item.end <= now)
                                  return true;
-                               return !listed(item) && days_from_today(item) != 0;
+                               const Source *source = source_of(item);
+                               return source != nullptr && source->role != LISTED && days_from_today(item) != 0;
                              }),
               items.end());
+  // Each Home Assistant answers for its own calendars: the answers of one round add up
+  if (s.fetched_round == round) {
+    for (const auto &old : s.appointments) {
+      bool known = false;
+      for (const auto &item : items)
+        known |= item.source == old.source && item.start == old.start && item.summary == old.summary;
+      if (!known)
+        items.push_back(old);
+    }
+    std::stable_sort(items.begin(), items.end(),
+                     [](const Appointment &a, const Appointment &b) { return a.start < b.start; });
+  }
   // H2 shows the first 10 of all, the extension module the next ones of each calendar group
   if (items.size() > MAX_STORED)
     items.resize(MAX_STORED);
-  // Both Home Assistants may answer; a stale copy of the entity must not replace real appointments
-  if (s.fetched_round == round && items.size() < s.appointments.size())
-    return;
   s.fetched_round = round;
   ESP_LOGI("calendar", "%u appointments from %u calendars", unsigned(items.size()), unsigned(s.sources.size()));
   s.appointments = std::move(items);
@@ -351,9 +372,8 @@ inline void parse(uint32_t round, JsonArrayConst events) {
   changed();
 }
 
-// Sends calendar.get_events for all calendars to every connected Home Assistant (only one of them knows them; the
-// other one fails). The response template keeps calendar, start, end and summary only: Teams invitations have long
-// descriptions.
+// Sends calendar.get_events to every connected Home Assistant, each with the calendars of its site (Source::site).
+// The response template keeps calendar, start, end and summary only: Teams invitations have long descriptions.
 inline void request() {
   using namespace esphome::api;
   auto *api = global_api_server;
@@ -381,12 +401,15 @@ inline void request() {
   for (auto &client : api->active_clients()) {
     if (!client->is_authenticated())
       continue;
+    const std::string &entities = s.site_entities[home::site_of_client(client)];
+    if (entities.empty())
+      continue;
     HomeassistantActionRequest request;
     request.service = esphome::ProgmemStringRef(ACTION, sizeof(ACTION) - 1);
     request.data.init(2);
     auto &target = request.data.emplace_back();
     target.key = esphome::ProgmemStringRef("entity_id", 9);
-    target.value = esphome::ProgmemStringRef(s.entities.c_str(), s.entities.size());
+    target.value = esphome::ProgmemStringRef(entities.c_str(), entities.size());
     auto &until_item = request.data.emplace_back();
     until_item.key = esphome::ProgmemStringRef("end_date_time", 13);
     until_item.value = esphome::ProgmemStringRef(end, strlen(end));
@@ -397,7 +420,7 @@ inline void request() {
     sent_count += sent;
     api->register_action_response_callback(request.call_id, sent, [round](const ActionResponse &response) {
       if (!response.is_success()) {
-        // Expected from the Home Assistant without the calendar
+        // e.g. a calendar unknown to this Home Assistant
         ESP_LOGD("calendar", "%.*s", int(response.get_error_message().size()),
                  response.get_error_message().c_str());
         return;

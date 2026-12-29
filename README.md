@@ -417,7 +417,7 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
 | 2 Mehr | Reaktion | Simon | Quiz | Rekorde | – |
 | 3 Reaktion / Simon | Spielfeld (jede Taste) | Spielfeld | Spielfeld | Spielfeld | – |
 | 3 Quiz | Frage; Druck: neue Frage | Antwort 1 | Antwort 2 | Antwort 3 | Kategorie |
-| 2 Auto (Zuhause, E5) | Akku und Reichweite | Laden an/aus (zweimal drücken) | Ladestrom | PV und Netz | Ladestrom (6–32 A) |
+| 2 Auto (Zuhause, E5) | Akku und Reichweite | Laden an/aus (zweimal drücken) | Ladestrom | PV und Netz (Stenkulla: Ladeziegel) | Ladestrom (6–32 A) |
 | 2 ABC / Zahlen / Farben | Ergebnis; zieht das nächste | bisher gezogen | Modus (ABC: alle 26 / ohne Q, X, Y; Zahlen: 1–6 / 1–10 / 1–100) | neue Runde | – |
 | 3 Geräteauswahl | Liste; verbindet den ausgewählten Eintrag | Neues Gerät koppeln (60 s) | Gerät entfernen (zweimal drücken) | Details zum Eintrag | Eintrag wählen |
 
@@ -442,10 +442,10 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
 - Die Hintergrundbeleuchtung geht nach der in den Optionen gewählten Zeit ohne Bedienung aus (Standard: zehn Minuten); in der VLC-Ansicht nur, wenn VLC nicht spielt, in der Sonos-Ansicht nur ohne Wiedergabe. Dimmen und Wecken wie im VLC-Beispiel.
 - **Bildschirmschoner** „Weiß/Schwarz“: Gegen eingebrannte Symbole wechseln die Displays nach dem Abschalten 30 Sekunden lang vollflächig zwischen Weiß und Schwarz, bleiben dann schwarz und LVGL zeichnet nicht mehr, bis die Beleuchtung wieder angeht. „Ambient“ lässt stattdessen langsame Farbverläufe über alle Displays wandern, dazu klein die Uhrzeit; die LEDs atmen mit. „Tageszeit“ nimmt Farben von Morgenrot bis Nachtblau, „Wetter“ die Farben der aktuellen Wetterlage. Ambient läuft von 6 bis 23 Uhr, nachts geht das Display aus. Der erste Tastendruck oder Dreh beendet Ambient nur.
 - **Lautstärke**: Beim Drehen in VLC und Sonos zeigt ein Bogen am Displayrand kurz die Lautstärke, rot bei Stummschaltung.
-- **Müll-Erinnerung**: Ab 16 Uhr am Vortag bis 10 Uhr am Abholtag zeigt H4 im Hauptmenü die Tonnen aus dem Müll-Kalender in ihren Farben (Rest grau, Bio braun, Papier blau, Gelber Sack gelb, Glas grün), die LED atmet. Ein Druck auf H4 bestätigt (bis zum Neustart).
+- **Müll-Erinnerung**: Ab 16 Uhr am Vortag bis 10 Uhr am Abholtag zeigt H4 im Hauptmenü die Tonnen aus dem Müll-Kalender des aktuellen Standorts in ihren Farben (Rest grau, Bio/Lebensmittelabfall braun, Papier blau, Gelber Sack/Wertstoffe gelb, Glas grün), die LED atmet. Winden nutzt die `waste_collection_schedule`-Kalender, Stenkulla `waste_stenkulla` (Västervik Miljö & Energi). Jeder Müllkalender wird nur beim Home Assistant seines Standorts abgefragt (`calendar::add(..., calendar::LISTED, STENKULLA, true)`) und erscheint auch in Arbeit nur dort. Ein Druck auf H4 bestätigt (bis zum Neustart).
 - **Geburtstag**: Hat jemand laut `birthday_calendar` Geburtstag, regnet ab 7 Uhr einmal Konfetti über alle Displays und H1 zeigt eine Karte mit Torte und Namen. Ein Tastendruck beendet die Animation.
 - **Türklingel** (Winden): Klingelt es (`doorbell_sensor`), geht das Display an, alle LEDs blinken orange und H2/H3 zeigen das Bild von `doorbell_camera` (alle 3 Sekunden neu, über `ha_winden_url` mit dem Kamera-Token aus Home Assistant). Nach 30 Sekunden oder einem Tastendruck ist die Ansicht wieder weg.
-- **Auto** (Winden): Mit Erweiterungsmodul zeigt Zuhause E5 Akkustand (auch als Rand) und Ladezustand des Autos (`car_*`), ein Druck öffnet die Detailansicht: Akku und Reichweite, Laden an/aus mit Bestätigung (H2 zweimal), Ladestrom per Drehregler (wird nach 1,5 Sekunden ohne Drehen gesetzt), PV-Leistung und Netzbezug (`pv_power`, `grid_power`).
+- **Auto**: Mit Erweiterungsmodul zeigt Zuhause E5 Akkustand (auch als Rand) und Ladezustand des Autos (`car_*`), ein Druck öffnet die Detailansicht: Akku und Reichweite, Laden an/aus mit Bestätigung (H2 zweimal), Ladestrom per Drehregler (wird nach 1,5 Sekunden ohne Drehen gesetzt), PV-Leistung und Netzbezug (`pv_power`, `grid_power`). Die Daten des Autos kommen vom Home Assistant in Winden, in Stenkulla über den WireGuard-Tunnel. In Stenkulla lädt das Auto am Ladeziegel: Ladeleistung und H4 kommen dann von dessen Messsteckdose (`car_plug_stenkulla`), über 100 W gilt als „lädt“.
 
 Einrichtung: `examples/media-menu/secrets.yaml` mit denselben Werten wie für das [VLC-Beispiel](#beispiel-vlc-per-http-steuern) anlegen, ergänzt um `api_encryption_key` (32 Byte Base64, z. B. `openssl rand -base64 32`), `wireguard_private_key` (siehe unten) sowie `wifi_winden_ssid` und `wifi_winden_password` für das zweite WLAN (die Tastatur verbindet sich mit dem erreichbaren). Dann flashen:
 
@@ -472,7 +472,7 @@ Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken:
 | VLC | −10 s | +10 s | Vollbild an/aus | Untertitel wechseln | Zufall an/aus |
 | BT-Control | Rücklauf | Vorlauf | Stopp | leiser | lauter |
 | Sonos | Cover; lang drücken: Zufall an/aus | Titel; lang drücken: Wiederholen (aus / alle / Titel) | Interpret; lang drücken: Stumm an/aus | −15 s | +15 s |
-| Zuhause | Favorit 1 | Favorit 2 | Favorit 3 | Favorit 4 | Favorit 5 bzw. Auto (Winden) |
+| Zuhause | Favorit 1 | Favorit 2 | Favorit 3 | Favorit 4 | Auto (sonst Favorit 5) |
 | Arbeit | Kalender 1 (z. B. Arbeit) | Kalender 2 (Familie) | Kalender 3 (Charlotte) | Kalender 4 (Müll) | PC sperren (Meta+L) |
 | ABC / Zahlen / Farben | vorheriger Wert | davor | … | … | fünftletzter Wert |
 | Spiele, Mehr, Optionen, Geräteauswahl | – | – | – | – | – |

@@ -73,7 +73,10 @@ substitutions:
   ha_winden_url: https://ha.karrie.software
   doorbell_sensor: binary_sensor.reolink_doorbell_poe_karrie_besucher
   doorbell_camera: camera.reolink_doorbell_poe_karrie_flussig
-  # Car (Zuhause E5 in Winden, details on the host keys): charge level, range, charging, charging current, PV
+  # Waste calendar of Stenkulla (in its Home Assistant; the Winden ones are added in on_boot)
+  waste_stenkulla: calendar.vastervik_miljo_energi
+  # Car (Zuhause E5, details on the host keys): charge level, range, charging, charging current, PV. The car's
+  # entities come from the Home Assistant in Winden (also in Stenkulla, via the tunnel).
   car_battery: sensor.xpeng_025715_battery
   car_range: sensor.xpeng_025715_range
   car_power: sensor.xpeng_025715_charge_power
@@ -82,6 +85,8 @@ substitutions:
   car_current: number.xpeng_025715_charge_current_limit
   pv_power: sensor.summe_leistung_pv
   grid_power: sensor.modbus_alpha_ess_total_power_grid
+  # Stenkulla: the car charges from a portable charger on a measuring plug
+  car_plug_stenkulla: sensor.nous_a1t_stenkulla_001_power
 
 esphome:
   name: t-keyboard-media
@@ -147,8 +152,11 @@ esphome:
           calendar::add("${work_calendar}", "Arbeit", media_menu::COLOR_WORK);
           calendar::add("calendar.familie_karrie", "Familie", 0x5AA9FF);
           calendar::add("calendar.charlotte", "Charlotte", 0xFF7FB0);
+          // Waste: asked from the Home Assistant of its house and only shown there (also the reminder on H4)
           for (const char *waste : {"restmull", "bioabfall", "papier", "gelber_sack", "glasbox"})
-            calendar::add(std::string("calendar.waste_collection_schedule_termine_winden_") + waste, "Müll", 0xC8A060);
+            calendar::add(std::string("calendar.waste_collection_schedule_termine_winden_") + waste, "Müll", 0xC8A060,
+                          calendar::LISTED, WINDEN, true);
+          calendar::add("${waste_stenkulla}", "Müll", 0xC8A060, calendar::LISTED, STENKULLA, true);
           // Only for the confetti on the day (not listed in Arbeit)
           calendar::add("${birthday_calendar}", "Geburtstag", 0xFF7FB0, calendar::BIRTHDAYS);
           set_weather(STENKULLA, "${weather_stenkulla}");
@@ -3411,9 +3419,10 @@ lvgl:
               - label:
                   align: top_mid
                   y: 8
+                  id: car_pv_icon
                   text_font: mdi_52
                   text_color: 0xFDD835
-                  text: "\U000F0A72" # mdi:solar-power
+                  text: "\U000F0A72" # mdi:solar-power (Stenkulla: power-plug)
               - label:
                   id: car_pv
                   align: top_mid
@@ -5183,7 +5192,7 @@ script:
           lv_obj_set_style_text_color(id(car_charge_icon), lv_color_hex(charging ? 0x66E096 : 0xFFFFFF), LV_PART_MAIN);
           std::string state = extras::car_state_text();
           if (charging)
-            state += " " + extras::kw_text(c.power);
+            state += " " + extras::kw_text(extras::car_power_kw());
           set(id(car_charge_state), state);
           const bool stop = charging || c.charging == 1;
           set(id(car_charge_note), extras::car_armed() ? (stop ? "Nochmal: stoppen" : "Nochmal: starten")
@@ -5195,10 +5204,20 @@ script:
           lv_obj_set_style_text_color(id(car_limit), lv_color_hex(c.wanted_limit >= 0 ? 0xFFB347 : 0xFFFFFF),
                                       LV_PART_MAIN);
           set(id(car_limit_note), c.wanted_limit >= 0 ? "wird gesendet …" : "Drehregler");
-          set(id(car_pv), std::isnan(c.pv) ? "–" : extras::kw_text(c.pv / 1000.0f));
-          set(id(car_grid), std::isnan(c.grid) ? ""
-                            : c.grid >= 0 ? "Bezug " + extras::kw_text(c.grid / 1000.0f)
-                                          : "Einspeisung " + extras::kw_text(-c.grid / 1000.0f));
+          // H4: PV and grid in Winden, the measuring plug of the portable charger in Stenkulla
+          if (extras::car_at_plug()) {
+            set(id(car_pv_icon), "\U000F06A5");
+            lv_obj_set_style_text_color(id(car_pv_icon), lv_color_hex(charging ? 0x66E096 : 0xFFFFFF), LV_PART_MAIN);
+            set(id(car_pv), extras::kw_text(c.plug / 1000.0f));
+            set(id(car_grid), "Ladeziegel");
+          } else {
+            set(id(car_pv_icon), "\U000F0A72");
+            lv_obj_set_style_text_color(id(car_pv_icon), lv_color_hex(0xFDD835), LV_PART_MAIN);
+            set(id(car_pv), std::isnan(c.pv) ? "–" : extras::kw_text(c.pv / 1000.0f));
+            set(id(car_grid), std::isnan(c.grid) ? ""
+                              : c.grid >= 0 ? "Bezug " + extras::kw_text(c.grid / 1000.0f)
+                                            : "Einspeisung " + extras::kw_text(-c.grid / 1000.0f));
+          }
   # A key or the knob ends the ambient screen saver or the doorbell picture (the press does nothing else)
   - id: interrupt_end
     then:
@@ -6358,7 +6377,7 @@ script:
             }
             case SCREEN_HOME:
             case SCREEN_CAR: {
-              // Winden: E5 shows the car (press: details on the host keys)
+              // E5 shows the car (press: details on the host keys)
               const bool car = extras::car_shown();
               const auto favourites = home::favourites();
               for (int slot = 0; id(current_screen) == SCREEN_HOME && slot < (car ? 4 : 5) &&
@@ -6367,7 +6386,7 @@ script:
               if (car) {
                 const auto &c = extras::car();
                 const std::string note = extras::car_charging()
-                                             ? "lädt " + extras::kw_text(c.power)
+                                             ? "lädt " + extras::kw_text(extras::car_power_kw())
                                          : std::isnan(c.range) ? std::string(extras::car_state_text())
                                                                : std::to_string(int(std::lround(c.range))) + " km";
                 tiles[4] = extension::time("XPENG", extras::CAR_COLOR,
@@ -6871,6 +6890,13 @@ sensor:
     internal: true
     on_value:
       - lambda: 'extras::car().current_limit = x;'
+      - script.execute: car_render
+  - platform: homeassistant
+    id: car_plug_power
+    entity_id: ${car_plug_stenkulla}
+    internal: true
+    on_value:
+      - lambda: 'extras::car().plug = x;'
       - script.execute: car_render
   - platform: homeassistant
     id: pv_power_w

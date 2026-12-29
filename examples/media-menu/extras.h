@@ -53,7 +53,7 @@ inline Bin bin_of(const std::string &summary) {
   auto has = [&](const char *word) { return text.find(word) != std::string::npos; };
   if (has("rest"))
     return {0x9AA3AD, 0, 0};
-  if (has("bio"))
+  if (has("bio") || has("lebensmittel"))
     return {0x9C6B3C, 25, 100};
   if (has("papier") || has("pappe"))
     return {0x2F7BEA, 220, 100};
@@ -334,7 +334,7 @@ inline bool &ambient_on() {
   return on;
 }
 
-// ---- Car (Zuhause, Winden): charge level, charging power, charging current set with the knob, PV ----
+// ---- Car (Zuhause): charge level, charging power, charging current set with the knob, PV ----
 
 struct Car {
   float battery = NAN;       // %
@@ -344,6 +344,7 @@ struct Car {
   int charging = -1;         // switch, -1 unknown
   std::string charge_state;  // e.g. "Charging"
   float pv = NAN;            // W
+  float plug = NAN;          // W, measuring plug of the portable charger in Stenkulla
   float grid = NAN;          // W, positive: import
   int wanted_limit = -1;     // A, set with the knob, waits to be sent
   uint32_t wanted_at = 0;
@@ -361,8 +362,14 @@ inline Car &car() {
 
 inline bool car_known() { return !std::isnan(car().battery); }
 
-// Zuhause E5: only in Winden, where the car's Home Assistant is
-inline bool car_shown() { return car_known() && home::state().site == home::WINDEN; }
+// Zuhause E5 at both sites, as long as the Home Assistant in Winden (via the tunnel) reports the car
+inline bool car_shown() { return car_known(); }
+
+// Stenkulla: the car charges from a portable charger on a measuring plug instead of the wallbox
+inline bool car_at_plug() { return home::state().site == home::STENKULLA && !std::isnan(car().plug); }
+
+// Charging power in kW: from the plug in Stenkulla, otherwise from the car
+inline float car_power_kw() { return car_at_plug() ? car().plug / 1000.0f : car().power; }
 
 inline int car_limit() {
   const auto &c = car();
@@ -394,6 +401,8 @@ inline std::string kw_text(float kw) {
 
 inline bool car_charging() {
   const auto &c = car();
+  if (car_at_plug() && c.plug > 100.0f)
+    return true;
   return c.charge_state == "Charging" || (!std::isnan(c.power) && c.power > 0.05f);
 }
 

@@ -413,6 +413,13 @@ inline void close_weather() {
   changed();
 }
 
+// Site of a connected Home Assistant: Stenkulla by its address, every other one is Winden
+template<typename Client> inline Site site_of_client(Client &client) {
+  char buffer[esphome::socket::SOCKADDR_STR_LEN];
+  const std::string peer = client->get_peername_to(std::span<char, esphome::socket::SOCKADDR_STR_LEN>(buffer));
+  return in_list(stenkulla_peers(), peer) ? STENKULLA : WINDEN;
+}
+
 // Sends a Home Assistant action only to the Home Assistant of the site (both may be connected via the tunnel)
 inline bool send(Site site, const esphome::api::HomeassistantActionRequest &request) {
   auto *api = esphome::api::global_api_server;
@@ -422,9 +429,7 @@ inline bool send(Site site, const esphome::api::HomeassistantActionRequest &requ
   for (auto &client : api->active_clients()) {
     if (!client->is_authenticated())
       continue;
-    char buffer[esphome::socket::SOCKADDR_STR_LEN];
-    const std::string peer = client->get_peername_to(std::span<char, esphome::socket::SOCKADDR_STR_LEN>(buffer));
-    if (in_list(stenkulla_peers(), peer) != (site == STENKULLA))
+    if (site_of_client(client) != site)
       continue;
     sent |= client->send_homeassistant_action(request);
   }
