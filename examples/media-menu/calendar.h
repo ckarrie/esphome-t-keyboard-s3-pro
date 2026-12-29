@@ -18,6 +18,7 @@
 namespace calendar {
 
 constexpr size_t MAX_APPOINTMENTS = 10;
+constexpr size_t MAX_STORED = 48;
 constexpr int LOOKAHEAD_DAYS = 60;
 
 // A calendar with its short name and colour (shown above the title)
@@ -45,6 +46,7 @@ struct State {
   uint32_t round = 0;      // request round, answers of older rounds are dropped
   uint32_t fetched_round = 0;
   int view = 0;            // H2: 0 clock with the next appointment, 1..n appointment n
+  int group_view[4] = {};  // extension module E1–E4: shown appointment of each calendar group
   uint32_t changes = 0;
 };
 
@@ -152,6 +154,69 @@ inline std::string label(const Appointment &item) {
   return relative_day(item);
 }
 
+// "jetzt", "heute 14:30", "morgen 9:00", "in 3 T" (all-day without time)
+inline std::string when_text(const Appointment &item) {
+  if (running(item))
+    return "jetzt";
+  if (item.all_day)
+    return relative_day(item);
+  return relative_day(item) + " " + time_of(item);
+}
+
+// Calendars with the same name form a group (e.g. the waste calendars); one extension display each
+struct Group {
+  std::string name;
+  uint32_t color;
+};
+
+inline std::vector<Group> groups() {
+  std::vector<Group> result;
+  for (const auto &source : state().sources) {
+    bool known = false;
+    for (const auto &group : result)
+      known |= group.name == source.name;
+    if (!known)
+      result.push_back({source.name, source.color});
+  }
+  return result;
+}
+
+// Hue 0–359 of an RGB colour, for the key LEDs
+inline uint16_t hue(uint32_t rgb) {
+  const int r = rgb >> 16 & 0xFF, g = rgb >> 8 & 0xFF, b = rgb & 0xFF;
+  const int max = std::max({r, g, b}), min = std::min({r, g, b});
+  if (max == min)
+    return 0;
+  const float d = max - min;
+  float h = max == r ? (g - b) / d : max == g ? 2 + (b - r) / d : 4 + (r - g) / d;
+  h *= 60;
+  return uint16_t(h < 0 ? h + 360 : h);
+}
+
+// Upcoming appointments of a group (all fetched ones, not only the first 10 of all calendars)
+inline std::vector<Appointment> upcoming_of(const std::string &group) {
+  std::vector<Appointment> result;
+  for (const auto &item : upcoming()) {
+    const Source *source = source_of(item);
+    if (source != nullptr && source->name == group)
+      result.push_back(item);
+  }
+  return result;
+}
+
+inline void changed() { state().changes++; }
+
+// E1–E4 press: the next appointment of that group, after the last one back to the first
+inline void next_group_view(int slot) {
+  const auto list = groups();
+  if (slot < 0 || slot >= 4 || slot >= int(list.size()))
+    return;
+  const int count = int(upcoming_of(list[slot].name).size());
+  auto &view = state().group_view[slot];
+  view = count == 0 ? 0 : (view + 1) % count;
+  changed();
+}
+
 // "14:30 Title" / "morgen Title"; empty without fetched appointments
 inline std::string next_text() {
   const auto &s = state();
@@ -163,7 +228,6 @@ inline std::string next_text() {
   return label(items.front()) + " " + items.front().summary;
 }
 
-inline void changed() { state().changes++; }
 
 inline int count() { return int(std::min(upcoming().size(), MAX_APPOINTMENTS)); }
 
@@ -175,9 +239,10 @@ inline void next_view() {
 }
 
 inline void close() {
-  if (state().view == 0)
-    return;
-  state().view = 0;
+  auto &s = state();
+  for (int &view : s.group_view)
+    view = 0;
+  s.view = 0;
   changed();
 }
 
@@ -220,8 +285,9 @@ inline void parse(uint32_t round, JsonArrayConst events) {
   items.erase(std::remove_if(items.begin(), items.end(),
                              [&now](const Appointment &item) { return !now.empty() && item.end <= now; }),
               items.end());
-  if (items.size() > MAX_APPOINTMENTS + 2)
-    items.resize(MAX_APPOINTMENTS + 2);  // some spare ones for those ending before the next refresh
+  // H2 shows the first 10 of all, the extension module the next ones of each calendar group
+  if (items.size() > MAX_STORED)
+    items.resize(MAX_STORED);
   // Both Home Assistants may answer; a stale copy of the entity must not replace real appointments
   if (s.fetched_round == round && items.size() < s.appointments.size())
     return;
