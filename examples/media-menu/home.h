@@ -2,6 +2,7 @@
 // with home::add, their states come from Home Assistant) and the work timer.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cmath>
 #include <cstdlib>
@@ -60,8 +61,10 @@ struct Weather {
     float high = NAN, low = NAN;
     float precipitation = NAN;  // mm
   };
+  Day today;               // high and low of today
   std::vector<Day> days;
-  uint32_t fetched = 0;   // millis() of the last forecast, 0: none yet
+  uint32_t fetched = 0;    // millis() of the last forecast, 0: none yet
+  uint32_t requested = 0;  // millis() of the last request, 0: none yet
 };
 
 // H4 views, one per press: now, details, then one per forecast day
@@ -269,23 +272,7 @@ inline void set_weather(Site site, const std::string &entity) {
   number("pressure", &Weather::pressure);
 }
 
-// MDI icon and German text of a Home Assistant weather condition
-inline const char *weather_icon(const std::string &condition) {
-  static const struct {
-    const char *condition, *icon;
-  } ICONS[] = {
-      {"clear-night", "\U000F0594"}, {"cloudy", "\U000F0590"},        {"exceptional", "\U000F05D6"},
-      {"fog", "\U000F0591"},         {"hail", "\U000F0592"},          {"lightning", "\U000F0593"},
-      {"lightning-rainy", "\U000F067E"}, {"partlycloudy", "\U000F0595"}, {"pouring", "\U000F0596"},
-      {"rainy", "\U000F0597"},       {"snowy", "\U000F0598"},         {"snowy-rainy", "\U000F067F"},
-      {"sunny", "\U000F0599"},       {"windy", "\U000F059D"},         {"windy-variant", "\U000F059E"},
-  };
-  for (const auto &item : ICONS)
-    if (condition == item.condition)
-      return item.icon;
-  return "\U000F0625";  // help-circle-outline
-}
-
+// German text of a Home Assistant weather condition
 inline const char *weather_text(const std::string &condition) {
   static const struct {
     const char *condition, *text;
@@ -351,14 +338,71 @@ inline void next_weather_view() {
   auto &weather = s.weather[s.site];
   s.weather_view++;
   if (s.weather_view == WEATHER_DETAILS) {
-    // The forecast is fetched while the details show, at most every 30 minutes
-    if (weather.fetched == 0 || esphome::millis() - weather.fetched > 30 * 60 * 1000)
+    if (weather.fetched == 0)
       request_forecast(s.site);
   } else if (s.weather_view >= WEATHER_DAYS + int(weather.days.size())) {
     s.weather_view = WEATHER_NOW;
   }
   changed();
 }
+
+// Every minute: forecast of the current site every 30 minutes, after a failure again after 2 minutes
+inline void refresh_forecast() {
+  const auto &s = state();
+  const auto &weather = s.weather[s.site];
+  const uint32_t age = esphome::millis() - weather.requested;
+  if (weather.requested == 0 || age > (weather.fetched != 0 ? 30u : 2u) * 60 * 1000)
+    request_forecast(s.site);
+}
+
+// Weather icon from up to four MDI glyphs on top of each other and the background gradient of the tile
+struct WeatherLayer {
+  const char *glyph;  // nullptr: unused
+  bool small;         // mdi_24 instead of mdi_52
+  uint32_t color;
+  int8_t dx, dy;      // from the centre of the icon area
+};
+struct WeatherArt {
+  uint32_t top, bottom;
+  WeatherLayer layers[4];
+};
+
+inline WeatherArt weather_art(const std::string &c) {
+  constexpr const char *SUN = "\U000F0599", *CLOUD = "\U000F015F", *MOON = "\U000F0594", *DROP = "\U000F058C",
+                       *FLAKE = "\U000F0717", *FLASH = "\U000F0241", *STAR = "\U000F04CE";
+  constexpr uint32_t YELLOW = 0xFFC531, WHITE = 0xFFFFFF, LIGHT = 0xC9D6E3, BLUE = 0x7FD3FF, ICE = 0xE3F4FF;
+  if (c == "sunny")
+    return {0x1FC8F3, 0x0B8FD8, {{SUN, false, YELLOW, 0, 0}}};
+  if (c == "clear-night")
+    return {0x4A3A8F, 0x1E1650, {{MOON, false, 0xFFD54F, -6, 4}, {STAR, true, 0xFFE082, 26, -16}}};
+  if (c == "partlycloudy")
+    return {0xFFA53A, 0xF2741D, {{SUN, false, YELLOW, 14, -8}, {CLOUD, false, WHITE, -8, 8}}};
+  if (c == "cloudy")
+    return {0x7D97B5, 0x405A7A, {{CLOUD, false, LIGHT, 14, -8}, {CLOUD, false, WHITE, -8, 6}}};
+  if (c == "rainy")
+    return {0x2D4F86, 0x122A52, {{CLOUD, false, WHITE, 0, -8}, {DROP, true, BLUE, -14, 20}, {DROP, true, BLUE, 14, 20}}};
+  if (c == "pouring")
+    return {0x2D4F86, 0x0E1F3F,
+            {{CLOUD, false, LIGHT, 0, -8}, {DROP, true, BLUE, -20, 20}, {DROP, true, BLUE, 0, 22}, {DROP, true, BLUE, 20, 20}}};
+  if (c == "snowy")
+    return {0x8EC5E8, 0x4E8CBF, {{CLOUD, false, WHITE, 0, -8}, {FLAKE, true, ICE, -14, 20}, {FLAKE, true, ICE, 14, 20}}};
+  if (c == "snowy-rainy" || c == "hail")
+    return {0x7FA7CF, 0x3F6A99, {{CLOUD, false, WHITE, 0, -8}, {FLAKE, true, ICE, -14, 20}, {DROP, true, BLUE, 14, 20}}};
+  if (c == "lightning")
+    return {0x50557A, 0x24263A, {{CLOUD, false, LIGHT, 0, -8}, {FLASH, true, YELLOW, 0, 20}}};
+  if (c == "lightning-rainy")
+    return {0x50557A, 0x24263A, {{CLOUD, false, LIGHT, 0, -8}, {FLASH, true, YELLOW, -12, 20}, {DROP, true, BLUE, 14, 20}}};
+  if (c == "fog")
+    return {0x28C48A, 0x138A63, {{"\U000F0591", false, WHITE, 0, 0}}};
+  if (c == "windy" || c == "windy-variant")
+    return {0x4FB3A6, 0x23756D, {{"\U000F059D", false, WHITE, 0, 0}}};
+  if (c == "exceptional")
+    return {0xE0574F, 0x9B2C2C, {{"\U000F05D6", false, WHITE, 0, 0}}};
+  return {0x333A44, 0x1B1F27, {{"\U000F0625", false, 0x7A8A96, 0, 0}}};
+}
+
+// Indoor view
+constexpr uint32_t INDOOR_TOP = 0xFF9A2E, INDOOR_BOTTOM = 0xE5561B;
 
 inline void close_weather() {
   if (state().weather_view == WEATHER_NOW)
@@ -424,6 +468,7 @@ inline void request_forecast(Site site) {
   type.value = esphome::ProgmemStringRef("daily", 5);
   request.call_id = api->next_action_response_call_id();
   request.wants_response = true;
+  state().weather[site].requested = std::max<uint32_t>(esphome::millis(), 1);
   const bool sent = send(site, request);
   ESP_LOGD("home", "Forecast %s requested (call %u)", entity.c_str(), unsigned(request.call_id));
   api->register_action_response_callback(request.call_id, sent, [site, entity](const ActionResponse &response) {
@@ -443,13 +488,16 @@ inline void request_forecast(Site site) {
     for (JsonObjectConst item : response.get_json()["response"][entity]["forecast"].as<JsonArrayConst>()) {
       Weather::Day day;
       day.date = std::string(item["datetime"] | "").substr(0, 10);
-      if (day.date.size() != 10 || day.date <= std::string(today))
+      if (day.date.size() != 10 || day.date < std::string(today))
         continue;
       day.condition = item["condition"] | "";
       day.high = item["temperature"] | NAN;
       day.low = item["templow"] | NAN;
       day.precipitation = item["precipitation"] | NAN;
-      days.push_back(day);
+      if (day.date == today)
+        state().weather[site].today = day;
+      else
+        days.push_back(day);
       if (days.size() == FORECAST_DAYS)
         break;
     }
@@ -466,13 +514,13 @@ inline bool call(int index, const char *action) {
   return call(entry.site, action, {{"entity_id", entry.entity}});
 }
 
-// "820 W" below 1 kW, otherwise "1,63 kW"
+// "820 W" below 1 kW, otherwise "1,6 kW"
 inline std::string power_text(float watts) {
   char text[16];
   if (watts < 999.5f)
     snprintf(text, sizeof(text), "%.0f W", watts);
   else
-    snprintf(text, sizeof(text), "%.2f kW", watts / 1000);
+    snprintf(text, sizeof(text), "%.1f kW", watts / 1000);
   std::string result = text;
   for (auto &c : result)
     if (c == '.')

@@ -593,47 +593,54 @@ image:
           id(sonos_logo_loaded).clear();
           lv_obj_set_hidden(id(sonos_logo_image), true);
 
-# Montserrat like the built-in LVGL fonts, but with Latin glyphs (umlauts, accents) for titles and playlist entries.
+# Outfit (geometric, for values, states and numbers) and Barlow Semi Condensed (narrow, more text per line, for
+# names, headers and lists), both with Latin glyphs (umlauts, accents) for titles and playlist entries.
 # Icons come from Material Design Icons in their final size; scaled labels would be transformed in software.
 font:
-  - file: "gfonts://Montserrat@500"
+  - file: "gfonts://Barlow Semi Condensed@500"
     id: text_14
-    size: 14
+    size: 16
     bpp: 4
     glyphsets: [GF_Latin_Core]
-  - file: "gfonts://Montserrat@500"
+  - file: "gfonts://Outfit@500"
     id: text_22
     size: 22
     bpp: 4
     glyphsets: [GF_Latin_Core]
   # Host addresses, which do not fit in text_14
-  - file: "gfonts://Montserrat@500"
+  - file: "gfonts://Barlow Semi Condensed@500"
     id: text_12
-    size: 12
+    size: 14
     bpp: 4
     glyphs: "0123456789ABCDEF:"
   # Games: letters and single digits, two digits, three digits
-  - file: "gfonts://Montserrat@700"
+  - file: "gfonts://Outfit@700"
     id: draw_104
     size: 104
     bpp: 4
     glyphs: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789?"
-  - file: "gfonts://Montserrat@700"
+  - file: "gfonts://Outfit@700"
     id: draw_80
     size: 80
     bpp: 4
     glyphs: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-  - file: "gfonts://Montserrat@700"
+  - file: "gfonts://Outfit@700"
     id: draw_56
     size: 56
     bpp: 4
     glyphs: "0123456789"
   # Timer and clock (Arbeit)
-  - file: "gfonts://Montserrat@700"
+  - file: "gfonts://Outfit@600"
     id: time_36
     size: 36
     bpp: 4
     glyphs: "0123456789:"
+  # Weather and indoor temperature, ring values
+  - file: "gfonts://Outfit@600"
+    id: value_44
+    size: 44
+    bpp: 4
+    glyphs: "0123456789,-–°"
   - file: &mdi_font
       type: web
       url: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf
@@ -647,9 +654,7 @@ font:
     # volume-plus,
     # areas: home, briefcase, creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off,
     # microphone-off, video-off, hand-back-right, monitor-lock, target, coffee, briefcase-clock, pause,
-    # timer-outline, calendar-clock,
-    # weather: night, cloudy, alert-circle-outline, fog, hail, lightning, lightning-rainy, partly-cloudy, pouring,
-    # rainy, snowy, snowy-rainy, sunny, windy, windy-variant, help-circle-outline
+    # timer-outline, calendar-clock
     glyphs: ["\U000F075A", "\U000F057C", "\U000F00AF", "\U000F00B1", "\U000F01B4", "\U000F04C3", "\U000F0297",
              "\U000F100D", "\U000F099B", "\U000F0B34", "\U000F03A0", "\U000F03D8", "\U000F0493", "\U000F0374",
              "\U000F0415", "\U000F0709", "\U000F040A",
@@ -658,21 +663,22 @@ font:
              "\U000F0581", "\U000F057E", "\U000F075E", "\U000F075D",
              "\U000F02DC", "\U000F00D6", "\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6",
              "\U000F036D", "\U000F0568", "\U000F0E47", "\U000F0DDB", "\U000F04FE", "\U000F0176",
-             "\U000F10D0", "\U000F03E4", "\U000F051B", "\U000F00F0",
-             "\U000F0594", "\U000F0590", "\U000F05D6", "\U000F0591", "\U000F0592", "\U000F0593", "\U000F067E",
-             "\U000F0595", "\U000F0596", "\U000F0597", "\U000F0598", "\U000F067F", "\U000F0599", "\U000F059D",
-             "\U000F059E", "\U000F0625"]
+             "\U000F10D0", "\U000F03E4", "\U000F051B", "\U000F00F0"]
   # Zuhause and Arbeit: header, icon and state in one tile, with room between them
   - file: *mdi_font
     id: mdi_52
     size: 52
     bpp: 4
     # creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off, microphone-off, briefcase-clock,
-    # weather (see mdi_64)
+    # weather (home::weather_art): cloud, sunny, night, fog, windy, alert-circle-outline, help-circle-outline
     glyphs: ["\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6", "\U000F036D", "\U000F10D0",
-             "\U000F0594", "\U000F0590", "\U000F05D6", "\U000F0591", "\U000F0592", "\U000F0593", "\U000F067E",
-             "\U000F0595", "\U000F0596", "\U000F0597", "\U000F0598", "\U000F067F", "\U000F0599", "\U000F059D",
-             "\U000F059E", "\U000F0625"]
+             "\U000F015F", "\U000F0599", "\U000F0594", "\U000F0591", "\U000F059D", "\U000F05D6", "\U000F0625"]
+  # Small parts of the weather icons: water (drop), snowflake, flash, star
+  - file: *mdi_font
+    id: mdi_24
+    size: 24
+    bpp: 4
+    glyphs: ["\U000F058C", "\U000F0717", "\U000F0241", "\U000F04CE"]
   - file: *mdi_font
     id: mdi_96
     size: 96
@@ -2061,48 +2067,54 @@ lvgl:
             height: 128
             styles: tile
             widgets:
-              - obj:
-                  x: 0
-                  y: 0
-                  width: 128
-                  height: 128
-                  styles: tile
-                  pad_top: 8
-                  pad_bottom: 10
-                  pad_left: 4
-                  pad_right: 4
-                  layout:
-                    type: flex
-                    flex_flow: column
-                    flex_align_main: center
-                    flex_align_cross: center
-                    flex_align_track: center
-                    pad_row: 6
-                  widgets:
-                  - label:
-                      id: home_light_name
-                      width: 120
-                      long_mode: dot
-                      text_font: text_14
-                      text_color: 0xFFB020
-                      text_align: center
-                      text: ""
-                  - label:
-                      id: home_light_icon
-                      width: 120
-                      long_mode: wrap
-                      text_font: mdi_52
-                      text_color: 0xFFB020
-                      text_align: center
-                      text: "\U000F0336"
-                  - label:
-                      id: home_light_state
-                      width: 120
-                      long_mode: dot
-                      text_font: text_22
-                      text_color: 0xFFFFFF
-                      text_align: center
-                      text: ""
+              # Brightness as a 270° ring (grey while off)
+              - arc:
+                  id: home_light_arc
+                  align: CENTER
+                  width: 120
+                  height: 120
+                  value: 0
+                  clickable: false
+                  pad_all: 0
+                  bg_opa: TRANSP
+                  arc_width: 8
+                  arc_color: 0x2C323D
+                  arc_rounded: true
+                  indicator:
+                    arc_width: 8
+                    arc_color: 0xFFB020
+                    arc_rounded: true
+                  knob:
+                    bg_opa: TRANSP
+                    border_width: 0
+                    pad_all: 0
+              - label:
+                  id: home_light_name
+                  align: TOP_MID
+                  y: 20
+                  width: 80
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0xFFB020
+                  text_align: center
+                  text: ""
+              - label:
+                  id: home_light_icon
+                  align: CENTER
+                  y: 3
+                  text_font: mdi_52
+                  text_color: 0xFFB020
+                  text: "\U000F0336"
+              - label:
+                  id: home_light_state
+                  align: BOTTOM_MID
+                  y: -4
+                  width: 84
+                  long_mode: dot
+                  text_font: text_22
+                  text_color: 0xFFFFFF
+                  text_align: center
+                  text: ""
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: home_light_hint
@@ -2121,49 +2133,54 @@ lvgl:
             height: 128
             styles: tile
             widgets:
-              - obj:
-                  x: 0
-                  y: 0
-                  width: 128
-                  height: 128
-                  styles: tile
-                  pad_top: 8
-                  pad_bottom: 10
-                  pad_left: 4
-                  pad_right: 4
-                  layout:
-                    type: flex
-                    flex_flow: column
-                    flex_align_main: center
-                    flex_align_cross: center
-                    flex_align_track: center
-                    pad_row: 6
-                  widgets:
-                  - label:
-                      id: home_switch_name
-                      width: 120
-                      long_mode: dot
-                      text_font: text_14
-                      text_color: 0xFFB020
-                      text_align: center
-                      text: ""
-                  - label:
-                      id: home_switch_icon
-                      width: 120
-                      long_mode: wrap
-                      text_font: mdi_52
-                      text_color: 0xFFB020
-                      text_align: center
-                      text: "\U000F06A5"
-                  # State; for sockets with power metering the power while on (like the brightness of lights)
-                  - label:
-                      id: home_switch_state
-                      width: 120
-                      long_mode: dot
-                      text_font: text_22
-                      text_color: 0xFFFFFF
-                      text_align: center
-                      text: ""
+              # On/off as a ring; for sockets with power metering the load (0–3.7 kW) and the power
+              - arc:
+                  id: home_switch_arc
+                  align: CENTER
+                  width: 120
+                  height: 120
+                  value: 0
+                  clickable: false
+                  pad_all: 0
+                  bg_opa: TRANSP
+                  arc_width: 8
+                  arc_color: 0x2C323D
+                  arc_rounded: true
+                  indicator:
+                    arc_width: 8
+                    arc_color: 0xFFB020
+                    arc_rounded: true
+                  knob:
+                    bg_opa: TRANSP
+                    border_width: 0
+                    pad_all: 0
+              - label:
+                  id: home_switch_name
+                  align: TOP_MID
+                  y: 20
+                  width: 80
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0xFFB020
+                  text_align: center
+                  text: ""
+              - label:
+                  id: home_switch_icon
+                  align: CENTER
+                  y: 3
+                  text_font: mdi_52
+                  text_color: 0xFFB020
+                  text: "\U000F06A5"
+              - label:
+                  id: home_switch_state
+                  align: BOTTOM_MID
+                  y: -4
+                  width: 84
+                  long_mode: dot
+                  text_font: text_22
+                  text_color: 0xFFFFFF
+                  text_align: center
+                  text: ""
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: home_switch_hint
@@ -2182,57 +2199,104 @@ lvgl:
             height: 128
             styles: tile
             widgets:
-              # Weather of the site: condition, icon and temperature; a press shows humidity, wind and pressure
+              # Weather of the site in the colours of the condition (home::weather_art); each press: indoor, then
+              # the forecast day by day
               - obj:
+                  id: home_weather_tile
                   x: 0
                   y: 0
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 8
-                  pad_bottom: 10
-                  pad_left: 4
-                  pad_right: 4
-                  layout:
-                    type: flex
-                    flex_flow: column
-                    flex_align_main: center
-                    flex_align_cross: center
-                    flex_align_track: center
-                    pad_row: 6
+                  bg_opa: COVER
+                  bg_color: 0x333A44
+                  bg_grad_color: 0x1B1F27
+                  bg_grad_dir: VER
                   widgets:
                   - label:
                       id: home_weather_header
-                      width: 120
+                      align: TOP_MID
+                      y: 6
+                      width: 112
                       long_mode: dot
                       text_font: text_14
-                      text_color: 0xFFB020
                       text_align: center
                       text: "Wetter"
+                  # Icon from up to four glyphs on top of each other (e.g. sun behind a cloud, rain drops)
+                  - obj:
+                      id: home_weather_art
+                      x: 0
+                      y: 20
+                      width: 128
+                      height: 64
+                      styles: tile
+                      widgets:
+                      - label:
+                          id: home_wx_0
+                          align: CENTER
+                          text_font: mdi_52
+                          text: ""
+                      - label:
+                          id: home_wx_1
+                          align: CENTER
+                          text_font: mdi_52
+                          text: ""
+                      - label:
+                          id: home_wx_2
+                          align: CENTER
+                          text_font: mdi_24
+                          text: ""
+                      - label:
+                          id: home_wx_3
+                          align: CENTER
+                          text_font: mdi_24
+                          text: ""
+                  # Indoor view: temperature in the middle, outdoor values below
                   - label:
-                      id: home_weather_icon
-                      width: 120
-                      text_font: mdi_52
-                      text_color: 0xFFB020
-                      text_align: center
-                      text: "\U000F0625"
-                  - label:
-                      id: home_weather_details
-                      width: 124
-                      long_mode: wrap
-                      text_font: text_14
-                      text_color: 0xFFFFFF
-                      text_align: center
+                      id: home_weather_big
+                      align: CENTER
+                      y: -4
+                      text_font: value_44
                       text: ""
                       hidden: true
                   - label:
-                      id: home_weather_value
-                      width: 124
-                      long_mode: dot
-                      text_font: text_22
-                      text_color: 0xFFFFFF
+                      id: home_weather_details
+                      align: BOTTOM_MID
+                      y: -8
+                      width: 116
+                      long_mode: wrap
+                      text_font: text_14
                       text_align: center
-                      text: "–"
+                      text: ""
+                      hidden: true
+                  # Small high/low and condition on the left, the temperature large on the right
+                  - obj:
+                      id: home_weather_row
+                      align: BOTTOM_MID
+                      y: -2
+                      width: 112
+                      height: SIZE_CONTENT
+                      styles: tile
+                      layout:
+                        type: flex
+                        flex_flow: row
+                        flex_align_main: start
+                        flex_align_cross: end
+                        flex_align_track: end
+                        pad_column: 4
+                      widgets:
+                      - label:
+                          id: home_weather_small
+                          flex_grow: 1
+                          pad_bottom: 9
+                          long_mode: dot
+                          text_font: text_14
+                          text_color: 0xE8EEF7
+                          text: ""
+                      - label:
+                          id: home_weather_value
+                          text_font: value_44
+                          text: "–"
         # Scenes, lights or switches to choose from, drawn over the key that opened the list
         - obj:
             id: home_list
@@ -2320,6 +2384,31 @@ lvgl:
             height: 128
             styles: tile
             widgets:
+              # Remaining time as a ring (script work_render)
+              - arc:
+                  id: work_timer_arc
+                  align: CENTER
+                  width: 122
+                  height: 122
+                  start_angle: 0
+                  end_angle: 360
+                  rotation: 270
+                  max_value: 1000
+                  value: 1000
+                  clickable: false
+                  pad_all: 0
+                  bg_opa: TRANSP
+                  arc_width: 6
+                  arc_color: 0x2C323D
+                  arc_rounded: true
+                  indicator:
+                    arc_width: 6
+                    arc_color: 0x4A5A64
+                    arc_rounded: true
+                  knob:
+                    bg_opa: TRANSP
+                    border_width: 0
+                    pad_all: 0
               - obj:
                   x: 0
                   y: 0
@@ -2840,6 +2929,10 @@ interval:
   - interval: 5s
     then:
       - lambda: 'home::update_site(id(site_mode));'
+  # Weather forecast of the current site (home::refresh_forecast decides when)
+  - interval: 1min
+    then:
+      - lambda: 'home::refresh_forecast();'
   # Short-press marks of H1–H4
   - interval: 200ms
     then:
@@ -3651,14 +3744,20 @@ script:
           struct Key {
             int entry;
             Kind kind;
-            lv_obj_t *name, *icon, *text, *hint;
+            lv_obj_t *name, *icon, *text, *hint, *arc;
             const char *on_icon, *off_icon;
           };
           const Key keys[] = {
               {s.light, LIGHT, id(home_light_name), id(home_light_icon), id(home_light_state), id(home_light_hint),
-               "\U000F06E8", "\U000F0336"},
+               id(home_light_arc), "\U000F06E8", "\U000F0336"},
               {s.socket, SWITCH, id(home_switch_name), id(home_switch_icon), id(home_switch_state),
-               id(home_switch_hint), "\U000F06A5", "\U000F06A6"},
+               id(home_switch_hint), id(home_switch_arc), "\U000F06A5", "\U000F06A6"},
+          };
+          // Ring: brightness of lights, load of sockets with power metering (of 3.7 kW), else full while on
+          auto set_ring = [](lv_obj_t *arc, int percent, uint32_t rgb) {
+            if (lv_arc_get_value(arc) != percent)
+              lv_arc_set_value(arc, percent);
+            lv_obj_set_style_arc_color(arc, lv_color_hex(rgb), LV_PART_INDICATOR);
           };
           for (const auto &key : keys) {
             lv_obj_set_hidden(key.hint, of_kind(key.kind).size() < 2);
@@ -3667,6 +3766,7 @@ script:
               set_text(key.icon, key.off_icon);
               set_color(key.icon, GREY);
               set_text(key.text, "–");
+              set_ring(key.arc, 0, GREY);
               continue;
             }
             const Entry &entry = s.entries[key.entry];
@@ -3679,54 +3779,81 @@ script:
             if (entry.on == 1 && entry.kind == SWITCH && !std::isnan(entry.power))
               text = power_text(entry.power);
             set_text(key.text, text);
+            int percent = entry.on == 1 ? 100 : 0;
+            uint32_t ring = HOME;
+            if (entry.on == 1 && entry.kind == LIGHT && entry.level > 0)
+              percent = entry.level;
+            if (entry.kind == SWITCH && !std::isnan(entry.power)) {
+              percent = entry.on == 1 ? std::clamp(int(std::lround(entry.power / 37.0f)), 2, 100) : 0;
+              ring = 0x4CD964;
+            }
+            set_ring(key.arc, percent, ring);
           }
           {
             const Weather &weather = s.weather[s.site];
-            char buffer[64];
-            const bool known = !std::isnan(weather.temperature);
-            if (known)
-              snprintf(buffer, sizeof(buffer), "%.1f °C", weather.temperature);
-            std::string value = known ? buffer : "–";
-            if (known)
-              std::replace(value.begin(), value.end(), '.', ',');
             const Weather::Day *day = weather_day(s.weather_view);
-            const bool details = s.weather_view == WEATHER_DETAILS;
-            lv_obj_set_hidden(id(home_weather_icon), details);
-            lv_obj_set_hidden(id(home_weather_details), !details);
-            lv_obj_set_hidden(id(home_weather_value), details);
+            const bool indoor = s.weather_view == WEATHER_DETAILS;
             // Rounded, without "-0"
             auto degrees = [](float number) {
               const long rounded = std::lround(number);
               return std::isnan(number) ? std::string("–") : std::to_string(rounded == 0 ? 0L : rounded) + "°";
             };
-            if (details) {
-              std::string lines;
-              auto line = [&](float number, const char *format) {
-                if (std::isnan(number))
-                  return;
-                snprintf(buffer, sizeof(buffer), format, number);
-                std::string text = buffer;
-                if (text.rfind("Innen", 0) == 0)
-                  std::replace(text.begin(), text.end(), '.', ',');
-                lines += (lines.empty() ? "" : "\n") + text;
-              };
-              line(weather.indoor, "Innen %.1f °C");
-              line(weather.humidity, "Feuchte %.0f %%");
-              line(weather.wind, "Wind %.0f km/h");
-              line(weather.pressure, "%.0f hPa");
-              set_text(id(home_weather_header), "Details");
-              set_text(id(home_weather_details), lines.empty() ? "keine Daten" : lines);
-            } else if (day != nullptr) {
-              set_text(id(home_weather_header), day_text(day->date));
-              set_text(id(home_weather_icon), weather_icon(day->condition));
-              set_color(id(home_weather_icon), HOME);
-              set_text(id(home_weather_value), degrees(day->high) + " / " + degrees(day->low));
+            auto decimal = [](float number, const char *format) {
+              char buffer[32];
+              snprintf(buffer, sizeof(buffer), format, number);
+              std::string text = buffer;
+              std::replace(text.begin(), text.end(), '.', ',');
+              return text;
+            };
+            lv_obj_set_hidden(id(home_weather_art), indoor);
+            lv_obj_set_hidden(id(home_weather_row), indoor);
+            lv_obj_set_hidden(id(home_weather_big), !indoor);
+            lv_obj_set_hidden(id(home_weather_details), !indoor);
+            uint32_t top = INDOOR_TOP, bottom = INDOOR_BOTTOM;
+            if (indoor) {
+              set_text(id(home_weather_header), "Innen");
+              set_text(id(home_weather_big), std::isnan(weather.indoor) ? "–" : decimal(weather.indoor, "%.1f°"));
+              std::string outside = "Außen " + (std::isnan(weather.temperature) ? std::string("–")
+                                                                                 : decimal(weather.temperature, "%.1f°"));
+              if (!std::isnan(weather.humidity))
+                outside += " · " + decimal(weather.humidity, "%.0f %%");
+              set_text(id(home_weather_details),
+                       std::isnan(weather.wind) ? outside : outside + "\n" + decimal(weather.wind, "Wind %.0f km/h"));
             } else {
-              set_text(id(home_weather_value), value);
-              set_text(id(home_weather_header), weather_text(weather.condition));
-              set_text(id(home_weather_icon), weather_icon(weather.condition));
-              set_color(id(home_weather_icon), weather.condition.empty() ? GREY : HOME);
+              // Now: site, condition and today's high/low; forecast: day, low and precipitation
+              const std::string &condition = day != nullptr ? day->condition : weather.condition;
+              const WeatherArt art = weather_art(condition);
+              top = art.top;
+              bottom = art.bottom;
+              lv_obj_t *layers[] = {id(home_wx_0), id(home_wx_1), id(home_wx_2), id(home_wx_3)};
+              for (int i = 0; i < 4; i++) {
+                const WeatherLayer &layer = art.layers[i];
+                lv_obj_set_hidden(layers[i], layer.glyph == nullptr);
+                if (layer.glyph == nullptr)
+                  continue;
+                set_text(layers[i], layer.glyph);
+                set_color(layers[i], layer.color);
+                lv_obj_set_style_text_font(layers[i], layer.small ? id(mdi_24) : id(mdi_52), LV_PART_MAIN);
+                lv_obj_align(layers[i], LV_ALIGN_CENTER, layer.dx, layer.dy);
+              }
+              std::string small;
+              if (day != nullptr) {
+                set_text(id(home_weather_header), day_text(day->date));
+                set_text(id(home_weather_value), degrees(day->high));
+                small = "min " + degrees(day->low) + "\n" +
+                        (day->precipitation >= 0.1f ? decimal(day->precipitation, "%.1f mm") : weather_text(condition));
+              } else {
+                set_text(id(home_weather_header), site_name(s.site));
+                set_text(id(home_weather_value), degrees(weather.temperature));
+                const auto &today = weather.today;
+                if (!std::isnan(today.high))
+                  small = degrees(today.high) + "/" + degrees(today.low) + "\n";
+                small += weather_text(condition);
+              }
+              set_text(id(home_weather_small), small);
             }
+            lv_obj_set_style_bg_color(id(home_weather_tile), lv_color_hex(top), LV_PART_MAIN);
+            lv_obj_set_style_bg_grad_color(id(home_weather_tile), lv_color_hex(bottom), LV_PART_MAIN);
           }
           lv_obj_set_hidden(id(home_list), s.list == LIST_NONE);
           if (s.list != LIST_NONE) {
@@ -3778,6 +3905,19 @@ script:
           set_text(id(work_timer_state), timer.done ? "Fertig!" : home::running() ? "läuft" : paused ? "Pause" : "Start");
           set_color(id(work_timer_state), timer.done ? 0xFF806D : home::running() ? 0x66E096 : paused ? 0xFFB347 : 0xABC4D2);
           set_color(id(work_timer_time), timer.done ? 0xFF806D : 0xFFFFFF);
+          {
+            // Ring: share of the remaining time, full while stopped or done; red in the last 2 minutes
+            const uint32_t left = home::remaining_ms();
+            const uint32_t total = std::max<uint32_t>({timer.minutes * 60000u, left, 1});
+            const int value = timer.done || (!home::running() && !paused) ? 1000 : int(uint64_t(left) * 1000 / total);
+            if (lv_arc_get_value(id(work_timer_arc)) != value)
+              lv_arc_set_value(id(work_timer_arc), value);
+            const uint32_t color = timer.done || (home::running() && left < 120000) ? 0xFF806D
+                                   : home::running()                              ? 0x66E096
+                                   : paused                                       ? 0xFFB347
+                                                                                  : 0x4A5A64;
+            lv_obj_set_style_arc_color(id(work_timer_arc), lv_color_hex(color), LV_PART_INDICATOR);
+          }
           lv_obj_set_hidden(id(work_timer_hint), !home::running() && !paused);
           auto now = id(sntp_time).now();
           set_text(id(work_clock), now.is_valid() ? now.strftime("%H:%M") : "--:--");
