@@ -326,10 +326,10 @@ inline bool call(int index, const char *action) {
   return call(entry.site, action, {{"entity_id", entry.entity}});
 }
 
-// "16 W" below 100 W, otherwise "1,63 kW"
+// "820 W" below 1 kW, otherwise "1,63 kW"
 inline std::string power_text(float watts) {
   char text[16];
-  if (watts < 100)
+  if (watts < 999.5f)
     snprintf(text, sizeof(text), "%.0f W", watts);
   else
     snprintf(text, sizeof(text), "%.2f kW", watts / 1000);

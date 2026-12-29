@@ -689,10 +689,10 @@ lvgl:
       - bar:
           id: hold_bar
           hidden: true
-          x: 0
-          y: 125
-          width: 128
-          height: 3
+          x: 32
+          y: 127
+          width: 88
+          height: 1
           min_value: 0
           max_value: 100
           value: 0
@@ -702,45 +702,45 @@ lvgl:
           indicator:
             bg_color: 0xFFFFFF
             radius: 0
-      # Short grey dash: the key only takes a short press. Keys that also take a long press have a full-width line
-      # in their page instead (script key_marks).
+      # Short grey dash on the left: the key takes a short press. Keys that also take a long press have a longer
+      # line to the right of it in their page (script key_marks).
       - obj:
           id: short_mark_1
           hidden: true
-          x: 56
-          y: 125
+          x: 8
+          y: 127
           width: 16
-          height: 3
+          height: 1
           styles: tile
           bg_color: 0x4A5A64
           bg_opa: COVER
       - obj:
           id: short_mark_2
           hidden: true
-          x: 56
-          y: 253
+          x: 8
+          y: 255
           width: 16
-          height: 3
+          height: 1
           styles: tile
           bg_color: 0x4A5A64
           bg_opa: COVER
       - obj:
           id: short_mark_3
           hidden: true
-          x: 56
-          y: 381
+          x: 8
+          y: 383
           width: 16
-          height: 3
+          height: 1
           styles: tile
           bg_color: 0x4A5A64
           bg_opa: COVER
       - obj:
           id: short_mark_4
           hidden: true
-          x: 56
-          y: 509
+          x: 8
+          y: 511
           width: 16
-          height: 3
+          height: 1
           styles: tile
           bg_color: 0x4A5A64
           bg_opa: COVER
@@ -1145,10 +1145,10 @@ lvgl:
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: main_hold_hint
-                  x: 0
-                  y: 125
-                  width: 128
-                  height: 3
+                  x: 32
+                  y: 127
+                  width: 88
+                  height: 1
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -1362,10 +1362,10 @@ lvgl:
               - obj:
                   id: vlc_hold_hint
                   hidden: true
-                  x: 0
-                  y: 125
-                  width: 128
-                  height: 3
+                  x: 32
+                  y: 127
+                  width: 88
+                  height: 1
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -1398,10 +1398,10 @@ lvgl:
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: bt_hold_hint
-                  x: 0
-                  y: 125
-                  width: 128
-                  height: 3
+                  x: 32
+                  y: 127
+                  width: 88
+                  height: 1
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -1680,10 +1680,10 @@ lvgl:
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: sonos_hold_hint
-                  x: 0
-                  y: 125
-                  width: 128
-                  height: 3
+                  x: 32
+                  y: 127
+                  width: 88
+                  height: 1
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -2074,10 +2074,10 @@ lvgl:
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: home_light_hint
-                  x: 0
-                  y: 125
-                  width: 128
-                  height: 3
+                  x: 32
+                  y: 127
+                  width: 88
+                  height: 1
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -2123,38 +2123,21 @@ lvgl:
                       text_color: 0xFFB020
                       text_align: center
                       text: "\U000F06A5"
-                  # State and, for sockets with power metering, the power in small print beside it
-                  - obj:
+                  # State; for sockets with power metering the power while on (like the brightness of lights)
+                  - label:
+                      id: home_switch_state
                       width: 120
-                      height: SIZE_CONTENT
-                      styles: tile
-                      layout:
-                        type: flex
-                        flex_flow: row
-                        flex_align_main: center
-                        flex_align_cross: end
-                        flex_align_track: center
-                        pad_column: 6
-                      widgets:
-                      - label:
-                          id: home_switch_state
-                          text_font: text_22
-                          text_color: 0xFFFFFF
-                          text: ""
-                      - label:
-                          id: home_switch_power
-                          text_font: text_14
-                          text_color: 0xABC4D2
-                          pad_bottom: 3
-                          text: ""
-                          hidden: true
+                      text_font: text_22
+                      text_color: 0xFFFFFF
+                      text_align: center
+                      text: ""
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: home_switch_hint
-                  x: 0
-                  y: 125
-                  width: 128
-                  height: 3
+                  x: 32
+                  y: 127
+                  width: 88
+                  height: 1
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -2349,10 +2332,10 @@ lvgl:
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: work_timer_hint
-                  x: 0
-                  y: 125
-                  width: 128
-                  height: 3
+                  x: 32
+                  y: 127
+                  width: 88
+                  height: 1
                   styles: tile
                   bg_color: 0x4A5A64
                   bg_opa: COVER
@@ -3514,7 +3497,7 @@ script:
     then:
       - lambda: |-
           lv_obj_t *bar = id(hold_bar);
-          lv_obj_set_y(bar, (key - 1) * 128 + 125);
+          lv_obj_set_y(bar, (key - 1) * 128 + 127);
           lv_bar_set_value(bar, 0, LV_ANIM_OFF);
           lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
           lv_obj_set_style_anim_duration(bar, 550, LV_PART_MAIN);
@@ -3547,8 +3530,7 @@ script:
               id(refresh_leds).execute();
               break;
           }
-  # H1–H4: short dash for keys with only a short press, none where the page shows its long-press line or nothing
-  # happens. Hidden while a list covers a key.
+  # H1–H4: short dash for keys with a short press, none where nothing happens. Hidden while a list covers a key.
   - id: key_marks
     then:
       - lambda: |-
@@ -3593,17 +3575,6 @@ script:
               pressable[3] = lv_label_get_text(id(option_icon_4))[0] != 0;
               break;
           }
-          // Long-press lines of the pages
-          const struct {
-            int screen, key;
-            lv_obj_t *line;
-          } LINES[] = {{SCREEN_MAIN, 4, id(main_hold_hint)},  {SCREEN_VLC, 4, id(vlc_hold_hint)},
-                       {SCREEN_BT, 1, id(bt_hold_hint)},      {SCREEN_SONOS, 1, id(sonos_hold_hint)},
-                       {SCREEN_HOME, 2, id(home_light_hint)}, {SCREEN_HOME, 3, id(home_switch_hint)},
-                       {SCREEN_WORK, 1, id(work_timer_hint)}};
-          for (const auto &line : LINES)
-            if (line.screen == screen && !lv_obj_has_flag(line.line, LV_OBJ_FLAG_HIDDEN))
-              pressable[line.key - 1] = false;
           lv_obj_t *marks[] = {id(short_mark_1), id(short_mark_2), id(short_mark_3), id(short_mark_4)};
           for (int i = 0; i < 4; i++) {
             const bool hidden = list || !pressable[i];
@@ -3672,14 +3643,9 @@ script:
             std::string text = entry.on == 1 ? "an" : entry.on == 0 ? "aus" : "?";
             if (entry.on == 1 && entry.kind == LIGHT && entry.level > 0)
               text = std::to_string(entry.level) + " %";
+            if (entry.on == 1 && entry.kind == SWITCH && !std::isnan(entry.power))
+              text = power_text(entry.power);
             set_text(key.text, text);
-            if (key.kind == SWITCH) {
-              // Power only while on
-              const bool power = entry.on == 1 && !std::isnan(entry.power);
-              lv_obj_set_hidden(id(home_switch_power), !power);
-              if (power)
-                set_text(id(home_switch_power), power_text(entry.power));
-            }
           }
           {
             const Weather &weather = s.weather[s.site];
