@@ -399,7 +399,7 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
 - H1–H4 öffnen bzw. lösen aus, was ihr Display zeigt.
 - Der Drehregler ändert den Wert der Ansicht (Lautstärke, Helligkeit, Listeneintrag, Timer).
 - **Ein Druck auf den Drehregler führt zur vorherigen Ansicht, Halten zurück zum Hauptmenü.**
-- Ein grauer Strich unter einer Taste zeigt, dass sie auch lang gedrückt werden kann.
+- Unten am Display zeigt ein grauer Strich über die volle Breite, dass die Taste auch lang gedrückt werden kann. Ein kurzer Strich in der Mitte steht für Tasten, die nur kurz gedrückt werden. Ohne Strich hat die Taste gerade keine Funktion.
 - Jeder Bereich hat seine Farbe (Symbole und Tasten-LEDs): Medien blau, Zuhause gelb-orange, Spiele lila, Arbeit grün.
 
 | Ebene | H1 | H2 | H3 | H4 | Drehregler drehen |
