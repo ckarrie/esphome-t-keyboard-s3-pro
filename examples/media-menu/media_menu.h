@@ -284,6 +284,30 @@ inline void set_hold_hint(lv_obj_t *container) {
 constexpr int32_t STEP_MAX = 12;
 constexpr float STEP_DOT = 4, STEP_GAP = 3;
 
+// Draws count dots into row (a container at the bottom of a key, see BOTTOM_Y), hiding the rest
+inline void draw_steps(lv_obj_t *row, int count, int current, uint32_t rgb) {
+  // All dots lie on the straight line (12 dots need 81 of its 92 px)
+  const float first = BOTTOM_MID - (count * STEP_DOT + (count - 1) * STEP_GAP) / 2;
+  for (int i = 0; i < count; i++) {
+    if (lv_obj_get_child_count(row) <= uint32_t(i))
+      bottom_part(row, 1);
+    const float from = first + i * (STEP_DOT + STEP_GAP);
+    show_bottom_part(lv_obj_get_child(row, i), 1, from, from + STEP_DOT, i == current ? rgb : MARK_GREY);
+  }
+  for (uint32_t i = count; i < lv_obj_get_child_count(row); i++)
+    lv_obj_add_flag(lv_obj_get_child(row, i), LV_OBJ_FLAG_HIDDEN);
+}
+
+inline lv_obj_t *step_row(lv_obj_t *parent, int32_t y) {
+  lv_obj_t *row = lv_obj_create(parent);
+  lv_obj_remove_style_all(row);
+  lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_pos(row, 0, y);
+  lv_obj_set_size(row, 128, BOTTOM_HEIGHT);
+  return row;
+}
+
 inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
   static lv_obj_t *rows[4] = {};
   const int key = lv_obj_get_y(mark) / 128;
@@ -294,12 +318,7 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
   if (row == nullptr) {
     if (count < 2)
       return;
-    row = lv_obj_create(lv_obj_get_parent(mark));
-    lv_obj_remove_style_all(row);
-    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_pos(row, 0, lv_obj_get_y(mark));
-    lv_obj_set_size(row, 128, lv_obj_get_height(mark));
+    row = step_row(lv_obj_get_parent(mark), lv_obj_get_y(mark));
     // Right after the dash, so later top layer widgets (e.g. the screen saver) still cover it
     lv_obj_move_to_index(row, lv_obj_get_index(mark) + 1);
   }
@@ -313,18 +332,29 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
   lv_obj_set_flag(row, LV_OBJ_FLAG_HIDDEN, !steps);
   // The dash stays responsible for "pressable"; while steps show it is only transparent
   lv_obj_set_style_opa(mark, steps ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
-  if (!steps)
+  if (steps)
+    draw_steps(row, count, current, rgb);
+}
+
+// Step dots at the bottom of an extension display (tile: its container), count < 2 hides them
+inline void set_ext_steps(int slot, lv_obj_t *tile, int count, int current, uint32_t rgb) {
+  static lv_obj_t *rows[5] = {};
+  static uint64_t shown[5] = {};
+  if (slot < 0 || slot >= 5)
     return;
-  // All dots lie on the straight line (12 dots need 81 of its 92 px); the rest of the children hidden
-  const float first = BOTTOM_MID - (count * STEP_DOT + (count - 1) * STEP_GAP) / 2;
-  for (int i = 0; i < count; i++) {
-    if (lv_obj_get_child_count(row) <= uint32_t(i))
-      bottom_part(row, 1);
-    const float from = first + i * (STEP_DOT + STEP_GAP);
-    show_bottom_part(lv_obj_get_child(row, i), 1, from, from + STEP_DOT, i == current ? rgb : MARK_GREY);
+  count = std::min<int>(count, STEP_MAX);
+  const uint64_t signature = count >= 2 ? (uint64_t(rgb) << 24 | uint64_t(count) << 8 | uint64_t(current & 0xFF)) + 1 : 0;
+  if (shown[slot] == signature)
+    return;
+  shown[slot] = signature;
+  if (rows[slot] == nullptr) {
+    if (count < 2)
+      return;
+    rows[slot] = step_row(tile, BOTTOM_Y);
   }
-  for (uint32_t i = count; i < lv_obj_get_child_count(row); i++)
-    lv_obj_add_flag(lv_obj_get_child(row, i), LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_flag(rows[slot], LV_OBJ_FLAG_HIDDEN, count < 2);
+  if (count >= 2)
+    draw_steps(rows[slot], count, current, rgb);
 }
 
 // CPU load per core in percent since the previous sample (at least a second apart, otherwise the previous values),

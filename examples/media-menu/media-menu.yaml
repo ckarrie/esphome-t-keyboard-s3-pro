@@ -3991,8 +3991,18 @@ script:
               break;
             }
             case SCREEN_WORK:
-              if (calendar::count() > 0)
-                steps[1] = {1 + calendar::count(), calendar::state().view, COLOR_WORK};
+              if (calendar::count() > 0) {
+                // The current dot in the colour of the shown appointment's calendar (the clock view: Arbeit green)
+                const auto &cal = calendar::state();
+                uint32_t color = COLOR_WORK;
+                if (cal.view > 0) {
+                  const auto items = calendar::upcoming();
+                  if (cal.view - 1 < int(items.size()))
+                    if (const auto *source = calendar::source_of(items[cal.view - 1]))
+                      color = source->color;
+                }
+                steps[1] = {1 + calendar::count(), cal.view, color};
+              }
               break;
             case SCREEN_DRAW: {
               const auto game = games::state().game;
@@ -5544,6 +5554,26 @@ script:
           };
           for (int slot = 0; slot < 5; slot++)
             extension::apply(slot, widgets[slot], tiles[slot]);
+          // Arbeit: E1–E4 show one dot per appointment of their calendar, the current one in its colour
+          {
+            const auto groups = calendar::groups();
+            const bool work = id(current_screen) == SCREEN_WORK;
+            for (int slot = 0; slot < 4; slot++) {
+              int count = 0, current = 0;
+              uint32_t color = 0xFFFFFF;
+              if (work && slot < int(groups.size())) {
+                count = int(calendar::views_of(groups[slot].name).size());
+                current = std::min(calendar::state().group_view[slot], std::max(count - 1, 0));
+                color = groups[slot].color;
+                // More appointments than dots: the dot shows the position proportionally
+                if (count > media_menu::STEP_MAX) {
+                  current = current * media_menu::STEP_MAX / count;
+                  count = media_menu::STEP_MAX;
+                }
+              }
+              media_menu::set_ext_steps(slot, widgets[slot].tile, count, current, color);
+            }
+          }
   # Next appointment as "14:30 Title" (start_time: "2025-01-31 14:30:00")
   - id: work_appointment_update
     then:
