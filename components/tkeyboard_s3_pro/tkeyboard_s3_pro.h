@@ -44,6 +44,8 @@ enum LedEffect : uint8_t {
   LED_EFFECT_SOLID = 1,
   LED_EFFECT_BLINK = 2,
   LED_EFFECT_FADE = 3,
+  // The two LEDs of the key light up in turn
+  LED_EFFECT_ALTERNATE = 4,
 };
 
 static constexpr uint8_t NUM_LEDS = 14;
@@ -135,6 +137,7 @@ class TKeyboardS3Pro : public Component, public i2c::I2CDevice {
     uint16_t sent_hue{0};
     uint8_t sent_saturation{0};
     uint8_t sent_brightness{0xFF};
+    int8_t sent_phase{-1};  // ALTERNATE: LED of the pair that is on, -1 both
   };
 
   struct DeviceState {

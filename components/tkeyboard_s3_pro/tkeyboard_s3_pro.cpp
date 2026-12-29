@@ -268,12 +268,17 @@ void TKeyboardS3Pro::update_key_leds_() {
     for (uint8_t key = 1; key <= MAX_PANELS; key++) {
       auto &led = state.key_leds[key - 1];
       uint8_t level = 0;
+      int8_t phase = -1;
       switch (led.effect) {
         case LED_EFFECT_SOLID:
           level = led.brightness;
           break;
         case LED_EFFECT_BLINK:
           level = (now % led.period) < led.period / 2 ? led.brightness : 0;
+          break;
+        case LED_EFFECT_ALTERNATE:
+          level = led.brightness;
+          phase = (now % led.period) < led.period / 2 ? 0 : 1;
           break;
         case LED_EFFECT_FADE: {
           // Triangle wave in 10 steps, which keeps the number of I2C writes low
@@ -286,11 +291,21 @@ void TKeyboardS3Pro::update_key_leds_() {
           break;
       }
       const bool same_colour = led.sent_hue == led.hue && led.sent_saturation == led.saturation;
-      if (led.sent_brightness == level && (same_colour || level == 0))
+      if (led.sent_brightness == level && led.sent_phase == phase && (same_colour || level == 0))
         continue;
-      if (!this->write_hsv_(device, led.hue, led.saturation, level) ||
-          !this->write_led_mask_(device, key_led_mask(key)))
-        break;
+      if (phase < 0) {
+        if (!this->write_hsv_(device, led.hue, led.saturation, level) ||
+            !this->write_led_mask_(device, key_led_mask(key)))
+          break;
+      } else {
+        // Both off, then the LED of this phase on
+        const uint16_t lit = 1 << ((key - 1) * 3 + phase);
+        if (!this->write_hsv_(device, led.hue, led.saturation, 0) ||
+            !this->write_led_mask_(device, key_led_mask(key) & ~lit) ||
+            !this->write_hsv_(device, led.hue, led.saturation, level) || !this->write_led_mask_(device, lit))
+          break;
+      }
+      led.sent_phase = phase;
       led.sent_hue = led.hue;
       led.sent_saturation = led.saturation;
       led.sent_brightness = level;

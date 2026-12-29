@@ -142,8 +142,12 @@ inline void edge_parts(lv_obj_t *parent, uint32_t rgb) {
   }
 }
 
-// permille: 0–1000 of the length
+// permille: 0–1000 of the length, negative hides the gauge
 inline void set_edge(lv_obj_t *container, int permille, uint32_t rgb) {
+  if (lv_obj_has_flag(container, LV_OBJ_FLAG_HIDDEN) != (permille < 0))
+    lv_obj_set_flag(container, LV_OBJ_FLAG_HIDDEN, permille < 0);
+  if (permille < 0)
+    return;
   if (lv_obj_get_child_count(container) == 0) {
     edge_parts(container, 0x2C323D);
     edge_parts(container, rgb);
@@ -173,6 +177,61 @@ inline void set_edge(lv_obj_t *container, int permille, uint32_t rgb) {
       lv_obj_set_height(part, length);
     }
     lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+  }
+}
+
+// Keys whose short presses step through a fixed number of views: one segment per view along the bottom of the
+// key instead of the short dash, the current one coloured. mark: the short dash of the key (top layer);
+// count < 2 shows the dash again.
+constexpr int32_t STEP_MAX = 12, STEP_GAP = 3, STEP_LEFT = 8, STEP_RIGHT = 120;
+
+inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
+  static lv_obj_t *rows[4] = {};
+  const int key = lv_obj_get_y(mark) / 128;
+  if (key < 0 || key >= 4)
+    return;
+  lv_obj_t *&row = rows[key];
+  count = std::min<int>(count, STEP_MAX);
+  if (row == nullptr) {
+    if (count < 2)
+      return;
+    row = lv_obj_create(lv_obj_get_parent(mark));
+    lv_obj_remove_style_all(row);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(row, 0, lv_obj_get_y(mark));
+    lv_obj_set_size(row, 128, lv_obj_get_height(mark));
+    // Right after the dash, so later top layer widgets (e.g. the screen saver) still cover it
+    lv_obj_move_to_index(row, lv_obj_get_index(mark) + 1);
+    for (int i = 0; i < STEP_MAX; i++) {
+      lv_obj_t *segment = lv_obj_create(row);
+      lv_obj_remove_style_all(segment);
+      lv_obj_set_style_bg_opa(segment, LV_OPA_COVER, LV_PART_MAIN);
+      lv_obj_set_height(segment, lv_obj_get_height(mark));
+    }
+  }
+  const bool steps = count >= 2 && !lv_obj_has_flag(mark, LV_OBJ_FLAG_HIDDEN);
+  // Only redraw on changes (called every 200 ms)
+  static uint64_t shown[4] = {};
+  const uint64_t signature = steps ? (uint64_t(rgb) << 24 | uint64_t(count) << 8 | uint64_t(current & 0xFF)) + 1 : 0;
+  if (shown[key] == signature)
+    return;
+  shown[key] = signature;
+  lv_obj_set_flag(row, LV_OBJ_FLAG_HIDDEN, !steps);
+  // The dash stays responsible for "pressable"; while steps show it is only transparent
+  lv_obj_set_style_opa(mark, steps ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
+  if (!steps)
+    return;
+  const int32_t width = (STEP_RIGHT - STEP_LEFT - STEP_GAP * (count - 1)) / count;
+  const int32_t left = STEP_LEFT + (STEP_RIGHT - STEP_LEFT - width * count - STEP_GAP * (count - 1)) / 2;
+  for (int i = 0; i < STEP_MAX; i++) {
+    lv_obj_t *segment = lv_obj_get_child(row, i);
+    lv_obj_set_flag(segment, LV_OBJ_FLAG_HIDDEN, i >= count);
+    if (i >= count)
+      continue;
+    lv_obj_set_pos(segment, left + i * (width + STEP_GAP), 0);
+    lv_obj_set_width(segment, width);
+    lv_obj_set_style_bg_color(segment, lv_color_hex(i == current ? rgb : 0x4A5A64), LV_PART_MAIN);
   }
 }
 

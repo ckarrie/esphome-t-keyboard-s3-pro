@@ -1255,6 +1255,16 @@ lvgl:
             height: 128
             styles: tile
             widgets:
+              # Playing position along the screen edge (media_menu::set_edge)
+              - obj:
+                  id: vlc_edge
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  clickable: false
+                  hidden: true
               - label:
                   id: host_title
                   x: 8
@@ -1643,6 +1653,16 @@ lvgl:
             height: 128
             styles: tile
             widgets:
+              # Playing position or, while it changes, the volume along the screen edge (media_menu::set_edge)
+              - obj:
+                  id: sonos_edge
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  clickable: false
+                  hidden: true
               # Logo of the selected or playing station (cover of the track), dimmed behind the texts
               - image:
                   id: sonos_logo_image
@@ -1658,10 +1678,10 @@ lvgl:
                   width: 128
                   height: 128
                   styles: tile
-                  pad_top: 6
+                  pad_top: 8
                   pad_bottom: 6
-                  pad_left: 4
-                  pad_right: 4
+                  pad_left: 8
+                  pad_right: 8
                   layout:
                     type: flex
                     flex_flow: column
@@ -1672,7 +1692,7 @@ lvgl:
                   widgets:
                   - label:
                       id: sonos_room
-                      width: 120
+                      width: 108
                       long_mode: wrap
                       text_font: text_14
                       text_color: 0xABC4D2
@@ -2648,6 +2668,16 @@ lvgl:
             height: 128
             styles: tile
             widgets:
+              # Value of the setting along the screen edge (media_menu::set_edge)
+              - obj:
+                  id: option_edge
+                  x: 0
+                  y: 0
+                  width: 128
+                  height: 128
+                  styles: tile
+                  clickable: false
+                  hidden: true
               # Title, value, detail (and the Wi-Fi signal) as a centred column; long texts wrap, empty ones are hidden
               - obj:
                   x: 0
@@ -2894,6 +2924,25 @@ interval:
   - interval: 5s
     then:
       - lambda: 'home::update_site(id(site_mode));'
+  # Sonos: playing position (or the volume while it changes) along the edge of H1
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(current_screen) != media_menu::SCREEN_SONOS)
+            return;
+          const auto &s = sonos::state();
+          int permille = -1;
+          uint32_t color = 0x66E096;
+          if (sonos::volume_visible()) {
+            permille = s.volume * 10;
+            color = media_menu::COLOR_MEDIA;
+          } else if (sonos::seekable()) {
+            int position = s.position_s;
+            if (sonos::playing())
+              position += (millis() - s.position_at) / 1000;
+            permille = std::min(1000, position * 1000 / s.duration_s);
+          }
+          media_menu::set_edge(id(sonos_edge), permille, color);
   # Weather forecast of the current site (home::refresh_forecast decides when)
   - interval: 1min
     then:
@@ -3675,6 +3724,33 @@ script:
             if (lv_obj_has_flag(marks[i], LV_OBJ_FLAG_HIDDEN) != hidden)
               lv_obj_set_hidden(marks[i], hidden);
           }
+          // Keys stepping through a fixed number of views: one segment per view, the current one coloured
+          struct Steps {
+            int count = 0, current = 0;
+            uint32_t color = 0xFFFFFF;
+          };
+          Steps steps[4];
+          switch (screen) {
+            case SCREEN_HOME: {
+              const auto &s = home::state();
+              steps[3] = {2 + int(s.weather[s.site].days.size()), s.weather_view, COLOR_HOME};
+              break;
+            }
+            case SCREEN_DRAW: {
+              const auto game = games::state().game;
+              const int count = game == games::GAME_ABC       ? 2
+                                : game == games::GAME_NUMBERS ? int(games::NUMBER_RANGES.size())
+                                                              : 0;
+              steps[2] = {count, games::current().mode, COLOR_GAMES};
+              break;
+            }
+            case SCREEN_OPTIONS:
+              steps[0] = id(led_test_active) ? Steps{LED_TEST_COUNT, id(led_test_mode), COLOR_WORK}
+                                             : Steps{OPTION_COUNT, id(option_index), COLOR_WORK};
+              break;
+          }
+          for (int i = 0; i < 4; i++)
+            set_steps(marks[i], steps[i].count, steps[i].current, steps[i].color);
   # Holding the knob returns to the main menu from everywhere; a short press goes back (key_press 5)
   - id: knob_hold
     mode: restart
@@ -4499,6 +4575,47 @@ script:
             }
           }
           lv_obj_set_style_text_color(id(option_value_2), lv_color_hex(value_color), LV_PART_MAIN);
+          {
+            // Value of the setting along the edge of H2, -1: none
+            int permille = -1;
+            uint32_t edge_color = COLOR_WORK;
+            auto range = [](float value, float min, float max) { return int((value - min) * 1000 / (max - min)); };
+            if (testing) {
+              if (option == LED_TEST_HUE) {
+                permille = id(led_test_hue) * 1000 / 360;
+                edge_color = value_color;
+              } else if (option == LED_TEST_LEVEL) {
+                permille = id(led_test_level) * 10;
+              }
+            } else {
+              switch (option) {
+                case OPTION_BRIGHTNESS:
+                  permille = int(id(backlight).remote_values.get_brightness() * 1000);
+                  break;
+                case OPTION_DIM:
+                  permille = range(id(dim_level).state, id(dim_level).traits.get_min_value(),
+                                   id(dim_level).traits.get_max_value());
+                  break;
+                case OPTION_SLEEP: {
+                  const auto index = id(sleep_timeout).active_index();
+                  const size_t size = id(sleep_timeout).size();
+                  permille = index.has_value() && size > 1 ? int(*index * 1000 / (size - 1)) : -1;
+                  break;
+                }
+                case OPTION_SAVER:
+                  permille = id(saver_enabled).state ? 1000 : 0;
+                  break;
+                case OPTION_LEDS:
+                  permille = range(id(led_level).state, id(led_level).traits.get_min_value(),
+                                   id(led_level).traits.get_max_value());
+                  break;
+                case OPTION_INFO:
+                  permille = signal >= 0 ? percent * 10 : -1;
+                  break;
+              }
+            }
+            media_menu::set_edge(id(option_edge), permille, edge_color);
+          }
           static const char *const bars[] = {"\U000F092F", "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928"};
           if (signal >= 0) {
             set_text(id(option_signal_bars), bars[signal]);
@@ -4549,7 +4666,10 @@ script:
             uint16_t hue;
             uint8_t saturation;
             uint8_t brightness;
+            bool alternate = false;  // the two LEDs of the key in turn (timer done)
           };
+          // Timer done: red, alternating
+          constexpr Led TIMER_DONE{true, 0, 100, 60, true};
           Led leds[5]{};
           auto flash = [](int key) { return id(nav_flash_count)[key - 1] > 0; };
           auto *host = id(keyboard);
@@ -4593,7 +4713,7 @@ script:
               leds[0] = {true, HUE_MEDIA, 100, 12};
               leds[1] = {true, HUE_HOME, 100, 12};
               leds[2] = {true, HUE_GAMES, 60, 12};
-              leds[3] = home::timer().done ? Led{true, 0, 100, 45} : Led{true, HUE_WORK, 100, 12};
+              leds[3] = home::timer().done ? TIMER_DONE : Led{true, HUE_WORK, 100, 12};
               break;
             case SCREEN_MEDIA:
               leds[0] = {true, 28, 100, 12};
@@ -4620,7 +4740,7 @@ script:
             case SCREEN_WORK: {
               const auto &timer = home::timer();
               const bool paused = !home::running() && timer.remaining != 0;
-              leds[0] = timer.done ? Led{true, 0, 100, 45}
+              leds[0] = timer.done ? TIMER_DONE
                                    : Led{true, uint16_t(paused ? 48 : HUE_WORK), 100, uint8_t(home::running() ? 30 : 12)};
               leds[2] = {id(bt_connected) || flash(3), uint16_t(id(bt_connected) ? 215 : 0), 100,
                          uint8_t(flash(3) ? 45 : 12)};
@@ -4711,8 +4831,8 @@ script:
             const Led &led = leds[key - 1];
             const uint8_t brightness =
                 scaled ? std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f)) : led.brightness;
-            id(keyboard).set_key_led(DEVICE_HOST, key, lit && led.on ? LED_EFFECT_SOLID : LED_EFFECT_OFF, led.hue,
-                                     led.saturation, brightness);
+            const LedEffect effect = !lit || !led.on ? LED_EFFECT_OFF : led.alternate ? LED_EFFECT_ALTERNATE : LED_EFFECT_SOLID;
+            id(keyboard).set_key_led(DEVICE_HOST, key, effect, led.hue, led.saturation, brightness, 600);
           }
           // Extension module E1–E5; off during the LED test, which only covers the host module
           if (host->is_connected(DEVICE_EXT)) {
@@ -4739,7 +4859,7 @@ script:
                 ext[2] = {sonos_known || ext_flash(2), uint16_t(sonos::playing() ? 12 : 145), 90,
                           uint8_t(ext_flash(2) ? 45 : 12)};
                 const auto &timer = home::timer();
-                ext[3] = timer.done ? Led{true, 0, 100, 45}
+                ext[3] = timer.done ? TIMER_DONE
                                     : Led{true, HUE_WORK, 100, uint8_t(ext_flash(3) ? 45 : home::running() ? 30 : 12)};
                 ext[4] = {true, HUE_WORK, 100, uint8_t(ext_flash(4) ? 45 : 12)};
                 break;
@@ -4802,8 +4922,9 @@ script:
             for (uint8_t slot = 0; slot < 5; slot++) {
               const Led &led = ext[slot];
               const uint8_t brightness = std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f));
-              id(keyboard).set_key_led(DEVICE_EXT, slot + 1, lit && led.on ? LED_EFFECT_SOLID : LED_EFFECT_OFF,
-                                       led.hue, led.saturation, brightness);
+              const LedEffect effect =
+                  !lit || !led.on ? LED_EFFECT_OFF : led.alternate ? LED_EFFECT_ALTERNATE : LED_EFFECT_SOLID;
+              id(keyboard).set_key_led(DEVICE_EXT, slot + 1, effect, led.hue, led.saturation, brightness, 600);
             }
           }
           id(keyboard).flush_key_leds();
@@ -5232,6 +5353,10 @@ script:
                     }
                     if (strcmp(lv_label_get_text(id(playback_time)), timing) != 0)
                       lv_label_set_text(id(playback_time), timing);
+                    // Position along the edge; streams without a length have none
+                    media_menu::set_edge(id(vlc_edge),
+                                         stopped || duration <= 0 ? -1 : std::min(1000, elapsed * 1000 / duration),
+                                         0xFF8800);
                     return true;
                   });
           on_error:
