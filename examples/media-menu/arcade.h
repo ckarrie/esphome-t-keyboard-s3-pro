@@ -1,6 +1,7 @@
 // More games for media-menu.yaml (Spiele → Mehr): reaction test, Simon Says and a quiz for children.
 // The four host keys show one Tile each (page_play); the YAML script arcade_render draws them, refresh_leds
-// lights the keys from led().
+// lights the keys from led(). With the extension module, reaction and Simon use all nine keys (E1–E5 are keys
+// 5–9) and the quiz shows its last five answers there (ext_tiles()).
 #pragma once
 
 #include <algorithm>
@@ -15,12 +16,15 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
+#include "extension.h"
 #include "games.h"
 
 namespace arcade {
 
 enum Game : int { REACTION = 0, SIMON = 1, QUIZ = 2 };
 enum Font : uint8_t { FONT_TIME, FONT_LETTER, FONT_TEXT, FONT_ICON };
+
+constexpr int HOST_KEYS = 4, MAX_KEYS = 9, EXT_KEYS = MAX_KEYS - HOST_KEYS;
 
 struct Tile {
   uint32_t fill = 0;  // background, 0 = black
@@ -143,6 +147,14 @@ struct Question {
   std::array<Tile, 3> answers;
   int correct = 0;
   int hour = 0, minute = 0;  // CLOCK: drawn on H1
+  int word = -1;              // SOUND, LETTER: the asked word
+};
+
+// A given quiz answer, shown on the extension module
+struct Answer {
+  std::string text;  // "7+3=10", the letter, colour name or time
+  int word = -1;     // picture instead of the text
+  bool right = false;
 };
 
 // ---- State ----
@@ -162,11 +174,16 @@ enum Phase : int {
 struct SimonColor {
   uint32_t rgb;
   uint16_t hue;
+  uint8_t saturation = 100;
 };
-constexpr SimonColor SIMON_COLORS[4] = {{0xE53935, 0}, {0xFDD835, 55}, {0x2E9E44, 120}, {0x1E63E5, 225}};
+// H1–H4, then E1–E5
+constexpr SimonColor SIMON_COLORS[MAX_KEYS] = {{0xE53935, 0},   {0xFDD835, 55},  {0x2E9E44, 120},
+                                               {0x1E63E5, 225}, {0xFF8C1A, 28},  {0x9C27B0, 285},
+                                               {0x00BCD4, 187}, {0xFF4FA0, 330}, {0xFFFFFF, 0, 0}};
 
 struct State {
   Game game = REACTION;
+  int keys = HOST_KEYS;  // MAX_KEYS with the extension module
   Phase phase = IDLE;
   uint32_t phase_at = 0;
   uint32_t changes = 0;
@@ -187,6 +204,7 @@ struct State {
   Question question;
   int chosen = -1;
   int right = 0, asked = 0;
+  std::vector<Answer> answers;  // newest first, at most EXT_KEYS
 };
 
 inline State &state() {
@@ -274,6 +292,7 @@ inline Question sound_question() {
   q.prompt.big = word.icon;
   q.prompt.font = FONT_ICON;
   q.prompt.color = word.color;
+  q.word = words[0];
   q.correct = shuffle_in(words, words[0]);
   for (int i = 0; i < 3; i++)
     q.answers[i] = answer_tile(std::string(1, WORDS[words[i]].letter), FONT_LETTER);
@@ -286,6 +305,7 @@ inline Question letter_question() {
   q.prompt.header = "Was beginnt mit";
   q.prompt.big = std::string(1, WORDS[words[0]].letter);
   q.prompt.font = FONT_LETTER;
+  q.word = words[0];
   q.correct = shuffle_in(words, words[0]);
   for (int i = 0; i < 3; i++)
     q.answers[i] = answer_tile(WORDS[words[i]].icon, FONT_ICON, WORDS[words[i]].color);
@@ -385,6 +405,7 @@ inline void start(Game game) {
   s.pressed = -1;
   if (game == QUIZ) {
     s.right = s.asked = 0;
+    s.answers.clear();
     next_question();
   } else {
     set_phase(IDLE);
@@ -393,7 +414,7 @@ inline void start(Game game) {
 
 inline void simon_next_round() {
   auto &s = state();
-  s.sequence.push_back(uint8_t(random_int(0, 3)));
+  s.sequence.push_back(uint8_t(random_int(0, s.keys - 1)));
   s.step = 0;
   s.lit = -1;
   set_phase(SHOWING);
@@ -409,10 +430,32 @@ inline void light(int key, uint32_t ms) {
   changed();
 }
 
-// Host key 1–4
+inline void record_answer() {
+  auto &s = state();
+  const auto &q = s.question;
+  Answer answer;
+  answer.right = s.chosen == q.correct;
+  answer.word = q.word;
+  const std::string &solution = q.answers[q.correct].big;
+  if (s.category <= MATH_100)
+    answer.text = q.prompt.big + "=" + solution;
+  else if (s.category == SOUND)
+    answer.text = solution;
+  else if (s.category == LETTER)
+    answer.text = q.prompt.big;
+  else
+    answer.text = solution;
+  s.answers.insert(s.answers.begin(), answer);
+  if (s.answers.size() > size_t(EXT_KEYS))
+    s.answers.pop_back();
+}
+
+// Key 1–4 (H1–H4), 5–9 with the extension module (E1–E5)
 inline void press(int key) {
   auto &s = state();
   const int index = key - 1;
+  if (index < 0 || index >= s.keys)
+    return;
   const uint32_t since = now() - s.phase_at;
   switch (s.game) {
     case REACTION:
@@ -453,15 +496,27 @@ inline void press(int key) {
     case QUIZ:
       if (key == 1) {
         next_question();
-      } else if (s.phase == WAITING) {
+      } else if (s.phase == WAITING && index < HOST_KEYS) {
         s.chosen = index - 1;
         s.asked++;
         if (s.chosen == s.question.correct)
           s.right++;
+        record_answer();
         set_phase(RESULT);
       }
       break;
   }
+}
+
+// Extension module plugged in or removed: reaction and Simon start over with the new number of keys
+inline void set_keys(int keys) {
+  auto &s = state();
+  if (keys == s.keys)
+    return;
+  s.keys = keys;
+  if (s.game != QUIZ)
+    start(s.game);
+  changed();
 }
 
 // Knob: the quiz category
@@ -485,7 +540,7 @@ inline void tick() {
   switch (s.game) {
     case REACTION:
       if (s.phase == WAITING && since >= s.delay_ms) {
-        s.target = random_int(0, 3);
+        s.target = random_int(0, s.keys - 1);
         set_phase(GO);
       }
       break;
@@ -521,9 +576,9 @@ inline void tick() {
 
 // ---- Drawing ----
 
-inline std::array<Tile, 4> tiles() {
+inline std::array<Tile, MAX_KEYS> tiles() {
   const auto &s = state();
-  std::array<Tile, 4> t{};
+  std::array<Tile, MAX_KEYS> t{};
   switch (s.game) {
     case REACTION: {
       const std::string best = s.best_ms ? "Rekord " + std::to_string(s.best_ms) + " ms" : "";
@@ -556,7 +611,7 @@ inline std::array<Tile, 4> tiles() {
       break;
     }
     case SIMON: {
-      for (int i = 0; i < 4; i++) {
+      for (int i = 0; i < s.keys; i++) {
         const bool lit = s.lit == i;
         t[i].fill = s.phase == OVER ? dim(SIMON_COLORS[i].rgb, i == s.pressed ? 0.6f : 0.12f)
                                     : dim(SIMON_COLORS[i].rgb, lit ? 1.0f : 0.22f);
@@ -601,9 +656,9 @@ inline std::array<Tile, 4> tiles() {
   return t;
 }
 
-inline std::array<Led, 4> leds() {
+inline std::array<Led, MAX_KEYS> leds() {
   const auto &s = state();
-  std::array<Led, 4> l{};
+  std::array<Led, MAX_KEYS> l{};
   switch (s.game) {
     case REACTION:
       if (s.phase == GO)
@@ -613,12 +668,13 @@ inline std::array<Led, 4> leds() {
       else if (s.phase == RESULT)
         l[s.target] = {true, 120, 100, 20};
       else if (s.phase == IDLE)
-        for (auto &led : l)
-          led = {true, 120, 60, 10};
+        for (int i = 0; i < s.keys; i++)
+          l[i] = {true, 120, 60, 10};
       break;
     case SIMON:
-      for (int i = 0; i < 4; i++)
-        l[i] = {true, SIMON_COLORS[i].hue, 100, uint8_t(s.lit == i ? 90 : s.phase == OVER ? 2 : 8)};
+      for (int i = 0; i < s.keys; i++)
+        l[i] = {true, SIMON_COLORS[i].hue, SIMON_COLORS[i].saturation,
+                uint8_t(s.lit == i ? 90 : s.phase == OVER ? 2 : 8)};
       if (s.phase == OVER && s.pressed >= 0)
         l[s.pressed] = {true, 0, 100, 40};
       break;
@@ -630,9 +686,47 @@ inline std::array<Led, 4> leds() {
         else
           l[i + 1] = {true, 0, 0, 12};
       }
+      for (size_t i = 0; i < s.answers.size(); i++)
+        l[HOST_KEYS + i] = {true, uint16_t(s.answers[i].right ? 120 : 0), 100, 12};
       break;
   }
   return l;
+}
+
+// E1–E5: the keys 5–9 of reaction and Simon, the last quiz answers (newest on E1)
+inline std::array<extension::Tile, EXT_KEYS> ext_tiles() {
+  const auto &s = state();
+  std::array<extension::Tile, EXT_KEYS> result{};
+  if (s.game == QUIZ) {
+    for (size_t i = 0; i < s.answers.size(); i++) {
+      const Answer &answer = s.answers[i];
+      const uint32_t color = answer.right ? 0x66E096 : 0xFF806D;
+      if (answer.word >= 0) {
+        result[i] = extension::icon(WORDS[answer.word].icon, color, answer.text);
+        continue;
+      }
+      extension::Tile &tile = result[i];
+      tile.kind = extension::KIND_VALUE;
+      tile.fill = answer.right ? 0x1E7A34 : 0x9B2C2C;
+      tile.header = answer.right ? "Richtig" : "Falsch";
+      tile.text = answer.text;
+    }
+    return result;
+  }
+  const auto t = tiles();
+  for (int i = 0; i < EXT_KEYS; i++) {
+    const Tile &from = t[HOST_KEYS + i];
+    if (from.fill == 0 && from.big.empty() && from.header.empty())
+      continue;
+    extension::Tile &tile = result[i];
+    tile.kind = extension::KIND_VALUE;
+    tile.fill = from.fill;
+    tile.header = from.header;
+    tile.color = from.fill ? 0xFFFFFF : from.color;
+    // Filled tiles show their text in one line: the reaction time with its unit
+    tile.text = from.big + (from.note.rfind("ms", 0) == 0 ? " ms" : "");
+  }
+  return result;
 }
 
 // Analog clock on H1 for the time quiz: dial, 12 marks and two hands

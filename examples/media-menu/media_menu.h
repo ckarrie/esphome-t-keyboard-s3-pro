@@ -341,6 +341,36 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
     draw_steps(row, count, current, rgb);
 }
 
+// Small flag of the current site on Zuhause in the main menu: Sweden (blue, yellow cross) or Germany (black, red,
+// gold). The 24 x 15 px flag sits in a grey 1 px frame, so the black stripe stays visible on the black tile.
+inline void set_site_flag(lv_obj_t *flag, bool sweden) {
+  static int shown = -1;
+  if (shown == int(sweden))
+    return;
+  shown = sweden;
+  lv_obj_clean(flag);
+  auto part = [flag](int32_t x, int32_t y, int32_t width, int32_t height, uint32_t rgb) {
+    lv_obj_t *obj = lv_obj_create(flag);
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, width, height);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(rgb), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+  };
+  constexpr int32_t W = 24, H = 15;
+  if (sweden) {
+    // 5:2:9 across, 4:2:4 down
+    part(0, 0, W, H, 0x006AA7);
+    part(8, 0, 3, H, 0xFECC00);
+    part(0, 6, W, 3, 0xFECC00);
+  } else {
+    part(0, 0, W, 5, 0x000000);
+    part(0, 5, W, 5, 0xDD0000);
+    part(0, 10, W, 5, 0xFFCE00);
+  }
+}
+
 // Step dots at the bottom of an extension display (tile: its container), count < 2 hides them
 inline void set_ext_steps(int slot, lv_obj_t *tile, int count, int current, uint32_t rgb) {
   static lv_obj_t *rows[5] = {};

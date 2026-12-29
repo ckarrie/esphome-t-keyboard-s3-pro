@@ -148,6 +148,7 @@ esphome:
           site_ssids(WINDEN) = "${site_winden_ssids}";
           stenkulla_peers() = "${ha_stenkulla_peers}";
           update_site(id(site_mode));
+          media_menu::set_site_flag(id(main_site_flag), state().site == STENKULLA);
           // Arbeit H2: the next 10 appointments of these calendars together (name and colour above the title)
           calendar::add("${work_calendar}", "Arbeit", media_menu::COLOR_WORK);
           calendar::add("calendar.familie_karrie", "Familie", 0x5AA9FF);
@@ -1480,6 +1481,21 @@ lvgl:
                   text_font: text_22
                   text_align: center
                   text: "Zuhause"
+              # Flag of the current site (media_menu::set_site_flag): Sweden in Stenkulla, Germany in Winden
+              - obj:
+                  id: main_site_flag
+                  x: 98
+                  y: 6
+                  width: 26
+                  height: 17
+                  pad_all: 1
+                  radius: 2
+                  border_width: 1
+                  border_color: 0x6A747C
+                  bg_color: 0x000000
+                  bg_opa: COVER
+                  scrollable: false
+                  clickable: false
         - obj:
             x: 0
             y: 256
@@ -3664,6 +3680,8 @@ interval:
           if (id(current_screen) != media_menu::SCREEN_PLAY)
             return;
           static uint32_t lit = UINT32_MAX;
+          arcade::set_keys(id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT) ? arcade::MAX_KEYS
+                                                                                            : arcade::HOST_KEYS);
           arcade::tick();
           lv_obj_t *const tiles[4] = {id(play_tile_1), id(play_tile_2), id(play_tile_3), id(play_tile_4)};
           lv_obj_t *const headers[4] = {id(play_header_1), id(play_header_2), id(play_header_3), id(play_header_4)};
@@ -3675,6 +3693,7 @@ interval:
           if (arcade::state().changes != lit) {
             lit = arcade::state().changes;
             id(refresh_leds).execute();
+            id(ext_render).execute();
           }
   - interval: 2s
     then:
@@ -3733,7 +3752,9 @@ interval:
   # Zuhause: automatic site by the Wi-Fi name (also after a roam to another site)
   - interval: 5s
     then:
-      - lambda: 'home::update_site(id(site_mode));'
+      - lambda: |-
+          home::update_site(id(site_mode));
+          media_menu::set_site_flag(id(main_site_flag), home::state().site == home::STENKULLA);
   # Sonos: playing position (or the volume while it changes, red while muted) along the edge of H1
   - interval: 1s
     then:
@@ -4023,6 +4044,10 @@ script:
                       id(bt_send).execute(KEYS[slot]);
                       break;
                     }
+                    case SCREEN_PLAY:
+                      // E1–E5 are the keys 5–9 of the game
+                      arcade::press(slot + 5);
+                      break;
                     case SCREEN_SONOS:
                       if (!sonos::has_room())
                         break;
@@ -5548,6 +5573,7 @@ script:
             case OPTION_SITE:
               id(site_mode) = (id(site_mode) + step + home::SITE_MODE_COUNT) % home::SITE_MODE_COUNT;
               home::update_site(id(site_mode));
+              media_menu::set_site_flag(id(main_site_flag), home::state().site == home::STENKULLA);
               break;
             case OPTION_SONOS:
             case OPTION_RESTART:
@@ -6301,6 +6327,14 @@ script:
                 step(4, sonos::seekable(), 195);
                 break;
               }
+              case SCREEN_PLAY: {
+                const auto game = arcade::leds();
+                for (int slot = 0; slot < 5; slot++) {
+                  const auto &led = game[arcade::HOST_KEYS + slot];
+                  ext[slot] = {led.on, led.hue, led.saturation, led.brightness};
+                }
+                break;
+              }
               case SCREEN_DRAW:
                 if (games::state().game == games::GAME_COLORS) {
                   for (int slot = 0; slot < 5; slot++) {
@@ -6485,6 +6519,12 @@ script:
               const uint32_t seek = sonos::seekable() ? BLUE : GREY;
               tiles[3] = extension::icon("\U000F1946", seek, "-15 s");
               tiles[4] = extension::icon("\U000F193A", seek, "+15 s");
+              break;
+            }
+            case SCREEN_PLAY: {
+              const auto game = arcade::ext_tiles();
+              for (int slot = 0; slot < 5; slot++)
+                tiles[slot] = game[slot];
               break;
             }
             case SCREEN_DRAW:
