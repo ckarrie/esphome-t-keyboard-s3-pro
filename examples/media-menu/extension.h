@@ -24,10 +24,11 @@ struct Tile {
   std::string text;           // caption, info text or value
   std::string header;         // info and value tiles
   uint32_t fill = 0;          // value tiles: background colour, 0 = none
+  std::string note;           // appointment tiles: small line below the header ("in 3 T")
 
   bool operator==(const Tile &other) const {
     return kind == other.kind && std::string(icon) == other.icon && color == other.color && text == other.text &&
-           header == other.header && fill == other.fill;
+           header == other.header && fill == other.fill && note == other.note;
   }
 };
 
@@ -49,6 +50,13 @@ inline Tile info(const std::string &header, uint32_t color, const std::string &t
   return tile;
 }
 
+// Info tile for an appointment: small note (relative day) and the title in several smaller lines
+inline Tile appointment(const std::string &header, uint32_t color, const std::string &note, const std::string &text) {
+  Tile tile = info(header, color, text);
+  tile.note = note;
+  return tile;
+}
+
 // The labels of one extension display (see the top_layer in media-menu.yaml)
 struct Widgets {
   lv_obj_t *tile;
@@ -58,6 +66,8 @@ struct Widgets {
   lv_obj_t *body;     // text_22, wrapped, below the header
   lv_obj_t *large;    // draw_80: letters, one and two digits
   lv_obj_t *small;    // draw_56: three digits
+  lv_obj_t *note;     // text_12 below the header (appointments)
+  lv_obj_t *text;     // text_14, wrapped below the note (appointments)
 };
 
 inline void set_text(lv_obj_t *label, const std::string &text) {
@@ -105,7 +115,14 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
   set_color(w.header, value ? (filled ? tile.color : 0xABC4D2) : tile.color);
 
   // Info text below the header; the colour name of a filled value tile in the middle
-  const bool body = tile.kind == KIND_INFO || filled;
+  const bool compact = tile.kind == KIND_INFO && !tile.note.empty();
+  show(w.note, compact);
+  show(w.text, compact);
+  if (compact) {
+    set_text(w.note, tile.note);
+    set_text(w.text, tile.text);
+  }
+  const bool body = (tile.kind == KIND_INFO && !compact) || filled;
   show(w.body, body);
   if (body) {
     set_text(w.body, tile.text);

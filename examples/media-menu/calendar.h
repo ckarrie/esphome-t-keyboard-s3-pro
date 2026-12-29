@@ -206,6 +206,17 @@ inline std::vector<Appointment> upcoming_of(const std::string &group) {
 
 inline void changed() { state().changes++; }
 
+// E1–E4 long press: the first appointment of that group again
+inline void reset_group_view(int slot) {
+  if (slot >= 0 && slot < 4) {
+    state().group_view[slot] = 0;
+    changed();
+  }
+}
+
+// Whether E1–E4 shows a later appointment, so a long press has something to reset
+inline bool group_view_moved(int slot) { return slot >= 0 && slot < 4 && state().group_view[slot] != 0; }
+
 // E1–E4 press: the next appointment of that group, after the last one back to the first
 inline void next_group_view(int slot) {
   const auto list = groups();
