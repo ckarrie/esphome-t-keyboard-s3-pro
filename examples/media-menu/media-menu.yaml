@@ -19,7 +19,8 @@
 #                   (H1 plays the selected one), holding H1 selects the room.
 #   Zuhause:        Home Assistant of the current site (entities in on_boot): H1 scenes (list: knob selects,
 #                   H1 activates), H2 light (press: on/off, knob: brightness, hold: choose the light), H3 switch
-#                   (press: on/off, hold: choose the switch), H4 weather of the site (press: humidity, wind, pressure).
+#                   (press: on/off, hold: choose the switch), H4 weather of the site (each press: details with
+#                   indoor temperature, then the forecast day by day, then back).
 #   Arbeit:         H1 timer (press: start/pause, knob: duration, hold: reset), H2 clock and next appointment
 #                   (${work_calendar}), H3 Teams microphone (Ctrl+Shift+M over Bluetooth, PC paired as in
 #                   BT-Control), H4 time tracking (${work_time_tracking}).
@@ -57,6 +58,9 @@ substitutions:
   # Weather on Zuhause H4
   weather_stenkulla: weather.smhi_home
   weather_winden: weather.forecast_home
+  # Indoor temperature, shown in the weather details
+  indoor_stenkulla: sensor.ikea_vindstryka_temperature
+  indoor_winden: sensor.taster_wohnkuche_temperatur
   # Home Assistant entities of Arbeit (the Zuhause entries are added in on_boot)
   work_calendar: calendar.termine_christian_karrie # attribute "message": next appointment
   work_time_tracking: input_boolean.zeiterfassung
@@ -110,6 +114,8 @@ esphome:
           update_site(id(site_mode));
           set_weather(STENKULLA, "${weather_stenkulla}");
           set_weather(WINDEN, "${weather_winden}");
+          set_indoor(STENKULLA, "${indoor_stenkulla}");
+          set_indoor(WINDEN, "${indoor_winden}");
           add(STENKULLA, LIGHT, "light.licht_schreibtisch", "Schreibtisch", true);
           add(STENKULLA, LIGHT, "light.wled_roehre", "WLED Röhre", true);
           add(STENKULLA, LIGHT, "light.licht_kleiderschrank", "Kleiderschrank");
@@ -3088,8 +3094,8 @@ script:
                       }
                     } else if (key == 4) {
                       id(navigation_feedback).execute(key);
-                      toggle_weather_details();
-                      if (s.weather_details)
+                      next_weather_view();
+                      if (s.weather_view != WEATHER_NOW)
                         id(home_weather_close).execute();
                     }
                     break;
@@ -3683,23 +3689,40 @@ script:
             std::string value = known ? buffer : "–";
             if (known)
               std::replace(value.begin(), value.end(), '.', ',');
-            set_text(id(home_weather_value), value);
-            lv_obj_set_hidden(id(home_weather_icon), s.weather_details);
-            lv_obj_set_hidden(id(home_weather_details), !s.weather_details);
-            if (s.weather_details) {
-              std::string details;
+            const Weather::Day *day = weather_day(s.weather_view);
+            const bool details = s.weather_view == WEATHER_DETAILS;
+            lv_obj_set_hidden(id(home_weather_icon), details);
+            lv_obj_set_hidden(id(home_weather_details), !details);
+            lv_obj_set_hidden(id(home_weather_value), details);
+            // Rounded, without "-0"
+            auto degrees = [](float number) {
+              const long rounded = std::lround(number);
+              return std::isnan(number) ? std::string("–") : std::to_string(rounded == 0 ? 0L : rounded) + "°";
+            };
+            if (details) {
+              std::string lines;
               auto line = [&](float number, const char *format) {
                 if (std::isnan(number))
                   return;
                 snprintf(buffer, sizeof(buffer), format, number);
-                details += (details.empty() ? "" : "\n") + std::string(buffer);
+                std::string text = buffer;
+                if (text.rfind("Innen", 0) == 0)
+                  std::replace(text.begin(), text.end(), '.', ',');
+                lines += (lines.empty() ? "" : "\n") + text;
               };
+              line(weather.indoor, "Innen %.1f °C");
               line(weather.humidity, "Feuchte %.0f %%");
               line(weather.wind, "Wind %.0f km/h");
               line(weather.pressure, "%.0f hPa");
               set_text(id(home_weather_header), "Details");
-              set_text(id(home_weather_details), details.empty() ? "keine Daten" : details);
+              set_text(id(home_weather_details), lines.empty() ? "keine Daten" : lines);
+            } else if (day != nullptr) {
+              set_text(id(home_weather_header), day_text(day->date));
+              set_text(id(home_weather_icon), weather_icon(day->condition));
+              set_color(id(home_weather_icon), HOME);
+              set_text(id(home_weather_value), degrees(day->high) + " / " + degrees(day->low));
             } else {
+              set_text(id(home_weather_value), value);
               set_text(id(home_weather_header), weather_text(weather.condition));
               set_text(id(home_weather_icon), weather_icon(weather.condition));
               set_color(id(home_weather_icon), weather.condition.empty() ? GREY : HOME);
@@ -3781,14 +3804,25 @@ script:
           action: !lambda return ha_action;
           data:
             entity_id: !lambda return entity;
-  # Zuhause H4: back from the weather details after a while
+  # Never run: its capture_response enables the Home Assistant action responses that home::request_forecast uses
+  # (that one goes to the Home Assistant of the site only, this one would go to all).
+  - id: ha_action_responses
+    then:
+      - homeassistant.action:
+          action: weather.get_forecasts
+          data:
+            entity_id: ${weather_stenkulla}
+            type: daily
+          capture_response: true
+          on_success:
+            - logger.log: "Forecast received"
+  # Zuhause H4: back from the weather details or forecast after a while
   - id: home_weather_close
     mode: restart
     then:
       - delay: 15s
       - lambda: |-
-          if (home::state().weather_details)
-            home::toggle_weather_details();
+          home::close_weather();
   # Brightness of the Zuhause light, sent once the knob stops
   - id: home_level_send
     mode: restart
@@ -4471,8 +4505,8 @@ script:
               leds[0] = {!home::of_kind(home::SCENE).empty(), HUE_HOME, 100, 12};
               entity(home.light, 2);
               entity(home.socket, 3);
-              leds[3] = {true, HUE_HOME, uint8_t(home.weather_details ? 100 : 0),
-                         uint8_t(flash(4) ? 45 : home.weather_details ? 30 : 12)};
+              leds[3] = {true, HUE_HOME, uint8_t(home.weather_view != home::WEATHER_NOW ? 100 : 0),
+                         uint8_t(flash(4) ? 45 : home.weather_view != home::WEATHER_NOW ? 30 : 12)};
               if (home.list != home::LIST_NONE)
                 leds[home.list == home::LIST_SCENES ? 0 : home.list == home::LIST_LIGHTS ? 1 : 2] = {true, HUE_HOME, 100, 70};
               break;

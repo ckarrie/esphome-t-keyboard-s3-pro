@@ -6,12 +6,14 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <span>
 #include <utility>
 #include <string>
 #include <vector>
 
 #include "esphome/components/api/api_server.h"
+#include "esphome/components/api/homeassistant_service.h"
 #include "esphome/components/wifi/wifi_component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -49,12 +51,26 @@ struct Weather {
   float humidity = NAN;
   float wind = NAN;       // km/h
   float pressure = NAN;   // hPa
+  std::string indoor_entity;
+  float indoor = NAN;     // °C
+  // Daily forecast from tomorrow on (weather.get_forecasts), fetched when the details open
+  struct Day {
+    std::string date;       // YYYY-MM-DD
+    std::string condition;
+    float high = NAN, low = NAN;
+    float precipitation = NAN;  // mm
+  };
+  std::vector<Day> days;
+  uint32_t fetched = 0;   // millis() of the last forecast, 0: none yet
 };
+
+// H4 views, one per press: now, details, then one per forecast day
+constexpr int WEATHER_NOW = 0, WEATHER_DETAILS = 1, WEATHER_DAYS = 2, FORECAST_DAYS = 5;
 
 struct State {
   std::vector<Entry> entries;
   Weather weather[SITE_COUNT];
-  bool weather_details = false;  // H4 shows humidity, wind and pressure instead of the condition
+  int weather_view = WEATHER_NOW;  // see WEATHER_NOW
   List list = LIST_NONE;
   int list_index = 0;
   int light = -1;       // entry shown on H2 (knob: its brightness)
@@ -159,7 +175,7 @@ inline bool update_site(int mode) {
   s.site_known = known;
   if (moved) {
     s.list = LIST_NONE;
-    s.weather_details = false;
+    s.weather_view = WEATHER_NOW;
     s.last_scene = -1;
     s.light = first_of_kind(LIGHT);
     s.socket = first_of_kind(SWITCH);
@@ -286,13 +302,93 @@ inline const char *weather_text(const std::string &condition) {
   return condition.empty() ? "Wetter" : "Unbekannt";
 }
 
-inline void toggle_weather_details() {
-  state().weather_details = !state().weather_details;
+// Indoor temperature of a site (numbers only, a stale copy sends none)
+inline void set_indoor(Site site, const std::string &entity) {
+  state().weather[site].indoor_entity = entity;
+  auto *api = esphome::api::global_api_server;
+  if (api == nullptr || entity.empty())
+    return;
+  api->subscribe_home_assistant_state(entity, {}, [site](esphome::StringRef value) {
+    const std::string text = value.str();
+    char *end = nullptr;
+    const float number = strtof(text.c_str(), &end);
+    if (text.empty() || end == text.c_str())
+      return;
+    state().weather[site].indoor = number;
+    changed();
+  });
+}
+
+inline const Weather::Day *weather_day(int view) {
+  const auto &s = state();
+  const auto &days = s.weather[s.site].days;
+  const int index = view - WEATHER_DAYS;
+  return index >= 0 && index < int(days.size()) ? &days[index] : nullptr;
+}
+
+// "Mi 30.12." from "2026-12-30"
+inline std::string day_text(const std::string &date) {
+  static const char *const NAMES[] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
+  int year = 0, month = 0, day = 0;
+  if (sscanf(date.c_str(), "%d-%d-%d", &year, &month, &day) != 3)
+    return date;
+  std::tm tm{};
+  tm.tm_year = year - 1900;
+  tm.tm_mon = month - 1;
+  tm.tm_mday = day;
+  tm.tm_hour = 12;
+  mktime(&tm);
+  char text[16];
+  snprintf(text, sizeof(text), "%s %02d.%02d.", NAMES[tm.tm_wday % 7], day, month);
+  return text;
+}
+
+inline void request_forecast(Site site);
+
+// H4 press: now -> details -> forecast days -> now
+inline void next_weather_view() {
+  auto &s = state();
+  auto &weather = s.weather[s.site];
+  s.weather_view++;
+  if (s.weather_view == WEATHER_DETAILS) {
+    // The forecast is fetched while the details show, at most every 30 minutes
+    if (weather.fetched == 0 || esphome::millis() - weather.fetched > 30 * 60 * 1000)
+      request_forecast(s.site);
+  } else if (s.weather_view >= WEATHER_DAYS + int(weather.days.size())) {
+    s.weather_view = WEATHER_NOW;
+  }
   changed();
 }
 
-// Sends a Home Assistant action only to the Home Assistant of the site (both may be connected via the tunnel).
-// data: key/value pairs, entity_id first.
+inline void close_weather() {
+  if (state().weather_view == WEATHER_NOW)
+    return;
+  state().weather_view = WEATHER_NOW;
+  changed();
+}
+
+// Sends a Home Assistant action only to the Home Assistant of the site (both may be connected via the tunnel)
+inline bool send(Site site, const esphome::api::HomeassistantActionRequest &request) {
+  auto *api = esphome::api::global_api_server;
+  bool sent = false;
+  if (api == nullptr)
+    return false;
+  for (auto &client : api->active_clients()) {
+    if (!client->is_authenticated())
+      continue;
+    char buffer[esphome::socket::SOCKADDR_STR_LEN];
+    const std::string peer = client->get_peername_to(std::span<char, esphome::socket::SOCKADDR_STR_LEN>(buffer));
+    if (in_list(stenkulla_peers(), peer) != (site == STENKULLA))
+      continue;
+    sent |= client->send_homeassistant_action(request);
+  }
+  if (!sent)
+    ESP_LOGW("home", "%.*s: Home Assistant %s not connected", int(request.service.size()), request.service.c_str(),
+             site_name(site));
+  return sent;
+}
+
+// data: key/value pairs, entity_id first
 inline bool call(Site site, const char *action, const std::vector<std::pair<std::string, std::string>> &data) {
   using namespace esphome::api;
   auto *api = global_api_server;
@@ -306,19 +402,63 @@ inline bool call(Site site, const char *action, const std::vector<std::pair<std:
     kv.key = esphome::ProgmemStringRef(item.first.c_str(), item.first.size());
     kv.value = esphome::ProgmemStringRef(item.second.c_str(), item.second.size());
   }
-  bool sent = false;
-  for (auto &client : api->active_clients()) {
-    if (!client->is_authenticated())
-      continue;
-    char buffer[esphome::socket::SOCKADDR_STR_LEN];
-    const std::string peer = client->get_peername_to(std::span<char, esphome::socket::SOCKADDR_STR_LEN>(buffer));
-    if (in_list(stenkulla_peers(), peer) != (site == STENKULLA))
-      continue;
-    sent |= client->send_homeassistant_action(request);
-  }
-  if (!sent)
-    ESP_LOGW("home", "%s: Home Assistant %s not connected", action, site_name(site));
-  return sent;
+  return send(site, request);
+}
+
+// Daily forecast of the site's weather entity; the response arrives asynchronously
+inline void request_forecast(Site site) {
+  using namespace esphome::api;
+  auto *api = global_api_server;
+  const std::string entity = state().weather[site].entity;
+  if (api == nullptr || entity.empty())
+    return;
+  static const char ACTION[] = "weather.get_forecasts";
+  HomeassistantActionRequest request;
+  request.service = esphome::ProgmemStringRef(ACTION, sizeof(ACTION) - 1);
+  request.data.init(2);
+  auto &target = request.data.emplace_back();
+  target.key = esphome::ProgmemStringRef("entity_id", 9);
+  target.value = esphome::ProgmemStringRef(entity.c_str(), entity.size());
+  auto &type = request.data.emplace_back();
+  type.key = esphome::ProgmemStringRef("type", 4);
+  type.value = esphome::ProgmemStringRef("daily", 5);
+  request.call_id = api->next_action_response_call_id();
+  request.wants_response = true;
+  const bool sent = send(site, request);
+  ESP_LOGD("home", "Forecast %s requested (call %u)", entity.c_str(), unsigned(request.call_id));
+  api->register_action_response_callback(request.call_id, sent, [site, entity](const ActionResponse &response) {
+    if (!response.is_success()) {
+      ESP_LOGW("home", "Forecast %s: %.*s", entity.c_str(), int(response.get_error_message().size()),
+               response.get_error_message().c_str());
+      return;
+    }
+    // {"response": {"weather.x": {"forecast": [{"datetime": "2026-12-30T11:00:00+00:00", "condition": ..., "temperature": ...,
+    // "templow": ..., "precipitation": ...}, ...]}}}
+    char today[11] = "";
+    const time_t now = ::time(nullptr);
+    std::tm local{};
+    if (localtime_r(&now, &local) != nullptr && local.tm_year > 120)
+      strftime(today, sizeof(today), "%Y-%m-%d", &local);
+    std::vector<Weather::Day> days;
+    for (JsonObjectConst item : response.get_json()["response"][entity]["forecast"].as<JsonArrayConst>()) {
+      Weather::Day day;
+      day.date = std::string(item["datetime"] | "").substr(0, 10);
+      if (day.date.size() != 10 || day.date <= std::string(today))
+        continue;
+      day.condition = item["condition"] | "";
+      day.high = item["temperature"] | NAN;
+      day.low = item["templow"] | NAN;
+      day.precipitation = item["precipitation"] | NAN;
+      days.push_back(day);
+      if (days.size() == FORECAST_DAYS)
+        break;
+    }
+    ESP_LOGI("home", "Forecast %s: %u days", entity.c_str(), unsigned(days.size()));
+    auto &weather = state().weather[site];
+    weather.days = std::move(days);
+    weather.fetched = esphome::millis();
+    changed();
+  });
 }
 
 inline bool call(int index, const char *action) {
