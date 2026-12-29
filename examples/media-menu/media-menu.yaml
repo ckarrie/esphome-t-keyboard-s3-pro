@@ -22,8 +22,9 @@
 #                   (press: on/off, hold: choose the switch), H4 weather of the site (each press: details with
 #                   indoor temperature, then the forecast day by day, then back).
 #   Arbeit:         H1 timer (press: start/pause, knob: duration, hold: reset), H2 clock and next appointment
-#                   (${work_calendar}; each press: the next 10 appointments one by one, then back), H3 Teams microphone (Ctrl+Shift+M over Bluetooth, PC paired as in
-#                   BT-Control), H4 time tracking (${work_time_tracking}).
+#                   (each press: the next 10 appointments of the calendars in on_boot one by one, then back),
+#                   H3 Teams microphone (Ctrl+Shift+M over Bluetooth, PC paired as in BT-Control), H4 time
+#                   tracking (${work_time_tracking}).
 #   Spiele:         H1 ABC (letters without repetition), H2 numbers (1-6, 1-10 or 1-100, like a die),
 #                   H3 colours (six colours). In a game H1 draws (animated reveal), H2 shows the drawn values,
 #                   H3 changes the mode (ABC: without Q X Y, numbers: range), H4 starts a new round.
@@ -113,7 +114,12 @@ esphome:
           site_ssids(WINDEN) = "${site_winden_ssids}";
           stenkulla_peers() = "${ha_stenkulla_peers}";
           update_site(id(site_mode));
-          calendar::state().entity = "${work_calendar}";
+          // Arbeit H2: the next 10 appointments of these calendars together (name and colour above the title)
+          calendar::add("${work_calendar}", "Arbeit", media_menu::COLOR_WORK);
+          calendar::add("calendar.familie_karrie", "Familie", 0x5AA9FF);
+          calendar::add("calendar.charlotte", "Charlotte", 0xFF7FB0);
+          for (const char *waste : {"restmull", "bioabfall", "papier", "gelber_sack", "glasbox"})
+            calendar::add(std::string("calendar.waste_collection_schedule_termine_winden_") + waste, "Müll", 0xC8A060);
           set_weather(STENKULLA, "${weather_stenkulla}");
           set_weather(WINDEN, "${weather_winden}");
           set_indoor(STENKULLA, "${indoor_stenkulla}");
@@ -609,12 +615,12 @@ font:
     size: 22
     bpp: 4
     glyphsets: [GF_Latin_Core]
-  # Host addresses, which do not fit in text_14
+  # Host addresses and appointment details, which do not fit in text_14
   - file: "gfonts://Barlow Semi Condensed@500"
     id: text_12
     size: 14
     bpp: 4
-    glyphs: "0123456789ABCDEF:"
+    glyphsets: [GF_Latin_Core]
   # Games: letters and single digits, two digits, three digits
   - file: "gfonts://Outfit@700"
     id: draw_104
@@ -2504,18 +2510,27 @@ lvgl:
                     - label:
                         id: work_event_when
                         x: 8
-                        y: 12
+                        y: 8
                         width: 112
                         long_mode: clip
                         text_font: text_14
                         text_color: 0x2ECC71
                         text: ""
                     - label:
+                        id: work_event_source
+                        x: 8
+                        y: 27
+                        width: 112
+                        long_mode: clip
+                        text_font: text_12
+                        text_color: 0xABC4D2
+                        text: ""
+                    - label:
                         id: work_event_title
                         x: 8
-                        y: 34
+                        y: 46
                         width: 112
-                        height: 66
+                        height: 54
                         long_mode: dot
                         text_font: text_22
                         text_color: 0xFFFFFF
@@ -4044,8 +4059,18 @@ script:
                 set_color(id(work_event_when), color);
               }
               set_text(id(work_event_title), item.summary);
+              const auto *source = calendar::source_of(item);
+              set_text(id(work_event_source), source != nullptr ? source->name : "");
+              static uint32_t source_color = 0;
+              if (source != nullptr && source->color != source_color) {
+                source_color = source->color;
+                set_color(id(work_event_source), source_color);
+              }
               std::string day = home::day_text(item.date);
-              if (item.all_day)
+              const std::string last = item.all_day ? calendar::last_day(item) : item.date;
+              if (item.all_day && last != item.date)
+                day = calendar::days_from_today(item) < 0 ? "bis " + home::day_text(last) : "ab " + day;
+              else if (item.all_day)
                 day += " ganztägig";
               else
                 day += " " + calendar::time_of(item) + (item.end.size() >= 16 && item.end.substr(0, 10) == item.date

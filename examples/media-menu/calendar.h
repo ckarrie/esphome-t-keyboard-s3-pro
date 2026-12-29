@@ -1,5 +1,5 @@
-// "Arbeit" H2 of media-menu.yaml: the next appointments of the work calendar (calendar.get_events), stepped through
-// with H2 like the weather forecast. Relative days: "heute 14:30", "morgen", "übermorg.", "in 3 T".
+// "Arbeit" H2 of media-menu.yaml: the next appointments of several calendars (calendar.get_events, added with
+// calendar::add in on_boot), stepped through with H2 like the weather forecast. Relative days: "heute 14:30", "morgen", "übermorg.", "in 3 T".
 #pragma once
 
 #include <algorithm>
@@ -20,7 +20,15 @@ namespace calendar {
 constexpr size_t MAX_APPOINTMENTS = 10;
 constexpr int LOOKAHEAD_DAYS = 60;
 
+// A calendar with its short name and colour (shown above the title)
+struct Source {
+  std::string entity;
+  std::string name;
+  uint32_t color;
+};
+
 struct Appointment {
+  int source = -1;  // index into State::sources
   std::string summary;
   std::string date;   // YYYY-MM-DD of the start
   std::string start;  // YYYY-MM-DDTHH:MM, all-day: THH:MM = T00:00
@@ -29,7 +37,8 @@ struct Appointment {
 };
 
 struct State {
-  std::string entity;
+  std::vector<Source> sources;
+  std::string entities;  // comma separated
   std::vector<Appointment> appointments;  // sorted, at most MAX_APPOINTMENTS
   uint32_t requested = 0;  // millis of the last request, 0: never
   uint32_t fetched = 0;    // millis of the last answer with the entity, 0: never
@@ -42,6 +51,17 @@ struct State {
 inline State &state() {
   static State s;
   return s;
+}
+
+inline void add(const std::string &entity, const std::string &name, uint32_t color) {
+  auto &s = state();
+  s.sources.push_back({entity, name, color});
+  s.entities += (s.entities.empty() ? "" : ",") + entity;
+}
+
+inline const Source *source_of(const Appointment &item) {
+  const auto &sources = state().sources;
+  return item.source >= 0 && item.source < int(sources.size()) ? &sources[item.source] : nullptr;
 }
 
 // "YYYY-MM-DDTHH:MM" of the local time, empty while the clock is not set
@@ -92,9 +112,28 @@ inline int days_from_today(const Appointment &item) {
   return int(seconds / 86400 + (seconds < 0 ? -0.5 : 0.5));
 }
 
-// "heute", "morgen", "übermorg.", "in 3 T"
+// "YYYY-MM-DD" of the last day of an all-day appointment (its end is exclusive)
+inline std::string last_day(const Appointment &item) {
+  int year = 0, month = 0, day = 0;
+  if (sscanf(item.end.c_str(), "%d-%d-%d", &year, &month, &day) != 3)
+    return item.date;
+  std::tm tm{};
+  tm.tm_year = year - 1900;
+  tm.tm_mon = month - 1;
+  tm.tm_mday = day - 1;
+  tm.tm_hour = 12;
+  tm.tm_isdst = -1;
+  mktime(&tm);
+  char text[11];
+  strftime(text, sizeof(text), "%Y-%m-%d", &tm);
+  return std::max(std::string(text), item.date);
+}
+
+// "heute", "morgen", "übermorg.", "in 3 T"; "läuft" for an all-day appointment that began earlier (holidays)
 inline std::string relative_day(const Appointment &item) {
   const int days = days_from_today(item);
+  if (days < 0 && item.all_day)
+    return "läuft";
   if (days <= 0)
     return "heute";
   if (days == 1)
@@ -160,6 +199,10 @@ inline void parse(uint32_t round, JsonArrayConst events) {
   std::vector<Appointment> items;
   for (JsonObjectConst event : events) {
     Appointment item;
+    const std::string entity = event["c"] | "";
+    for (size_t i = 0; i < s.sources.size(); i++)
+      if (s.sources[i].entity == entity)
+        item.source = int(i);
     item.summary = event["t"] | "";
     item.start = key_of(event["s"] | "");
     item.end = key_of(event["e"] | "");
@@ -183,7 +226,7 @@ inline void parse(uint32_t round, JsonArrayConst events) {
   if (s.fetched_round == round && items.size() < s.appointments.size())
     return;
   s.fetched_round = round;
-  ESP_LOGI("calendar", "%s: %u appointments", s.entity.c_str(), unsigned(items.size()));
+  ESP_LOGI("calendar", "%u appointments from %u calendars", unsigned(items.size()), unsigned(s.sources.size()));
   s.appointments = std::move(items);
   s.fetched = std::max<uint32_t>(esphome::millis(), 1);
   if (s.view > count())
@@ -191,13 +234,14 @@ inline void parse(uint32_t round, JsonArrayConst events) {
   changed();
 }
 
-// Sends calendar.get_events to every connected Home Assistant (only one of them knows the calendar). The response
-// template keeps start, end and summary only: Teams invitations have long descriptions.
+// Sends calendar.get_events for all calendars to every connected Home Assistant (only one of them knows them; the
+// other one fails). The response template keeps calendar, start, end and summary only: Teams invitations have long
+// descriptions.
 inline void request() {
   using namespace esphome::api;
   auto *api = global_api_server;
   auto &s = state();
-  if (api == nullptr || s.entity.empty())
+  if (api == nullptr || s.entities.empty())
     return;
   const time_t now = ::time(nullptr);
   std::tm local{};
@@ -208,10 +252,11 @@ inline void request() {
   localtime_r(&until_time, &until);
   char end[20];
   strftime(end, sizeof(end), "%Y-%m-%d %H:%M:%S", &until);
-  const std::string templ = "[{% for e in response['" + s.entity + "'].events[:" +
-                            std::to_string(MAX_APPOINTMENTS + 8) +
-                            "] %}{\"s\": {{ e.start | string | tojson }}, \"e\": {{ e.end | string | tojson }}, "
-                            "\"t\": {{ (e.summary or '') | tojson }}}{% if not loop.last %}, {% endif %}{% endfor %}]";
+  const std::string templ =
+      "{% set ns = namespace(items=[]) %}{% for id, r in response.items() %}{% for e in r.events[:" +
+      std::to_string(MAX_APPOINTMENTS + 2) +
+      "] %}{% set ns.items = ns.items + [{'c': id, 's': e.start | string, 'e': e.end | string, "
+      "'t': e.summary or ''}] %}{% endfor %}{% endfor %}{{ ns.items | tojson }}";
   static const char ACTION[] = "calendar.get_events";
   s.requested = std::max<uint32_t>(esphome::millis(), 1);
   const uint32_t round = ++s.round;
@@ -224,7 +269,7 @@ inline void request() {
     request.data.init(2);
     auto &target = request.data.emplace_back();
     target.key = esphome::ProgmemStringRef("entity_id", 9);
-    target.value = esphome::ProgmemStringRef(s.entity.c_str(), s.entity.size());
+    target.value = esphome::ProgmemStringRef(s.entities.c_str(), s.entities.size());
     auto &until_item = request.data.emplace_back();
     until_item.key = esphome::ProgmemStringRef("end_date_time", 13);
     until_item.value = esphome::ProgmemStringRef(end, strlen(end));
@@ -233,11 +278,10 @@ inline void request() {
     request.response_template = esphome::StringRef(templ.c_str(), templ.size());
     const bool sent = client->send_homeassistant_action(request);
     sent_count += sent;
-    const std::string entity = s.entity;
-    api->register_action_response_callback(request.call_id, sent, [round, entity](const ActionResponse &response) {
+    api->register_action_response_callback(request.call_id, sent, [round](const ActionResponse &response) {
       if (!response.is_success()) {
         // Expected from the Home Assistant without the calendar
-        ESP_LOGD("calendar", "%s: %.*s", entity.c_str(), int(response.get_error_message().size()),
+        ESP_LOGD("calendar", "%.*s", int(response.get_error_message().size()),
                  response.get_error_message().c_str());
         return;
       }
@@ -250,13 +294,13 @@ inline void request() {
       JsonDocument doc;
       const char *text = result | "";
       if (deserializeJson(doc, text) || !doc.is<JsonArrayConst>()) {
-        ESP_LOGW("calendar", "%s: unexpected response", entity.c_str());
+        ESP_LOGW("calendar", "Unexpected response");
         return;
       }
       parse(round, doc.as<JsonArrayConst>());
     });
   }
-  ESP_LOGD("calendar", "%s requested from %d Home Assistant(s), until %s", s.entity.c_str(), sent_count, end);
+  ESP_LOGD("calendar", "%s requested from %d Home Assistant(s), until %s", s.entities.c_str(), sent_count, end);
 }
 
 // Every minute: every 15 minutes, while nothing arrived every 2 minutes
