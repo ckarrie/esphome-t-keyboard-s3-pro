@@ -152,10 +152,11 @@ esphome:
           calendar::add("${work_calendar}", "Arbeit", media_menu::COLOR_WORK);
           calendar::add("calendar.familie_karrie", "Familie", 0x5AA9FF);
           calendar::add("calendar.charlotte", "Charlotte", 0xFF7FB0);
-          // Waste: asked from the Home Assistant of its house and only shown there (also the reminder on H4)
+          // Waste: asked from the Home Assistant of its house and reminded of only there (H4). Winden is also
+          // listed in Stenkulla (title with "(Winden)"), Stenkulla only at home.
           for (const char *waste : {"restmull", "bioabfall", "papier", "gelber_sack", "glasbox"})
             calendar::add(std::string("calendar.waste_collection_schedule_termine_winden_") + waste, "Müll", 0xC8A060,
-                          calendar::LISTED, WINDEN, true);
+                          calendar::LISTED, WINDEN, true, true);
           calendar::add("${waste_stenkulla}", "Müll", 0xC8A060, calendar::LISTED, STENKULLA, true);
           // Only for the confetti on the day (not listed in Arbeit)
           calendar::add("${birthday_calendar}", "Geburtstag", 0xFF7FB0, calendar::BIRTHDAYS);

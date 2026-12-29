@@ -84,7 +84,7 @@ inline Waste waste_due() {
   for (const auto &item : calendar::upcoming_of(WASTE_GROUP)) {
     const int days = calendar::days_from_today(item);
     const bool due = (days == 1 && hour >= WASTE_FROM_HOUR) || (days == 0 && hour < WASTE_UNTIL_HOUR);
-    if (!due || item.date == waste_confirmed())
+    if (!due || item.date == waste_confirmed() || calendar::away(item))
       continue;
     if (!result.date.empty() && result.date != item.date)
       break;

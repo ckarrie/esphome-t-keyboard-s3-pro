@@ -28,7 +28,8 @@ enum Role : uint8_t { LISTED, BIRTHDAYS };
 
 // A calendar with its short name and colour (shown above the title). site: the Home Assistant that knows it (only
 // that one is asked, an unknown entity fails the whole request); local: only shown and reminded of at that site
-// (e.g. the waste calendar of each house).
+// (e.g. the waste calendar of each house); shown_away: a local calendar still listed at the other site, with the
+// site name after the title (no reminder there).
 struct Source {
   std::string entity;
   std::string name;
@@ -36,6 +37,7 @@ struct Source {
   Role role = LISTED;
   home::Site site = home::WINDEN;
   bool local = false;
+  bool shown_away = false;
 };
 
 struct Appointment {
@@ -67,9 +69,9 @@ inline State &state() {
 }
 
 inline void add(const std::string &entity, const std::string &name, uint32_t color, Role role = LISTED,
-                home::Site site = home::WINDEN, bool local = false) {
+                home::Site site = home::WINDEN, bool local = false, bool shown_away = false) {
   auto &s = state();
-  s.sources.push_back({entity, name, color, role, site, local});
+  s.sources.push_back({entity, name, color, role, site, local, shown_away});
   s.entities += (s.entities.empty() ? "" : ",") + entity;
   auto &list = s.site_entities[site];
   list += (list.empty() ? "" : ",") + entity;
@@ -94,7 +96,13 @@ inline std::string now_key() {
 inline bool listed(const Appointment &item) {
   const Source *source = source_of(item);
   return source == nullptr ||
-         (source->role == LISTED && (!source->local || source->site == home::state().site));
+         (source->role == LISTED && (!source->local || source->shown_away || source->site == home::state().site));
+}
+
+// A local calendar of the other site (listed there with shown_away)
+inline bool away(const Appointment &item) {
+  const Source *source = source_of(item);
+  return source != nullptr && source->local && source->site != home::state().site;
 }
 
 // Listed appointments not over yet
@@ -102,8 +110,11 @@ inline std::vector<Appointment> upcoming() {
   const std::string now = now_key();
   std::vector<Appointment> result;
   for (const auto &item : state().appointments)
-    if (listed(item) && (now.empty() || item.end.empty() || item.end > now))
+    if (listed(item) && (now.empty() || item.end.empty() || item.end > now)) {
       result.push_back(item);
+      if (away(item))
+        result.back().summary += std::string(" (") + home::site_name(source_of(item)->site) + ")";
+    }
   return result;
 }
 
