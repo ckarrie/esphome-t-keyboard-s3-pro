@@ -35,6 +35,7 @@ struct Entry {
   bool favourite;   // shown on the extension module (E1–E5 in Zuhause, E1/E2 in the main menu)
   int on = -1;      // -1 unknown, 0 off, 1 on
   int level = -1;   // lights: brightness in percent, -1 unknown
+  float power = NAN;  // switches with a power sensor: W
 };
 
 // List opened on one of the keys H1–H3 of the Zuhause view
@@ -168,7 +169,8 @@ inline bool update_site(int mode) {
 }
 
 // Adds an entity of a site; lights and switches follow their state in Home Assistant.
-inline void add(Site site, Kind kind, const std::string &entity, const std::string &name, bool favourite = false) {
+inline void add(Site site, Kind kind, const std::string &entity, const std::string &name, bool favourite = false,
+                const std::string &power_sensor = "") {
   auto &s = state();
   const int index = s.entries.size();
   s.entries.push_back({site, kind, entity, name, favourite});
@@ -191,6 +193,22 @@ inline void add(Site site, Kind kind, const std::string &entity, const std::stri
       entry.level = entry.on == 0 ? 0 : -1;
     changed();
   });
+  if (!power_sensor.empty()) {
+    api->subscribe_home_assistant_state(power_sensor, {}, [index](esphome::StringRef value) {
+      const std::string text = value.str();
+      char *end = nullptr;
+      const float watts = strtof(text.c_str(), &end);
+      auto &entry = state().entries[index];
+      if (text.empty() || end == text.c_str()) {
+        // Unavailable: keep a value from the other Home Assistant (see is_unavailable)
+        if (!is_unavailable(text) || std::isnan(entry.power))
+          entry.power = NAN;
+      } else {
+        entry.power = watts;
+      }
+      changed();
+    });
+  }
   if (kind == LIGHT) {
     api->subscribe_home_assistant_state(entity, std::string("brightness"), [index](esphome::StringRef value) {
       const std::string text = value.str();
@@ -306,6 +324,20 @@ inline bool call(Site site, const char *action, const std::vector<std::pair<std:
 inline bool call(int index, const char *action) {
   const auto &entry = state().entries[index];
   return call(entry.site, action, {{"entity_id", entry.entity}});
+}
+
+// "16 W" below 100 W, otherwise "1,63 kW"
+inline std::string power_text(float watts) {
+  char text[16];
+  if (watts < 100)
+    snprintf(text, sizeof(text), "%.0f W", watts);
+  else
+    snprintf(text, sizeof(text), "%.2f kW", watts / 1000);
+  std::string result = text;
+  for (auto &c : result)
+    if (c == '.')
+      c = ',';
+  return result;
 }
 
 // What a press does: the entity is switched optimistically, Home Assistant reports the real state afterwards.

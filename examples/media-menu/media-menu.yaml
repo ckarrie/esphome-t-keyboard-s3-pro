@@ -111,9 +111,14 @@ esphome:
           add(STENKULLA, LIGHT, "light.wled_weihnachtsbaum", "Weihnachtsbaum");
           add(STENKULLA, LIGHT, "light.licht_4", "Außen rechts");
           add(STENKULLA, LIGHT, "light.garten_scheinwerfer", "Garten Flutlicht");
-          add(STENKULLA, SWITCH, "switch.nous_a1t_stenkulla_001_switch", "Eingang", true);
+          // Sockets with power metering: the power sensor (W) as the last argument
+          add(STENKULLA, SWITCH, "switch.nous_a1t_stenkulla_001_switch", "Eingang/Wallbox", true,
+              "sensor.nous_a1t_stenkulla_001_power");
+          add(STENKULLA, SWITCH, "switch.nous_a1t_stenkulla_002_switch", "Waschmaschine", false,
+              "sensor.nous_a1t_stenkulla_002_power");
           add(STENKULLA, SWITCH, "input_boolean.abwesenheit", "Abwesenheit", true);
-          add(STENKULLA, SWITCH, "switch.ikea_smart_home_steckdose_1", "Steckdose Vorgarten");
+          add(STENKULLA, SWITCH, "switch.ikea_smart_home_steckdose_1", "Steckdose Vorgarten", false,
+              "sensor.stenkulla_steckdose_01_device_power");
           add(WINDEN, SCENE, "scene.hue_eg_wohnzimmer_hell", "Wohnzimmer hell", true);
           add(WINDEN, SCENE, "scene.hue_eg_wohnzimmer_gedimmt", "Wohnzimmer gedimmt");
           add(WINDEN, SCENE, "scene.hue_eg_wohnzimmer_nachtlicht", "Wohnzimmer Nachtlicht");
@@ -2076,14 +2081,31 @@ lvgl:
                       text_color: 0xFFB020
                       text_align: center
                       text: "\U000F06A5"
-                  - label:
-                      id: home_switch_state
+                  # State and, for sockets with power metering, the power in small print beside it
+                  - obj:
                       width: 120
-                      long_mode: wrap
-                      text_font: text_22
-                      text_color: 0xFFFFFF
-                      text_align: center
-                      text: ""
+                      height: SIZE_CONTENT
+                      styles: tile
+                      layout:
+                        type: flex
+                        flex_flow: row
+                        flex_align_main: center
+                        flex_align_cross: end
+                        flex_align_track: center
+                        pad_column: 6
+                      widgets:
+                      - label:
+                          id: home_switch_state
+                          text_font: text_22
+                          text_color: 0xFFFFFF
+                          text: ""
+                      - label:
+                          id: home_switch_power
+                          text_font: text_14
+                          text_color: 0xABC4D2
+                          pad_bottom: 3
+                          text: ""
+                          hidden: true
               # Grey line: this key also supports a long press (fills white while held, see key_hold)
               - obj:
                   id: home_switch_hint
@@ -3542,6 +3564,13 @@ script:
             if (entry.on == 1 && entry.kind == LIGHT && entry.level > 0)
               text = std::to_string(entry.level) + " %";
             set_text(key.text, text);
+            if (key.kind == SWITCH) {
+              // Power only while on
+              const bool power = entry.on == 1 && !std::isnan(entry.power);
+              lv_obj_set_hidden(id(home_switch_power), !power);
+              if (power)
+                set_text(id(home_switch_power), power_text(entry.power));
+            }
           }
           {
             const Weather &weather = s.weather[s.site];
