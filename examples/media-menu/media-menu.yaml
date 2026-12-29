@@ -92,6 +92,7 @@ esphome:
     - bt_devices.h
     - sonos.h
     - games.h
+    - arcade.h
     - extension.h
     - home.h
     - calendar.h
@@ -105,6 +106,7 @@ esphome:
           for (lv_obj_t *page : {id(page_main)->obj, id(page_media)->obj, id(page_vlc)->obj, id(page_bt)->obj,
                                  id(page_bt_devices)->obj, id(page_sonos)->obj, id(page_games)->obj, id(page_draw)->obj,
                                  id(page_home)->obj, id(page_work)->obj, id(page_options)->obj, id(page_car)->obj,
+                                 id(page_arcade)->obj, id(page_play)->obj,
                                  lv_layer_top()})
             media_menu::disable_scrolling(page);
           // Press marks at the bottom: a dash in the middle for a short press, dots up into the corners for a long one
@@ -644,6 +646,9 @@ image:
       - lvgl.image.update:
           id: sonos_logo_image
           src: sonos_logo
+      - lvgl.image.update:
+          id: ext_cover
+          src: sonos_logo
       - lambda: |-
           id(sonos_logo_loaded) = id(sonos_logo_requested);
           lv_obj_set_hidden(id(sonos_logo_image), id(sonos_logo_loaded) != id(sonos_logo_wanted));
@@ -718,7 +723,7 @@ font:
     id: time_36
     size: 36
     bpp: 4
-    glyphs: "0123456789:-% "
+    glyphs: "0123456789:-% +=?"
   # Weather and indoor temperature, ring values
   - file: "gfonts://Outfit@600"
     id: value_44
@@ -748,7 +753,19 @@ font:
              "\U000F02DC", "\U000F00D6", "\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6",
              "\U000F036D", "\U000F0568", "\U000F0E47", "\U000F0DDB", "\U000F04FE", "\U000F0176",
              "\U000F10D0", "\U000F03E4", "\U000F051B", "\U000F00F0",
-             "\U000F00EB"]
+             "\U000F00EB",
+             # more games: dots-horizontal, lightning-bolt, gesture-tap-button, head-question, trophy; quiz pictures
+             "\U000F01D8", "\U000F140B", "\U000F12A8", "\U000F134A", "\U000F0538", "\U000F0035", "\U000F0031",
+             "\U000F1046", "\U000F0A43", "\U000F0907", "\U000F02D1", "\U000F0BA4", "\U000F08EA", "\U000F011B",
+             "\U000F019A", "\U000F00E9", "\U000F010F", "\U000F05E2", "\U000F01A5", "\U000F0198", "\U000F12B9",
+             "\U000F1042", "\U000F067D", "\U000F023A", "\U000F109C", "\U000F001D", "\U000F06D3", "\U000F08AB",
+             "\U000F0502", "\U000F0B5F", "\U000F00E7", "\U000F0531", "\U000F024A", "\U000F0FA1", "\U000F02AA",
+             "\U000F0EC8", "\U000F00BA", "\U000F0A26", "\U000F0CEE", "\U000F032A", "\U000F1A0E", "\U000F011A",
+             "\U000F02E3", "\U000F01E5", "\U000F07C6", "\U000F0463", "\U000F06A9", "\U000F052C", "\U000F08C3",
+             "\U000F0508", "\U000F0771", "\U000F009A", "\U000F02A0", "\U000F060F", "\U000F0954", "\U000F07C5",
+             "\U000F0892", "\U000F01AA", "\U000F18FB", "\U000F081A", "\U000F05BC", "\U000F03F2", "\U000F1096",
+             "\U000F1985", "\U000F18B4", "\U000F06B5", "\U000F082D", "\U000F0409", "\U000F0EC0", "\U000F07DF",
+             "\U000F03DA", "\U000F04B9"]
   # Zuhause and Arbeit: header, icon and state in one tile, with room between them
   - file: *mdi_font
     id: mdi_52
@@ -855,6 +872,12 @@ lvgl:
           height: 128
           styles: tile
           widgets:
+            # Sonos: cover or station logo (the image of H1)
+            - image:
+                id: ext_cover
+                hidden: true
+                align: center
+                src: sonos_logo
             - label:
                 id: ext_icon_1
                 hidden: true
@@ -2277,6 +2300,26 @@ lvgl:
                   text_font: text_22
                   text_align: center
                   text: "Farben"
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xB57BFF
+                  text: "\U000F01D8" # mdi:dots-horizontal
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Mehr"
     # Shared by all games: H1 drawn value, H2 drawn values, H3 mode, H4 new round
     - id: page_draw
       bg_color: 0x000000
@@ -3387,7 +3430,242 @@ lvgl:
                   text_color: 0xB0B8C0
                   text: ""
 
+    # Spiele → Mehr (arcade.h): reaction test, Simon Says, quiz
+    - id: page_arcade
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xFFD740
+                  text: "\U000F140B" # mdi:lightning-bolt
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Reaktion"
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0x66E096
+                  text: "\U000F12A8" # mdi:gesture-tap-button
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Simon"
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0x4FC3F7
+                  text: "\U000F134A" # mdi:head-question
+              - label:
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_22
+                  text_align: center
+                  text: "Quiz"
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  align: top_mid
+                  y: 14
+                  text_font: mdi_64
+                  text_color: 0xFFD740
+                  text: "\U000F0538" # mdi:trophy
+              - label:
+                  id: arcade_records
+                  align: bottom_mid
+                  y: -6
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text_color: 0xB0B8C0
+                  long_mode: wrap
+                  text: ""
+    # One game (arcade.h draws the tiles): header, a large value (font set in C++) and a note
+    - id: page_play
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            id: play_tile_1
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            bg_opa: TRANSP
+            widgets:
+              # Enables LVGL lines for the hands of the quiz clock (arcade.h)
+              - line:
+                  hidden: true
+                  points: [[0, 0], [1, 1]]
+              - label:
+                  id: play_header_1
+                  align: top_mid
+                  y: 6
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+              - label:
+                  id: play_big_1
+                  align: center
+                  text_font: time_36
+                  text: ""
+              - label:
+                  id: play_note_1
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+        - obj:
+            id: play_tile_2
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            bg_opa: TRANSP
+            widgets:
+              - label:
+                  id: play_header_2
+                  align: top_mid
+                  y: 6
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+              - label:
+                  id: play_big_2
+                  align: center
+                  text_font: time_36
+                  text: ""
+              - label:
+                  id: play_note_2
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+        - obj:
+            id: play_tile_3
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            bg_opa: TRANSP
+            widgets:
+              - label:
+                  id: play_header_3
+                  align: top_mid
+                  y: 6
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+              - label:
+                  id: play_big_3
+                  align: center
+                  text_font: time_36
+                  text: ""
+              - label:
+                  id: play_note_3
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+        - obj:
+            id: play_tile_4
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            bg_opa: TRANSP
+            widgets:
+              - label:
+                  id: play_header_4
+                  align: top_mid
+                  y: 6
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+              - label:
+                  id: play_big_4
+                  align: center
+                  text_font: time_36
+                  text: ""
+              - label:
+                  id: play_note_4
+                  align: bottom_mid
+                  y: -8
+                  width: 124
+                  text_font: text_14
+                  text_align: center
+                  text: ""
+
 interval:
+  # More games (arcade.h): timing, drawing and LEDs while a game is shown
+  - interval: 50ms
+    then:
+      - lambda: |-
+          if (id(current_screen) != media_menu::SCREEN_PLAY)
+            return;
+          static uint32_t lit = UINT32_MAX;
+          arcade::tick();
+          lv_obj_t *const tiles[4] = {id(play_tile_1), id(play_tile_2), id(play_tile_3), id(play_tile_4)};
+          lv_obj_t *const headers[4] = {id(play_header_1), id(play_header_2), id(play_header_3), id(play_header_4)};
+          lv_obj_t *const bigs[4] = {id(play_big_1), id(play_big_2), id(play_big_3), id(play_big_4)};
+          lv_obj_t *const notes[4] = {id(play_note_1), id(play_note_2), id(play_note_3), id(play_note_4)};
+          const lv_font_t *const fonts[4] = {id(time_36)->get_lv_font(), id(draw_80)->get_lv_font(),
+                                             id(text_22)->get_lv_font(), id(mdi_64)->get_lv_font()};
+          arcade::render(tiles, headers, bigs, notes, fonts);
+          if (arcade::state().changes != lit) {
+            lit = arcade::state().changes;
+            id(refresh_leds).execute();
+          }
   - interval: 2s
     then:
       - if:
@@ -3603,6 +3881,17 @@ script:
           }
           if (target == media_menu::SCREEN_DRAW)
             id(draw_render).execute();
+          if (target == media_menu::SCREEN_ARCADE) {
+            const auto &a = arcade::state();
+            std::string records;
+            if (a.best_ms)
+              records += "Reaktion " + std::to_string(a.best_ms) + " ms";
+            if (a.record)
+              records += std::string(records.empty() ? "" : "\n") + "Simon " + std::to_string(a.record);
+            lv_label_set_text(id(arcade_records), records.empty() ? "Rekorde" : records.c_str());
+          }
+          if (target == media_menu::SCREEN_PLAY)
+            arcade::changed();
           if (target == media_menu::SCREEN_WORK)
             id(work_render).execute();
           extras::car().armed = false;
@@ -3727,15 +4016,11 @@ script:
                     case SCREEN_SONOS:
                       if (!sonos::has_room())
                         break;
+                      // E1–E3 (cover, title, artist) only take a long press (key_hold)
+                      if (slot < 3)
+                        break;
                       id(navigation_feedback).execute(key);
-                      if (slot == 0)
-                        sonos::toggle_shuffle();
-                      else if (slot == 1)
-                        sonos::cycle_repeat();
-                      else if (slot == 2)
-                        sonos::toggle_mute();
-                      else
-                        sonos::seek(slot == 3 ? -15 : 15);
+                      sonos::seek(slot == 3 ? -15 : 15);
                       sonos::request_status(true);
                       break;
                   }
@@ -3762,8 +4047,10 @@ script:
                   else if (screen == SCREEN_MEDIA || screen == SCREEN_GAMES || screen == SCREEN_OPTIONS ||
                            screen == SCREEN_HOME || screen == SCREEN_WORK)
                     id(show_screen).execute(SCREEN_MAIN);
-                  else if (screen == SCREEN_DRAW)
+                  else if (screen == SCREEN_DRAW || screen == SCREEN_ARCADE)
                     id(show_screen).execute(SCREEN_GAMES);
+                  else if (screen == SCREEN_PLAY)
+                    id(show_screen).execute(SCREEN_ARCADE);
                   else if (screen == SCREEN_CAR)
                     id(show_screen).execute(SCREEN_HOME);
                   return;
@@ -3882,7 +4169,19 @@ script:
                     if (key <= 3) {
                       games::select(games::Game(key - 1));
                       id(show_screen).execute(SCREEN_DRAW);
+                    } else if (key == 4) {
+                      id(show_screen).execute(SCREEN_ARCADE);
                     }
+                    break;
+                  case SCREEN_ARCADE:
+                    if (key <= 3) {
+                      arcade::start(arcade::Game(key - 1));
+                      id(show_screen).execute(SCREEN_PLAY);
+                    }
+                    break;
+                  case SCREEN_PLAY:
+                    if (key <= 4)
+                      arcade::press(key);
                     break;
                   case SCREEN_DRAW:
                     // Keys wait until the current value is revealed
@@ -4029,6 +4328,9 @@ script:
                   case SCREEN_CAR:
                     extras::change_car_limit(delta);
                     id(car_render).execute();
+                    break;
+                  case SCREEN_PLAY:
+                    arcade::knob(delta > 0 ? 1 : -1);
                     break;
                   case SCREEN_VLC:
                     if (id(picker_active))
@@ -4339,6 +4641,18 @@ script:
               id(show_screen).execute(SCREEN_BT_DEVICES);
               break;
             case SCREEN_SONOS:
+              if (key >= 6) {
+                // E1 shuffle, E2 repeat, E3 mute
+                if (key == 6)
+                  sonos::toggle_shuffle();
+                else if (key == 7)
+                  sonos::cycle_repeat();
+                else
+                  sonos::toggle_mute();
+                sonos::request_status(true);
+                id(ext_render).execute();
+                break;
+              }
               sonos::open_rooms();
               id(sonos_list_timeout).execute();
               break;
@@ -4374,8 +4688,11 @@ script:
             case SCREEN_BT:
               pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
               break;
-            case SCREEN_MEDIA:
             case SCREEN_GAMES:
+              pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
+              break;
+            case SCREEN_MEDIA:
+            case SCREEN_ARCADE:
             case SCREEN_BT_DEVICES:
               pressable[0] = pressable[1] = pressable[2] = true;
               break;
@@ -5786,7 +6103,19 @@ script:
               leds[0] = {true, 44, 100, 12};
               leds[1] = {true, 175, 100, 12};
               leds[2] = {true, 8, 80, 12};
+              leds[3] = {true, HUE_GAMES, 60, 12};
               break;
+            case SCREEN_ARCADE:
+              leds[0] = {true, 48, 100, 12};
+              leds[1] = {true, 140, 70, 12};
+              leds[2] = {true, 200, 80, 12};
+              break;
+            case SCREEN_PLAY: {
+              const auto game = arcade::leds();
+              for (int i = 0; i < 4; i++)
+                leds[i] = {game[i].on, game[i].hue, game[i].saturation, game[i].brightness};
+              break;
+            }
             case SCREEN_DRAW: {
               const bool lit = games::state().revealing || flash(1) ||
                                (games::state().game == games::GAME_COLORS && games::target() >= 0);
@@ -5982,6 +6311,9 @@ script:
           if (!id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT))
             return;
           constexpr uint32_t WHITE = 0xFFFFFF, BLUE = 0x68D9FF, GREEN = 0x66E096, GREY = 0x50606A, RED = 0xFF806D;
+          // Sonos E1: the downloaded cover or station logo (same image as behind the title on H1)
+          const bool cover = id(current_screen) == SCREEN_SONOS && sonos::has_room() &&
+                             !id(sonos_logo_loaded).empty() && id(sonos_logo_loaded) == id(sonos_logo_wanted);
           // Zuhause entry: scene, light (on/off) or switch
           auto home_tile = [&](int index) {
             const auto &entry = home::state().entries[index];
@@ -6117,18 +6449,19 @@ script:
               break;
             }
             case SCREEN_SONOS: {
-              const bool known = sonos::has_room() && !sonos::state().transport.empty();
-              const bool shuffle = sonos::shuffle();
-              tiles[0] = extension::icon(shuffle ? "\U000F049D" : "\U000F049E",
-                                         !known ? GREY : shuffle ? GREEN : WHITE, "Zufall");
-              static const char *const REPEAT_ICONS[] = {"\U000F0457", "\U000F0456", "\U000F0458"};
-              static const char *const REPEAT_TEXTS[] = {"Wdh. aus", "Wdh. alle", "Wdh. Titel"};
+              // E1 cover, E2 title, E3 artist; holding them: shuffle, repeat, mute (shown in the header)
+              const auto &s = sonos::state();
+              const bool known = sonos::has_room() && !s.transport.empty();
+              if (!cover)
+                tiles[0] = extension::icon("\U000F075A", known ? media_menu::COLOR_MEDIA : GREY, "Sonos");
+              static const char *const REPEAT_TEXTS[] = {"", " · Wdh.", " · Wdh. 1"};
               const int repeat = sonos::repeat();
-              tiles[1] = extension::icon(REPEAT_ICONS[repeat], !known ? GREY : repeat ? GREEN : WHITE,
-                                         REPEAT_TEXTS[repeat]);
-              const bool muted = sonos::state().muted == 1;
-              tiles[2] = extension::icon(muted ? "\U000F0581" : "\U000F057E", !known ? GREY : muted ? RED : WHITE,
-                                         muted ? "Stumm" : "Ton an");
+              const bool shuffle = sonos::shuffle();
+              tiles[1] = extension::info(std::string("Titel") + (shuffle ? " · Zufall" : "") + REPEAT_TEXTS[repeat],
+                                         repeat || shuffle ? GREEN : BLUE, known && !s.title.empty() ? s.title : "–");
+              const bool muted = s.muted == 1;
+              tiles[2] = extension::info(muted ? "Interpret · stumm" : "Interpret", muted ? RED : BLUE,
+                                         known && !s.artist.empty() ? s.artist : "–");
               const uint32_t seek = sonos::seekable() ? BLUE : GREY;
               tiles[3] = extension::icon("\U000F1946", seek, "-15 s");
               tiles[4] = extension::icon("\U000F193A", seek, "+15 s");
@@ -6171,6 +6504,8 @@ script:
           };
           for (int slot = 0; slot < 5; slot++)
             extension::apply(slot, widgets[slot], tiles[slot]);
+          if (lv_obj_has_flag(id(ext_cover), LV_OBJ_FLAG_HIDDEN) == cover)
+            lv_obj_set_hidden(id(ext_cover), !cover);
           {
             const int screen = id(current_screen);
             const bool car = (screen == SCREEN_HOME || screen == SCREEN_CAR) && extras::car_shown();
@@ -6711,7 +7046,11 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(0) && id(backlight).remote_values.is_on() && !extras::interrupting();'
+            lambda: |-
+              const int screen = id(current_screen);
+              return ((screen == media_menu::SCREEN_WORK && calendar::group_view_moved(0)) ||
+                      (screen == media_menu::SCREEN_SONOS && sonos::has_room())) &&
+                     id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 6}
           else:
@@ -6731,7 +7070,11 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(1) && id(backlight).remote_values.is_on() && !extras::interrupting();'
+            lambda: |-
+              const int screen = id(current_screen);
+              return ((screen == media_menu::SCREEN_WORK && calendar::group_view_moved(1)) ||
+                      (screen == media_menu::SCREEN_SONOS && sonos::has_room())) &&
+                     id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 7}
           else:
@@ -6751,7 +7094,11 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(2) && id(backlight).remote_values.is_on() && !extras::interrupting();'
+            lambda: |-
+              const int screen = id(current_screen);
+              return ((screen == media_menu::SCREEN_WORK && calendar::group_view_moved(2)) ||
+                      (screen == media_menu::SCREEN_SONOS && sonos::has_room())) &&
+                     id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 8}
           else:

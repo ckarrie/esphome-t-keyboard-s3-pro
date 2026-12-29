@@ -29,6 +29,8 @@ enum Screen : int {
   SCREEN_WORK = 9,
   SCREEN_OPTIONS = 10,
   SCREEN_CAR = 11,
+  SCREEN_ARCADE = 12,
+  SCREEN_PLAY = 13,
 };
 
 // Area colours: icons in the main menu and key LEDs (hue for the LEDs, RGB for the displays)
