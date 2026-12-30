@@ -163,6 +163,8 @@ sensor:
     pin_b:
       number: GPIO5
       mode: INPUT_PULLUP
+    # The knob has a detent every half quadrature cycle: one step per detent
+    resolution: 2
     on_clockwise:
       - script.execute: {id: on_knob, step: 1}
     on_anticlockwise:
