@@ -13,11 +13,12 @@
 #include <vector>
 
 #include <esp_heap_caps.h>
-#include <lvgl.h>
 
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+
+#include "media_menu.h"
 
 namespace iptv {
 
@@ -228,12 +229,23 @@ inline void move_list(int delta) {
   l.index = ((l.index + delta) % count + count) % count;
 }
 
-// Channel number on E1–E5: channels 1–5, while the list is open its current page of five
+// Index of the playing channel in the list, -1 if not there
+inline int current_index() {
+  const auto &items = channels().items;
+  for (size_t i = 0; i < items.size(); i++)
+    if (items[i].number == state().number)
+      return int(i);
+  return -1;
+}
+
+// Channel number on E1–E5: channels 1–5, while the list is open its current page of five, while paging (holding
+// H2/H3) the page shown
 inline int ext_channel(int slot) {
   const auto &c = channels();
-  if (!list().open)
+  const auto &pager = media_menu::pager();
+  if (!list().open && pager.screen != media_menu::SCREEN_IPTV)
     return slot < int(c.items.size()) ? c.items[slot].number : slot + 1;
-  const int index = list().index / 5 * 5 + slot;
+  const int index = (list().open ? list().index / 5 * 5 : pager.first) + slot;
   return index < int(c.items.size()) ? c.items[index].number : 0;
 }
 
@@ -251,15 +263,21 @@ inline bool tls_room() {
   return false;
 }
 
-// Logos, loaded one after the other: slot 0 is H1, slots 1–5 are E1–E5
-constexpr int LOGO_SLOTS = 6;
+// Channel number of the request in flight
+inline int &epg_pending() {
+  static int number = 0;
+  return number;
+}
+
+// Logo of the playing channel on H1 (one slot; the loader handles several)
+constexpr int LOGO_SLOTS = 1;
 
 struct Logos {
   std::string wanted[LOGO_SLOTS];
   std::string requested[LOGO_SLOTS];
   std::string loaded[LOGO_SLOTS];
   std::string failed[LOGO_SLOTS];
-  bool opaque[LOGO_SLOTS]{};  // no transparent background (e.g. a white box); not usable as a watermark
+  uint32_t failed_at[LOGO_SLOTS] = {};
   int busy = -1;
   uint32_t busy_since = 0;
 };
@@ -269,24 +287,16 @@ inline Logos &logos() {
   return l;
 }
 
-inline bool logo_shown(int slot) {
+// Missing, or failed more than a minute ago
+inline bool logo_due(int slot) {
   const auto &l = logos();
-  return !l.wanted[slot].empty() && l.loaded[slot] == l.wanted[slot] && !(slot > 0 && l.opaque[slot]);
+  return !l.wanted[slot].empty() && l.wanted[slot] != l.loaded[slot] &&
+         (l.wanted[slot] != l.failed[slot] || esphome::millis() - l.failed_at[slot] > 60000);
 }
 
-// Opaque if all four corners are (RGB565A8: the alpha plane follows the colours)
-inline bool opaque_image(const lv_image_dsc_t *dsc) {
-  if (dsc == nullptr || dsc->data == nullptr || dsc->header.cf != LV_COLOR_FORMAT_RGB565A8)
-    return dsc != nullptr && dsc->header.cf == LV_COLOR_FORMAT_RGB565;
-  const uint32_t w = dsc->header.w, h = dsc->header.h;
-  if (w == 0 || h == 0)
-    return false;
-  const uint8_t *alpha = dsc->data + w * h * 2;
-  const uint32_t corners[4] = {0, w - 1, (h - 1) * w, h * w - 1};
-  for (uint32_t at : corners)
-    if (alpha[at] < 200)
-      return false;
-  return true;
+inline bool logo_shown(int slot) {
+  const auto &l = logos();
+  return !l.wanted[slot].empty() && l.loaded[slot] == l.wanted[slot];
 }
 
 // Next slot to download, -1 if none (or one is still downloading)
@@ -295,10 +305,11 @@ inline int next_logo() {
   if (l.busy >= 0 && esphome::millis() - l.busy_since < 10000)
     return -1;
   l.busy = -1;
-  if (!tls_room())
+  // Never next to an EPG request
+  if (epg_pending() > 0 || !tls_room())
     return -1;
   for (int slot = 0; slot < LOGO_SLOTS; slot++)
-    if (!l.wanted[slot].empty() && l.wanted[slot] != l.loaded[slot] && l.wanted[slot] != l.failed[slot]) {
+    if (logo_due(slot)) {
       l.busy = slot;
       l.busy_since = esphome::millis();
       l.requested[slot] = l.wanted[slot];
@@ -309,13 +320,15 @@ inline int next_logo() {
   return -1;
 }
 
-inline void logo_done(int slot, bool ok, const lv_image_dsc_t *dsc = nullptr) {
+inline void logo_done(int slot, bool ok) {
   auto &l = logos();
-  l.opaque[slot] = ok && opaque_image(dsc);
-  if (ok)
+  if (ok) {
     l.loaded[slot] = l.requested[slot];
-  else
+  } else {
+    ESP_LOGW("iptv", "Logo %s failed", l.requested[slot].c_str());
     l.failed[slot] = l.requested[slot];
+    l.failed_at[slot] = esphome::millis();
+  }
   if (l.busy == slot)
     l.busy = -1;
 }
@@ -336,12 +349,6 @@ struct Epg {
 inline std::map<int, Epg> &epg() {
   static std::map<int, Epg> e;
   return e;
-}
-
-// Channel number of the request in flight
-inline int &epg_pending() {
-  static int number = 0;
-  return number;
 }
 
 inline std::string base64_decode(const std::string &in) {
@@ -455,12 +462,12 @@ inline bool epg_due(int number) {
 inline int next_epg() {
   if (!channels().loaded || !tls_room())
     return 0;
-  // Logos first; never next to a download in progress
+  // Never next to a logo download in progress
   const auto &l = logos();
   if (l.busy >= 0 && esphome::millis() - l.busy_since < 10000)
     return 0;
   for (int slot = 0; slot < LOGO_SLOTS; slot++)
-    if (!l.wanted[slot].empty() && l.wanted[slot] != l.loaded[slot] && l.wanted[slot] != l.failed[slot])
+    if (logo_due(slot))
       return 0;
   for (int slot = 0; slot < 5; slot++) {
     const int number = ext_channel(slot);

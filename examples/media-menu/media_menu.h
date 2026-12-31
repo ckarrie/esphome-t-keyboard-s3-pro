@@ -287,6 +287,120 @@ inline void set_hold_hint(lv_obj_t *container) {
     dot(start, start + HINT_DOT);
 }
 
+// Pager (VLC, IPTV with the extension): holding H2/H3 shows the previous/next five entries on E1–E5. Its frame
+// runs up the left side of H2, over the tops of H2 and H3 and down the right side of H3, in a transparent
+// container of 128×256 over both keys (top layer): a grey track (children 0–5) and the fill while a key is held
+// (children 6–11), H3 from H2's left side on, H2 back from H3's right side.
+constexpr float PAGER_SIDE = EDGE_BOTTOM - EDGE_RADIUS, PAGER_CORNER = 1.5708f * (EDGE_RADIUS - EDGE_WIDTH / 2.0f),
+                PAGER_TOP = EDGE_SIZE - EDGE_RADIUS;
+constexpr float PAGER_LENGTHS[6] = {PAGER_SIDE, PAGER_CORNER, PAGER_TOP, PAGER_TOP, PAGER_CORNER, PAGER_SIDE};
+constexpr float PAGER_LENGTH = 2 * (PAGER_SIDE + PAGER_CORNER + PAGER_TOP);
+constexpr uint32_t PAGER_TRACK = 0x2C323D;
+
+inline lv_obj_t *pager_part(lv_obj_t *container, int segment) {
+  lv_obj_t *part;
+  if (segment == 1 || segment == 4) {
+    part = lv_arc_create(container);
+    lv_obj_set_size(part, 2 * EDGE_RADIUS, 2 * EDGE_RADIUS);
+    lv_obj_set_pos(part, segment == 1 ? 0 : EDGE_SIZE - 2 * EDGE_RADIUS, segment == 1 ? 0 : EDGE_SIZE);
+    lv_arc_set_bg_angles(part, 0, 0);
+    style::arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(part, EDGE_WIDTH, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(part, false, LV_PART_INDICATOR);
+    style::bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(part, 0, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
+  } else {
+    part = lv_obj_create(container);
+    lv_obj_set_style_border_width(part, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(part, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
+    style::bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
+  }
+  lv_obj_remove_flag(part, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(part, LV_OBJ_FLAG_SCROLLABLE);
+  return part;
+}
+
+// Shows from..to (path positions) on a part made by pager_part
+inline void show_pager_part(lv_obj_t *part, int segment, float from, float to, uint32_t rgb) {
+  float start = 0;
+  for (int i = 0; i < segment; i++)
+    start += PAGER_LENGTHS[i];
+  const float length = PAGER_LENGTHS[segment];
+  const int32_t a = std::lround(std::max(0.0f, std::min(length, from - start)));
+  const int32_t b = std::lround(std::max(0.0f, std::min(length, to - start)));
+  if (segment == 1 || segment == 4) {
+    // H2: from the left side (180°) to the top (270°); H3: from the top (270°) to the right side (360°)
+    const int32_t base = segment == 1 ? 180 : 270;
+    const int32_t first = base + std::lround(90.0f * a / length), last = base + std::lround(90.0f * b / length);
+    lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, last <= first);
+    style::arc_angles(part, first, last);
+    style::arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
+    return;
+  }
+  lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, b <= a);
+  if (b <= a)
+    return;
+  switch (segment) {
+    case 0:  // up the left side of H2
+      lv_obj_set_pos(part, 0, EDGE_BOTTOM - b);
+      lv_obj_set_size(part, EDGE_WIDTH, b - a);
+      break;
+    case 2:  // over the top of H2, on into H3
+      lv_obj_set_pos(part, EDGE_RADIUS + a, 0);
+      lv_obj_set_size(part, b - a, EDGE_WIDTH);
+      break;
+    case 3:
+      lv_obj_set_pos(part, a, EDGE_SIZE);
+      lv_obj_set_size(part, b - a, EDGE_WIDTH);
+      break;
+    default:  // down the right side of H3
+      lv_obj_set_pos(part, EDGE_SIZE - EDGE_WIDTH, EDGE_SIZE + EDGE_RADIUS + a);
+      lv_obj_set_size(part, EDGE_WIDTH, b - a);
+      break;
+  }
+  style::bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+}
+
+// Fill from..to (0–1 of the whole frame) in white; draws the track the first time
+inline void set_pager_fill(lv_obj_t *container, float from, float to) {
+  if (lv_obj_get_child_count(container) == 0) {
+    for (int i = 0; i < 6; i++)
+      show_pager_part(pager_part(container, i), i, 0, PAGER_LENGTH, PAGER_TRACK);
+    for (int i = 0; i < 6; i++)
+      pager_part(container, i);
+  }
+  for (int i = 0; i < 6; i++)
+    show_pager_part(lv_obj_get_child(container, 6 + i), i, from * PAGER_LENGTH, to * PAGER_LENGTH, 0xFFFFFF);
+}
+
+struct Pager {
+  bool ready = false;  // the current view offers it (key_marks)
+  bool hold = false;   // the current H2/H3 press pages when held
+  int screen = -1;     // SCREEN_VLC or SCREEN_IPTV while E1–E5 show a page, -1 otherwise
+  int first = 0;       // index of the entry on E1
+  int vlc_item = -1;   // VLC's playing playlist item (currentplid)
+  int fetch_dir = 1;   // direction of the first VLC page while its playlist loads
+};
+
+inline Pager &pager() {
+  static Pager p;
+  return p;
+}
+
+// dir -1 previous, 1 next five; the first page starts next to the current entry (index, -1 unknown)
+inline void page(int screen, int dir, int count, int current) {
+  auto &p = pager();
+  int first;
+  if (p.screen == screen)
+    first = p.first + 5 * dir;
+  else
+    first = current < 0 ? 0 : dir > 0 ? current + 1 : current - 5;
+  p.first = std::max(0, std::min(first, count - 5));
+  p.screen = screen;
+}
+
 // Keys whose short presses step through a fixed number of views: one small dot per view in the middle of the
 // bottom instead of the dash, the current one coloured. mark: the short dash of the key (top layer);
 // count < 2 shows the dash again.

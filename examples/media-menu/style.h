@@ -28,7 +28,6 @@ STYLE_SETTER(arc_opa, lv_opa_t, current == value)
 STYLE_SETTER(border_opa, lv_opa_t, current == value)
 STYLE_SETTER(opa, lv_opa_t, current == value)
 STYLE_SETTER(image_recolor_opa, lv_opa_t, current == value)
-STYLE_SETTER(image_opa, lv_opa_t, current == value)
 
 #undef STYLE_SETTER
 

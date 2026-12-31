@@ -3,6 +3,7 @@
 // so the script can run often without redrawing the panels.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -18,7 +19,7 @@ enum Kind : uint8_t {
   KIND_INFO,   // small coloured header with a wrapped text (now playing)
   KIND_VALUE,  // drawn value of a game; colours fill the display
   KIND_TIME,   // large time (clock, timer) with a small note and optionally a title below
-  KIND_EPG,    // TV channel: logo (or name as header) at the top, current programme, small "ab 16:00 next"
+  KIND_EPG,    // TV channel: name as header, current programme, the next one in small
 };
 
 struct Tile {
@@ -78,7 +79,7 @@ inline Tile time(const std::string &header, uint32_t color, const std::string &v
   return tile;
 }
 
-// TV channel with its programme; header (the name) only without a logo, the progress runs along the edge
+// TV channel with its programme; the progress runs along the edge
 inline Tile epg(const std::string &header, uint32_t color, const std::string &now, const std::string &next) {
   Tile tile;
   tile.kind = KIND_EPG;
@@ -173,7 +174,7 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
   }
 
   const bool epg = tile.kind == KIND_EPG;
-  show(w.header, tile.kind == KIND_INFO || value || timer || (epg && !tile.header.empty()));
+  show(w.header, tile.kind == KIND_INFO || value || timer || epg);
   lv_obj_set_y(w.header, timer ? 12 : 6);
   set_text(w.header, tile.header);
   set_color(w.header, value ? (filled ? tile.color : 0xABC4D2) : tile.color);
@@ -185,12 +186,35 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
   if (compact || time || epg) {
     set_text(w.note, tile.note);
     set_text(w.text, time ? tile.title : tile.text);
-    lv_obj_set_y(w.note, epg ? 90 : !time ? 24 : timer ? 82 : 52);
-    lv_obj_set_height(w.note, epg ? 30 : LV_SIZE_CONTENT);
-    // EPG: over the logo (a watermark) three lines, below the name two
-    const bool watermark = epg && tile.header.empty();
-    lv_obj_set_y(w.text, watermark ? 14 : epg ? 26 : time ? 70 : 42);
-    lv_obj_set_height(w.text, watermark ? 70 : epg ? 48 : time ? 50 : 80);
+    if (epg) {
+      // Programme and the next one right below it, up to two lines each
+      const lv_font_t *font = lv_obj_get_style_text_font(w.text, LV_PART_MAIN);
+      const int32_t line = lv_font_get_line_height(font);
+      lv_point_t size;
+      lv_text_get_size(&size, tile.text.c_str(), font, 0, 0, 104, LV_TEXT_FLAG_NONE);
+      const int32_t lines = std::max<int32_t>(1, std::min<int32_t>(2, (size.y + line - 1) / line));
+      // Inside the progress along the edge
+      lv_obj_set_x(w.text, 12);
+      lv_obj_set_width(w.text, 104);
+      lv_obj_set_x(w.note, 12);
+      lv_obj_set_width(w.note, 104);
+      lv_obj_set_y(w.text, 26);
+      lv_obj_set_height(w.text, lines * line);
+      const int32_t note_y = 26 + lines * line;
+      lv_obj_set_y(w.note, note_y);
+      lv_obj_set_height(w.note,
+                        std::min<int32_t>(2 * lv_font_get_line_height(lv_obj_get_style_text_font(w.note, LV_PART_MAIN)),
+                                          128 - note_y));
+    } else {
+      lv_obj_set_x(w.text, 6);
+      lv_obj_set_width(w.text, 116);
+      lv_obj_set_x(w.note, 4);
+      lv_obj_set_width(w.note, 120);
+      lv_obj_set_y(w.note, !time ? 24 : timer ? 82 : 52);
+      lv_obj_set_height(w.note, LV_SIZE_CONTENT);
+      lv_obj_set_y(w.text, time ? 70 : 42);
+      lv_obj_set_height(w.text, time ? 50 : 80);
+    }
   }
   const bool body = (tile.kind == KIND_INFO && !compact) || filled;
   show(w.body, body);
