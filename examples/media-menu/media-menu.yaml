@@ -92,6 +92,7 @@ esphome:
   name: t-keyboard-media
   friendly_name: T-Keyboard Mediensteuerung
   includes:
+    - style.h
     - media_menu.h
     - ../vlc-http/vlc_playlist.h
     - bt_devices.h
@@ -630,7 +631,8 @@ display:
   - platform: tkeyboard_s3_pro
     id: keys_display
     model: ST7735 # older units use GC9107
-    data_rate: 4MHz
+    # Every redraw blocks the main loop for the transfer; 10 MHz keeps scrolling text smooth and keys responsive
+    data_rate: 10MHz
     dc_pin: GPIO39
     reset_pin: GPIO38
     panels:
@@ -2942,7 +2944,7 @@ lvgl:
                         x: 8
                         y: 46
                         width: 112
-                        height: 54
+                        height: 30 # one line: the ticker redraws its whole area for every pixel it moves
                         long_mode: scroll_circular
                         text_font: text_22
                         text_color: 0xFFFFFF
@@ -4460,9 +4462,9 @@ script:
             color = 0xFFB347;
           }
           lv_label_set_text(id(bt_status_label), text.c_str());
-          lv_obj_set_style_text_color(id(bt_status_label), lv_color_hex(color), LV_PART_MAIN);
+          style::text_color(id(bt_status_label), lv_color_hex(color), LV_PART_MAIN);
           for (lv_obj_t *icon : {id(bt_icon_previous), id(bt_icon_play_pause), id(bt_icon_next), id(bt_icon_mute)})
-            lv_obj_set_style_text_color(icon, lv_color_hex(connected ? 0x68D9FF : 0x50606A), LV_PART_MAIN);
+            style::text_color(icon, lv_color_hex(connected ? 0x68D9FF : 0x50606A), LV_PART_MAIN);
       - script.execute: refresh_leds
       - if:
           condition:
@@ -4562,9 +4564,9 @@ script:
             const bool selected = index == cursor;
             media_menu::set_row_scrolling(rows[i], selected);
             lv_label_set_text(rows[i], text.c_str());
-            lv_obj_set_style_text_color(rows[i], lv_color_hex(selected ? 0x000000 : color), LV_PART_MAIN);
-            lv_obj_set_style_bg_color(rows[i], lv_color_hex(0x3D8BFF), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+            style::text_color(rows[i], lv_color_hex(selected ? 0x000000 : color), LV_PART_MAIN);
+            style::bg_color(rows[i], lv_color_hex(0x3D8BFF), LV_PART_MAIN);
+            style::bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
           }
           // Details of the entry under the cursor
           const uint64_t address = address_at(cursor);
@@ -4583,7 +4585,7 @@ script:
               state = "gekoppelt", state_color = 0xABC4D2;
           }
           lv_label_set_text(id(bt_info_state), state.c_str());
-          lv_obj_set_style_text_color(id(bt_info_state), lv_color_hex(state_color), LV_PART_MAIN);
+          style::text_color(id(bt_info_state), lv_color_hex(state_color), LV_PART_MAIN);
           lv_label_set_text(id(bt_info_address), address == 0 ? "" : format_address(address).c_str());
           // Pairing countdown
           if (id(bt_pairing_until) != 0) {
@@ -4592,12 +4594,12 @@ script:
           } else {
             lv_label_set_text(id(bt_pair_label), "Koppeln");
           }
-          lv_obj_set_style_text_color(id(bt_pair_icon), lv_color_hex(id(bt_pairing_until) != 0 ? 0xFFB347 : 0x3D8BFF),
+          style::text_color(id(bt_pair_icon), lv_color_hex(id(bt_pairing_until) != 0 ? 0xFFB347 : 0x3D8BFF),
                                       LV_PART_MAIN);
           lv_label_set_text(id(bt_remove_label), id(bt_remove_armed) ? "Wirklich?" : "Entfernen");
-          lv_obj_set_style_text_color(id(bt_remove_label), lv_color_hex(id(bt_remove_armed) ? 0xFF806D : 0xFFFFFF),
+          style::text_color(id(bt_remove_label), lv_color_hex(id(bt_remove_armed) ? 0xFF806D : 0xFFFFFF),
                                       LV_PART_MAIN);
-          lv_obj_set_style_text_color(id(bt_remove_icon), lv_color_hex(address == 0 ? 0x50606A : 0xFF806D),
+          style::text_color(id(bt_remove_icon), lv_color_hex(address == 0 ? 0x50606A : 0xFF806D),
                                       LV_PART_MAIN);
       - script.execute: refresh_leds
   - id: bt_devices_refresh_later
@@ -4835,7 +4837,7 @@ script:
               lv_label_set_text(label, text.c_str());
           };
           auto set_color = [](lv_obj_t *label, uint32_t rgb) {
-            lv_obj_set_style_text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
+            style::text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
           };
           constexpr uint32_t HOME = media_menu::COLOR_HOME, GREY = 0x50606A;
           // Header: the site, so it is clear which Home Assistant the keys control
@@ -4955,8 +4957,8 @@ script:
               }
               set_text(id(home_weather_small), small);
             }
-            lv_obj_set_style_bg_color(id(home_weather_tile), lv_color_hex(top), LV_PART_MAIN);
-            lv_obj_set_style_bg_grad_color(id(home_weather_tile), lv_color_hex(bottom), LV_PART_MAIN);
+            style::bg_color(id(home_weather_tile), lv_color_hex(top), LV_PART_MAIN);
+            style::bg_grad_color(id(home_weather_tile), lv_color_hex(bottom), LV_PART_MAIN);
           }
           lv_obj_set_hidden(id(home_list), s.list == LIST_NONE);
           if (s.list != LIST_NONE) {
@@ -4980,9 +4982,9 @@ script:
                 color = 0x000000;
               media_menu::set_row_scrolling(rows[i], selected);
               set_text(rows[i], text);
-              lv_obj_set_style_text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
-              lv_obj_set_style_bg_color(rows[i], lv_color_hex(HOME), LV_PART_MAIN);
-              lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+              style::text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
+              style::bg_color(rows[i], lv_color_hex(HOME), LV_PART_MAIN);
+              style::bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
             }
           }
           const int screen = id(current_screen);
@@ -4999,7 +5001,7 @@ script:
               lv_label_set_text(label, text.c_str());
           };
           auto set_color = [](lv_obj_t *label, uint32_t rgb) {
-            lv_obj_set_style_text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
+            style::text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
           };
           const auto &timer = home::timer();
           const bool paused = !home::running() && timer.remaining != 0;
@@ -5217,7 +5219,7 @@ script:
           set(id(car_range), std::isnan(c.range) ? "" : std::to_string(int(std::lround(c.range))) + " km");
           set_edge(id(car_edge), std::isnan(c.battery) ? -1 : int(c.battery * 10), charging ? 0x66E096 : extras::CAR_COLOR);
           set(id(car_charge_icon), charging ? "\U000F0084" : "\U000F05F1");
-          lv_obj_set_style_text_color(id(car_charge_icon), lv_color_hex(charging ? 0x66E096 : 0xFFFFFF), LV_PART_MAIN);
+          style::text_color(id(car_charge_icon), lv_color_hex(charging ? 0x66E096 : 0xFFFFFF), LV_PART_MAIN);
           std::string state = extras::car_state_text();
           if (charging)
             state += " " + extras::kw_text(extras::car_power_kw());
@@ -5225,22 +5227,22 @@ script:
           const bool stop = charging || c.charging == 1;
           set(id(car_charge_note), extras::car_armed() ? (stop ? "Nochmal: stoppen" : "Nochmal: starten")
                                                       : (stop ? "Drücken: stoppen" : "Drücken: starten"));
-          lv_obj_set_style_text_color(id(car_charge_note), lv_color_hex(extras::car_armed() ? 0xFFB347 : 0xB0B8C0),
+          style::text_color(id(car_charge_note), lv_color_hex(extras::car_armed() ? 0xFFB347 : 0xB0B8C0),
                                       LV_PART_MAIN);
           const int limit = extras::car_limit();
           set(id(car_limit), limit < 0 ? "–" : std::to_string(limit) + " A");
-          lv_obj_set_style_text_color(id(car_limit), lv_color_hex(c.wanted_limit >= 0 ? 0xFFB347 : 0xFFFFFF),
+          style::text_color(id(car_limit), lv_color_hex(c.wanted_limit >= 0 ? 0xFFB347 : 0xFFFFFF),
                                       LV_PART_MAIN);
           set(id(car_limit_note), c.wanted_limit >= 0 ? "wird gesendet …" : "Drehregler");
           // H4: PV and grid in Winden, the measuring plug of the portable charger in Stenkulla
           if (extras::car_at_plug()) {
             set(id(car_pv_icon), "\U000F06A5");
-            lv_obj_set_style_text_color(id(car_pv_icon), lv_color_hex(charging ? 0x66E096 : 0xFFFFFF), LV_PART_MAIN);
+            style::text_color(id(car_pv_icon), lv_color_hex(charging ? 0x66E096 : 0xFFFFFF), LV_PART_MAIN);
             set(id(car_pv), extras::kw_text(c.plug / 1000.0f));
             set(id(car_grid), "Ladeziegel");
           } else {
             set(id(car_pv_icon), "\U000F0A72");
-            lv_obj_set_style_text_color(id(car_pv_icon), lv_color_hex(0xFDD835), LV_PART_MAIN);
+            style::text_color(id(car_pv_icon), lv_color_hex(0xFDD835), LV_PART_MAIN);
             set(id(car_pv), std::isnan(c.pv) ? "–" : extras::kw_text(c.pv / 1000.0f));
             set(id(car_grid), std::isnan(c.grid) ? ""
                               : c.grid >= 0 ? "Tibber " + extras::kw_text(c.grid / 1000.0f) + "\nWinden"
@@ -5403,7 +5405,7 @@ script:
           if (int(playing()) != shown_playing) {
             shown_playing = playing();
             lv_label_set_text(id(sonos_play_icon), playing() ? "\U000F03E4" : "\U000F040A");
-            lv_obj_set_style_text_color(id(sonos_play_icon), lv_color_hex(playing() ? 0xFF806D : 0x66E096),
+            style::text_color(id(sonos_play_icon), lv_color_hex(playing() ? 0xFF806D : 0x66E096),
                                         LV_PART_MAIN);
             id(sleep_check).execute();
           }
@@ -5449,9 +5451,9 @@ script:
                 color = 0x000000;
               media_menu::set_row_scrolling(rows[i], selected);
               set_text(rows[i], text.c_str());
-              lv_obj_set_style_text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
-              lv_obj_set_style_bg_color(rows[i], lv_color_hex(0xE8E8E8), LV_PART_MAIN);
-              lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+              style::text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
+              style::bg_color(rows[i], lv_color_hex(0xE8E8E8), LV_PART_MAIN);
+              style::bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
             }
           }
           if (id(current_screen) == media_menu::SCREEN_SONOS)
@@ -5660,9 +5662,9 @@ script:
             const bool selected = index == option;
             media_menu::set_row_scrolling(rows[i], selected);
             set_text(rows[i], index < count ? row_names[index] : "");
-            lv_obj_set_style_text_color(rows[i], lv_color_hex(selected ? 0x000000 : 0xFFFFFF), LV_PART_MAIN);
-            lv_obj_set_style_bg_color(rows[i], lv_color_hex(0x2ECC71), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+            style::text_color(rows[i], lv_color_hex(selected ? 0x000000 : 0xFFFFFF), LV_PART_MAIN);
+            style::bg_color(rows[i], lv_color_hex(0x2ECC71), LV_PART_MAIN);
+            style::bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
           }
           // H2 (and for the device info H3/H4): title, value, detail line
           struct Info {
@@ -5936,7 +5938,7 @@ script:
                 lv_obj_remove_flag(labels[i][j], LV_OBJ_FLAG_HIDDEN);
             }
           }
-          lv_obj_set_style_text_color(id(option_value_2), lv_color_hex(value_color), LV_PART_MAIN);
+          style::text_color(id(option_value_2), lv_color_hex(value_color), LV_PART_MAIN);
           {
             // Value of the setting along the edge of H2, -1: none
             int permille = -1;
@@ -6019,8 +6021,8 @@ script:
           set_text(id(option_caption_3), caption3);
           set_text(id(option_icon_4), icon4);
           set_text(id(option_caption_4), caption4);
-          lv_obj_set_style_text_color(id(option_icon_3), lv_color_hex(0x2ECC71), LV_PART_MAIN);
-          lv_obj_set_style_text_color(id(option_icon_4), lv_color_hex(color4), LV_PART_MAIN);
+          style::text_color(id(option_icon_3), lv_color_hex(0x2ECC71), LV_PART_MAIN);
+          style::text_color(id(option_icon_4), lv_color_hex(color4), LV_PART_MAIN);
       - script.execute: refresh_leds
   - id: refresh_leds
     then:
@@ -6646,9 +6648,9 @@ script:
             uint32_t color = index == list.current() ? 0x66E096 : 0xFFFFFF;
             if (selected)
               color = 0x000000;
-            lv_obj_set_style_text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
-            lv_obj_set_style_bg_color(rows[i], lv_color_hex(0xFF8800), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+            style::text_color(rows[i], lv_color_hex(color), LV_PART_MAIN);
+            style::bg_color(rows[i], lv_color_hex(0xFF8800), LV_PART_MAIN);
+            style::bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
           }
   - id: picker_message
     parameters:
@@ -6660,8 +6662,8 @@ script:
           for (int i = 0; i < 5; i++) {
             media_menu::set_row_scrolling(rows[i], false);
             lv_label_set_text(rows[i], i == 2 ? text.c_str() : "");
-            lv_obj_set_style_text_color(rows[i], lv_color_hex(0xABC4D2), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(rows[i], LV_OPA_TRANSP, LV_PART_MAIN);
+            style::text_color(rows[i], lv_color_hex(0xABC4D2), LV_PART_MAIN);
+            style::bg_opa(rows[i], LV_OPA_TRANSP, LV_PART_MAIN);
           }
   - id: picker_open
     mode: single
@@ -6778,7 +6780,7 @@ script:
                     if (int(playing) != shown_playing) {
                       shown_playing = playing;
                       lv_label_set_text(id(playback_icon), playing ? "\U000F03E4" : "\U000F040A");
-                      lv_obj_set_style_text_color(id(playback_icon), lv_color_hex(playing ? 0xFF806D : 0x66E096),
+                      style::text_color(id(playback_icon), lv_color_hex(playing ? 0xFF806D : 0x66E096),
                                                   LV_PART_MAIN);
                       id(sleep_check).execute();
                     }

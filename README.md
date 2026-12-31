@@ -36,6 +36,7 @@ ESP32-S3 ───────────────┬───────�
 
 - Alle Displays hängen am **selben SPI-Bus**. Welches Display Daten annimmt, legt der zuständige STM32 über seine Chip-Select-Leitungen fest (I²C-Register `0x01`).
 - Die Komponente leitet jeden LVGL-Flush an die überlappenden Displays weiter. Bei einem CS-Wechsel schreibt sie die Auswahl zweimal und wartet jeweils `cs_delay` (Standard 10 ms). Ein einzelner quittierter Schreibzugriff ließ im Hardware-Test das falsche Display ausgewählt. Am besten eignen sich daher ruhige UIs ohne Daueranimation über viele Displays.
+- Jeder Redraw blockiert die Hauptschleife. LVGL zeichnet ein Objekt auch dann neu, wenn ein Style auf den gleichen Wert gesetzt wird. Periodische Render-Lambdas sollten Farben daher nur bei Änderung setzen (siehe `examples/media-menu/style.h`). Sonst erzeugt jede Sekunde ein Display-Wechsel, und Laufschriften stocken.
 - LilyGO empfiehlt bei mehreren Modulen höchstens **10 MHz SPI** (Standard hier).
 
 ## Installation

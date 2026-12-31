@@ -10,6 +10,8 @@
 
 #include <lvgl.h>
 
+#include "style.h"
+
 #include "esphome/core/helpers.h"
 
 namespace games {
@@ -223,17 +225,17 @@ inline lv_obj_t *show(lv_obj_t *tile, lv_obj_t *large, lv_obj_t *medium, lv_obj_
     lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
   }
   const bool color = state().game == GAME_COLORS && value >= 0;
-  lv_obj_set_style_bg_opa(tile, color ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+  style::bg_opa(tile, color ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_t *label;
   if (color) {
-    lv_obj_set_style_bg_color(tile, lv_color_hex(COLORS[value].rgb), LV_PART_MAIN);
+    style::bg_color(tile, lv_color_hex(COLORS[value].rgb), LV_PART_MAIN);
     label = name;
-    lv_obj_set_style_text_color(label, lv_color_hex(COLORS[value].dark_text ? 0x000000 : 0xFFFFFF), LV_PART_MAIN);
+    style::text_color(label, lv_color_hex(COLORS[value].dark_text ? 0x000000 : 0xFFFFFF), LV_PART_MAIN);
   } else {
     const std::string value_text = text(value);
     label = value_text.size() >= 3 ? small : value_text.size() == 2 ? medium : large;
     const uint32_t rgb = value < 0 ? 0xFFC845 : final ? 0xFFFFFF : 0x7A8A94;
-    lv_obj_set_style_text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
+    style::text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
   }
   lv_label_set_text(label, text(value).c_str());
   lv_obj_set_style_transform_scale(label, LV_SCALE_NONE, LV_PART_MAIN);

@@ -11,6 +11,8 @@
 #include <freertos/task.h>
 #include <lvgl.h>
 
+#include "style.h"
+
 #include "esphome/core/hal.h"
 
 namespace media_menu {
@@ -127,11 +129,11 @@ inline void edge_parts(lv_obj_t *parent, uint32_t rgb) {
       lv_obj_set_size(part, 2 * EDGE_RADIUS, 2 * EDGE_RADIUS);
       lv_obj_set_pos(part, i == 1 ? 0 : EDGE_SIZE - 2 * EDGE_RADIUS, 0);
       lv_arc_set_bg_angles(part, 0, 0);
-      lv_obj_set_style_arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
+      style::arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
       lv_obj_set_style_arc_width(part, EDGE_WIDTH, LV_PART_INDICATOR);
       lv_obj_set_style_arc_rounded(part, false, LV_PART_INDICATOR);
-      lv_obj_set_style_arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
-      lv_obj_set_style_bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
+      style::arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
+      style::bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
       lv_obj_set_style_pad_all(part, 0, LV_PART_KNOB);
       lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
       lv_arc_set_angles(part, i == 1 ? 180 : 270, i == 1 ? 270 : 360);
@@ -140,8 +142,8 @@ inline void edge_parts(lv_obj_t *parent, uint32_t rgb) {
       lv_obj_set_style_border_width(part, 0, LV_PART_MAIN);
       lv_obj_set_style_radius(part, 0, LV_PART_MAIN);
       lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
-      lv_obj_set_style_bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
-      lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+      style::bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
+      style::bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
       if (i == 2) {
         lv_obj_set_pos(part, EDGE_RADIUS, 0);
         lv_obj_set_size(part, EDGE_SIZE - 2 * EDGE_RADIUS, EDGE_WIDTH);
@@ -176,8 +178,8 @@ inline void set_edge(lv_obj_t *container, int permille, uint32_t rgb) {
     lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, share <= 0.0f);
     if (i % 2 == 1) {
       const int32_t start = i == 1 ? 180 : 270;
-      lv_arc_set_angles(part, start, start + int32_t(std::lround(90 * share)));
-      lv_obj_set_style_arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
+      style::arc_angles(part, start, start + int32_t(std::lround(90 * share)));
+      style::arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
       continue;
     }
     const int32_t length = std::lround(lengths[i] * share);
@@ -189,7 +191,7 @@ inline void set_edge(lv_obj_t *container, int permille, uint32_t rgb) {
     } else {
       lv_obj_set_height(part, length);
     }
-    lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+    style::bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
   }
 }
 
@@ -212,10 +214,10 @@ inline lv_obj_t *bottom_part(lv_obj_t *container, int segment) {
     lv_obj_set_size(part, 2 * EDGE_RADIUS, 2 * EDGE_RADIUS);
     lv_obj_set_pos(part, segment == 0 ? 0 : EDGE_SIZE - 2 * EDGE_RADIUS, 0);
     lv_arc_set_bg_angles(part, 0, 0);
-    lv_obj_set_style_arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
+    style::arc_opa(part, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_arc_width(part, EDGE_WIDTH, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(part, false, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
+    style::bg_opa(part, LV_OPA_TRANSP, LV_PART_KNOB);
     lv_obj_set_style_pad_all(part, 0, LV_PART_KNOB);
     lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
   } else {
@@ -223,7 +225,7 @@ inline lv_obj_t *bottom_part(lv_obj_t *container, int segment) {
     lv_obj_set_style_border_width(part, 0, LV_PART_MAIN);
     lv_obj_set_style_radius(part, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(part, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
+    style::bg_opa(part, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_y(part, BOTTOM_HEIGHT - EDGE_WIDTH);
     lv_obj_set_height(part, EDGE_WIDTH);
   }
@@ -243,15 +245,15 @@ inline void show_bottom_part(lv_obj_t *part, int segment, float from, float to, 
     lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, width <= 0);
     lv_obj_set_x(part, x);
     lv_obj_set_width(part, std::max<int32_t>(width, 1));
-    lv_obj_set_style_bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
+    style::bg_color(part, lv_color_hex(rgb), LV_PART_MAIN);
     return;
   }
   // Left corner from the side (180°) down to the bottom (90°), right corner from the bottom (90°) up to 0°
   const int32_t base = segment == 0 ? 180 : 90;
   const int32_t start = base - std::lround(90 * b / BOTTOM_CORNER), end = base - std::lround(90 * a / BOTTOM_CORNER);
   lv_obj_set_flag(part, LV_OBJ_FLAG_HIDDEN, end <= start);
-  lv_arc_set_angles(part, start, end);
-  lv_obj_set_style_arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
+  style::arc_angles(part, start, end);
+  style::arc_color(part, lv_color_hex(rgb), LV_PART_INDICATOR);
 }
 
 // Draws from..to with three children (left corner, line, right corner) starting at child index first
@@ -336,7 +338,7 @@ inline void set_steps(lv_obj_t *mark, int count, int current, uint32_t rgb) {
   shown[key] = signature;
   lv_obj_set_flag(row, LV_OBJ_FLAG_HIDDEN, !steps);
   // The dash stays responsible for "pressable"; while steps show it is only transparent
-  lv_obj_set_style_opa(mark, steps ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
+  style::opa(mark, steps ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
   if (steps)
     draw_steps(row, count, current, rgb);
 }
@@ -402,8 +404,8 @@ inline void set_site_flag(lv_obj_t *flag, bool sweden) {
     lv_obj_remove_style_all(obj);
     lv_obj_set_pos(obj, x, y);
     lv_obj_set_size(obj, width, height);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(rgb), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
+    style::bg_color(obj, lv_color_hex(rgb), LV_PART_MAIN);
+    style::bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
   };
   constexpr int32_t W = 24, H = 15;

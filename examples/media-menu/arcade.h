@@ -749,8 +749,8 @@ inline void draw_clock(lv_obj_t *tile, bool visible, int hour, int minute) {
     lv_obj_set_pos(parts.dial, (128 - CLOCK_SIZE) / 2, CLOCK_Y);
     lv_obj_set_style_radius(parts.dial, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_border_width(parts.dial, 3, LV_PART_MAIN);
-    lv_obj_set_style_border_color(parts.dial, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-    lv_obj_set_style_border_opa(parts.dial, LV_OPA_COVER, LV_PART_MAIN);
+    style::border_color(parts.dial, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    style::border_opa(parts.dial, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_remove_flag(parts.dial, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(parts.dial, LV_OBJ_FLAG_CLICKABLE);
     const float center = CLOCK_SIZE / 2.0f;
@@ -760,8 +760,8 @@ inline void draw_clock(lv_obj_t *tile, bool visible, int hour, int minute) {
       const int32_t size = i % 3 == 0 ? 7 : 4;
       lv_obj_set_size(mark, size, size);
       lv_obj_set_style_radius(mark, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-      lv_obj_set_style_bg_color(mark, lv_color_hex(i % 3 == 0 ? 0xFFD740 : 0xB0BEC5), LV_PART_MAIN);
-      lv_obj_set_style_bg_opa(mark, LV_OPA_COVER, LV_PART_MAIN);
+      style::bg_color(mark, lv_color_hex(i % 3 == 0 ? 0xFFD740 : 0xB0BEC5), LV_PART_MAIN);
+      style::bg_opa(mark, LV_OPA_COVER, LV_PART_MAIN);
       const float angle = i * 0.5236f;
       lv_obj_set_pos(mark, int32_t(center + sinf(angle) * (center - 10) - size / 2.0f),
                      int32_t(center - cosf(angle) * (center - 10) - size / 2.0f));
@@ -769,7 +769,7 @@ inline void draw_clock(lv_obj_t *tile, bool visible, int hour, int minute) {
     auto hand = [&](uint32_t rgb, int32_t width) {
       lv_obj_t *line = lv_line_create(parts.dial);
       lv_obj_set_style_line_width(line, width, LV_PART_MAIN);
-      lv_obj_set_style_line_color(line, lv_color_hex(rgb), LV_PART_MAIN);
+      style::line_color(line, lv_color_hex(rgb), LV_PART_MAIN);
       lv_obj_set_style_line_rounded(line, true, LV_PART_MAIN);
       lv_obj_set_pos(line, 0, 0);
       return line;
@@ -810,16 +810,16 @@ inline void render(lv_obj_t *const tiles_[4], lv_obj_t *const headers[4], lv_obj
     if (initialised && shown[i] == t[i])
       continue;
     shown[i] = t[i];
-    lv_obj_set_style_bg_opa(tiles_[i], t[i].fill ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(tiles_[i], lv_color_hex(t[i].fill), LV_PART_MAIN);
+    style::bg_opa(tiles_[i], t[i].fill ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+    style::bg_color(tiles_[i], lv_color_hex(t[i].fill), LV_PART_MAIN);
     text(headers[i], t[i].header);
-    lv_obj_set_style_text_color(headers[i], lv_color_hex(t[i].header_color), LV_PART_MAIN);
+    style::text_color(headers[i], lv_color_hex(t[i].header_color), LV_PART_MAIN);
     lv_obj_set_style_text_font(bigs[i], fonts[t[i].font], LV_PART_MAIN);
-    lv_obj_set_style_text_color(bigs[i], lv_color_hex(t[i].color), LV_PART_MAIN);
+    style::text_color(bigs[i], lv_color_hex(t[i].color), LV_PART_MAIN);
     text(bigs[i], t[i].big);
     lv_obj_align(bigs[i], LV_ALIGN_CENTER, 0, t[i].font == FONT_LETTER ? 10 : 4);
     text(notes[i], t[i].note);
-    lv_obj_set_style_text_color(notes[i], lv_color_hex(t[i].fill && t[i].header_color == 0x000000 ? 0x000000 : 0xB0B8C0),
+    style::text_color(notes[i], lv_color_hex(t[i].fill && t[i].header_color == 0x000000 ? 0x000000 : 0xB0B8C0),
                                 LV_PART_MAIN);
   }
   initialised = true;

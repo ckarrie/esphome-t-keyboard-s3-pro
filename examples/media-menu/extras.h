@@ -13,6 +13,8 @@
 
 #include <lvgl.h>
 
+#include "style.h"
+
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
@@ -111,7 +113,7 @@ inline void show_waste(lv_obj_t *tile, lv_obj_t *const bins[3], lv_obj_t *title,
     lv_obj_set_hidden(bins[i], i >= count);
     if (i >= count)
       continue;
-    lv_obj_set_style_text_color(bins[i], lv_color_hex(bin_of(waste.kinds[i]).rgb), LV_PART_MAIN);
+    style::text_color(bins[i], lv_color_hex(bin_of(waste.kinds[i]).rgb), LV_PART_MAIN);
     lv_obj_align(bins[i], LV_ALIGN_TOP_MID, (2 * i - (count - 1)) * 18, 4);
   }
   for (size_t i = 0; i < waste.kinds.size(); i++)
@@ -160,13 +162,13 @@ inline void confetti(lv_obj_t *layer, const std::vector<std::string> &names, con
     lv_obj_set_size(area, 128, 128);
     if (tile == 0) {
       // Card: cake and who has a birthday
-      lv_obj_set_style_bg_color(area, lv_color_hex(0x2A0F2E), LV_PART_MAIN);
-      lv_obj_set_style_bg_grad_color(area, lv_color_hex(0x5B1640), LV_PART_MAIN);
+      style::bg_color(area, lv_color_hex(0x2A0F2E), LV_PART_MAIN);
+      style::bg_grad_color(area, lv_color_hex(0x5B1640), LV_PART_MAIN);
       lv_obj_set_style_bg_grad_dir(area, LV_GRAD_DIR_VER, LV_PART_MAIN);
-      lv_obj_set_style_bg_opa(area, LV_OPA_COVER, LV_PART_MAIN);
+      style::bg_opa(area, LV_OPA_COVER, LV_PART_MAIN);
       lv_obj_t *cake = lv_label_create(area);
       lv_obj_set_style_text_font(cake, icon_font, LV_PART_MAIN);
-      lv_obj_set_style_text_color(cake, lv_color_hex(0xFF7FB0), LV_PART_MAIN);
+      style::text_color(cake, lv_color_hex(0xFF7FB0), LV_PART_MAIN);
       lv_label_set_text(cake, "\U000F00EB");
       lv_obj_align(cake, LV_ALIGN_TOP_MID, 0, 6);
       std::string text;
@@ -175,7 +177,7 @@ inline void confetti(lv_obj_t *layer, const std::vector<std::string> &names, con
       lv_obj_t *label = lv_label_create(area);
       lv_obj_set_width(label, 120);
       lv_obj_set_style_text_font(label, text_font, LV_PART_MAIN);
-      lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+      style::text_color(label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
       lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
       lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
       lv_obj_set_height(label, 64);
@@ -187,8 +189,8 @@ inline void confetti(lv_obj_t *layer, const std::vector<std::string> &names, con
       const bool round = esphome::random_uint32() % 3 == 0;
       lv_obj_set_size(piece, round ? 7 : 5, round ? 7 : 10);
       lv_obj_set_style_radius(piece, round ? LV_RADIUS_CIRCLE : 1, LV_PART_MAIN);
-      lv_obj_set_style_bg_opa(piece, LV_OPA_COVER, LV_PART_MAIN);
-      lv_obj_set_style_bg_color(
+      style::bg_opa(piece, LV_OPA_COVER, LV_PART_MAIN);
+      style::bg_color(
           piece, lv_color_hex(CONFETTI_COLORS[esphome::random_uint32() % (sizeof(CONFETTI_COLORS) / 4)]),
           LV_PART_MAIN);
       lv_obj_set_pos(piece, 4 + esphome::random_uint32() % 116, -12);
@@ -299,8 +301,8 @@ inline void ambient_frame(lv_obj_t *layer, int mode) {
     const float level = 0.45f + 0.4f * (0.5f + 0.5f * sinf(t * 0.6f - tile * 0.8f));
     const uint32_t top = scale(mix(palette.top, palette.bottom, swap * 0.6f), level);
     const uint32_t bottom = scale(mix(palette.bottom, palette.top, swap * 0.3f), level * 0.7f);
-    lv_obj_set_style_bg_color(area, lv_color_hex(top), LV_PART_MAIN);
-    lv_obj_set_style_bg_grad_color(area, lv_color_hex(bottom), LV_PART_MAIN);
+    style::bg_color(area, lv_color_hex(top), LV_PART_MAIN);
+    style::bg_grad_color(area, lv_color_hex(bottom), LV_PART_MAIN);
   }
 }
 
@@ -310,13 +312,13 @@ inline void ambient_create(lv_obj_t *layer, const lv_font_t *clock_font) {
     lv_obj_t *area = plain(layer);
     lv_obj_set_pos(area, 0, tile * 128);
     lv_obj_set_size(area, 128, 128);
-    lv_obj_set_style_bg_opa(area, LV_OPA_COVER, LV_PART_MAIN);
+    style::bg_opa(area, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_grad_dir(area, LV_GRAD_DIR_VER, LV_PART_MAIN);
     if (tile == 0) {
       lv_obj_t *clock = lv_label_create(area);
       lv_obj_set_style_text_font(clock, clock_font, LV_PART_MAIN);
-      lv_obj_set_style_text_color(clock, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-      lv_obj_set_style_text_opa(clock, LV_OPA_70, LV_PART_MAIN);
+      style::text_color(clock, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+      style::text_opa(clock, LV_OPA_70, LV_PART_MAIN);
       lv_label_set_text(clock, "");
       lv_obj_align(clock, LV_ALIGN_CENTER, 0, 0);
     }

@@ -8,6 +8,8 @@
 
 #include <lvgl.h>
 
+#include "style.h"
+
 namespace extension {
 
 enum Kind : uint8_t {
@@ -104,7 +106,7 @@ inline void show(lv_obj_t *label, bool visible) {
 }
 
 inline void set_color(lv_obj_t *label, uint32_t rgb) {
-  lv_obj_set_style_text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
+  style::text_color(label, lv_color_hex(rgb), LV_PART_MAIN);
 }
 
 // Icon captions in text_22, in text_18 when too wide, and scrolling when even that does not fit in one line
@@ -136,9 +138,9 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
 
   const bool value = tile.kind == KIND_VALUE;
   const bool filled = value && tile.fill != 0;
-  lv_obj_set_style_bg_opa(w.tile, filled ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+  style::bg_opa(w.tile, filled ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
   if (filled)
-    lv_obj_set_style_bg_color(w.tile, lv_color_hex(tile.fill), LV_PART_MAIN);
+    style::bg_color(w.tile, lv_color_hex(tile.fill), LV_PART_MAIN);
 
   show(w.icon, tile.kind == KIND_ICON);
   show(w.caption, tile.kind == KIND_ICON);
