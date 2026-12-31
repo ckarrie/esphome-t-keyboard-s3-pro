@@ -32,6 +32,34 @@ inline int local_hour() {
   return local.tm_hour;
 }
 
+// Nachtruhe (select night_mode: Aus, 22–6, 23–6, 0–6, 22–7 Uhr): the display dims after 15 seconds, turns off
+// after a minute, and the key LEDs stay off while it is dimmed
+constexpr int NIGHT_MODES = 5;
+inline bool night_active(int mode) {
+  static constexpr int FROM[NIGHT_MODES] = {-1, 22, 23, 0, 22};
+  static constexpr int UNTIL[NIGHT_MODES] = {-1, 6, 6, 6, 7};
+  const int hour = local_hour();
+  if (mode <= 0 || mode >= NIGHT_MODES || hour < 0)
+    return false;
+  return FROM[mode] < UNTIL[mode] ? hour >= FROM[mode] && hour < UNTIL[mode]
+                                  : hour >= FROM[mode] || hour < UNTIL[mode];
+}
+constexpr uint32_t NIGHT_DIM_MS = 15000, NIGHT_SLEEP_MS = 60000;
+
+// Duration of a select option ("15 s", "5 min"); 0 for "Nie" or "Aus"
+inline uint32_t option_ms(const std::string &option) {
+  const int value = atoi(option.c_str());
+  if (value <= 0)
+    return 0;
+  return option.find("min") != std::string::npos ? value * 60000U : value * 1000U;
+}
+
+// Long press (select hold_time: Kurz, Normal, Lang)
+inline uint32_t hold_ms(int index) {
+  static constexpr uint32_t MS[] = {400, 600, 900};
+  return MS[index >= 0 && index < 3 ? index : 1];
+}
+
 inline std::string lower(std::string text) {
   for (auto &c : text)
     c = std::tolower(static_cast<unsigned char>(c));

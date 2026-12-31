@@ -479,6 +479,53 @@ select:
     restore_value: true
     on_value:
       - script.execute: sleep_check
+  - platform: template
+    id: dim_timeout
+    name: Display dimmen nach
+    icon: mdi:brightness-6
+    options: ["15 s", "30 s", "1 min", "2 min", "5 min", "Nie"]
+    initial_option: "1 min"
+    optimistic: true
+    restore_value: true
+  # Nachtruhe (extras::night_active): dims after 15 s, off after 1 min, key LEDs off while dimmed
+  - platform: template
+    id: night_mode
+    name: Nachtruhe
+    icon: mdi:weather-night
+    options: ["Aus", "22–6 Uhr", "23–6 Uhr", "0–6 Uhr", "22–7 Uhr"]
+    initial_option: "Aus"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: sleep_check
+      - script.execute: refresh_leds
+  # Key LEDs while the display is dimmed
+  - platform: template
+    id: led_dim
+    name: Tasten-LEDs beim Dimmen
+    icon: mdi:led-outline
+    options: ["Unverändert", "Gedimmt", "Aus"]
+    initial_option: "Unverändert"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: refresh_leds
+  - platform: template
+    id: home_return
+    name: Zurück zum Hauptmenü nach
+    icon: mdi:home-import-outline
+    options: ["Aus", "1 min", "5 min", "10 min", "30 min"]
+    initial_option: "Aus"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: hold_time
+    name: Dauer langes Drücken
+    icon: mdi:gesture-tap-hold
+    options: ["Kurz", "Normal", "Lang"]
+    initial_option: "Normal"
+    optimistic: true
+    restore_value: true
 
   # Before the display turns off: white/black against afterimages, or slow colours (extras.h) by the time of day or
   # the weather from 6 to 23 o'clock (the display turns off at night)
@@ -4380,6 +4427,15 @@ interval:
       - lambda: |-
           home::refresh_forecast();
           calendar::refresh();
+      # Start and end of the Nachtruhe: shorter sleep time, key LEDs
+      - lambda: |-
+          static bool night = false;
+          const bool now = extras::night_active(id(night_mode).active_index().value_or(0));
+          if (now == night)
+            return;
+          night = now;
+          id(sleep_check).execute();
+          id(refresh_leds).execute();
   # Waste reminder on main H4 (with a breathing LED in the bin colour), birthday confetti once a day
   - interval: 1s
     then:
@@ -5363,13 +5419,13 @@ script:
           lv_anim_init(&anim);
           lv_anim_set_var(&anim, bar);
           lv_anim_set_values(&anim, 0, 1000);
-          lv_anim_set_duration(&anim, 550);
+          lv_anim_set_duration(&anim, extras::hold_ms(id(hold_time).active_index().value_or(1)) - 50);
           lv_anim_set_exec_cb(&anim, [](void *obj, int32_t value) {
             const float half = DASH_HALF + (BOTTOM_MID - DASH_HALF) * value / 1000.0f;
             set_bottom(static_cast<lv_obj_t *>(obj), BOTTOM_MID - half, BOTTOM_MID + half, 0xFFFFFF);
           });
           lv_anim_start(&anim);
-      - delay: 600ms
+      - delay: !lambda 'return extras::hold_ms(id(hold_time).active_index().value_or(1));'
       - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
       - script.execute: display_activity
       - lambda: |-
@@ -5544,7 +5600,7 @@ script:
             }
             case SCREEN_OPTIONS:
               steps[0] = id(led_test_active) ? Steps{LED_TEST_COUNT, id(led_test_mode), COLOR_WORK}
-                                             : Steps{OPTION_COUNT, id(option_index), COLOR_WORK};
+                                             : Steps{(OPTION_COUNT + 4) / 5, id(option_index) / 5, COLOR_WORK};  // page of the list
               if (!id(led_test_active) && id(option_index) == OPTION_INFO)
                 steps[3] = {4, id(info_page), COLOR_WORK};
               break;
@@ -5555,7 +5611,7 @@ script:
   - id: knob_hold
     mode: restart
     then:
-      - delay: 600ms
+      - delay: !lambda 'return extras::hold_ms(id(hold_time).active_index().value_or(1));'
       - script.execute: display_activity
       - script.execute: knob_feedback
       - script.execute:
@@ -6029,14 +6085,47 @@ script:
             float level;
             id(backlight).current_values_as_brightness(&level);
             id(backlight_output).set_level(level);
+            id(refresh_leds).execute();
           }
       - script.execute: sleep_check
-      - delay: 1min
-      - lambda: |-
-          id(display_dimmed) = true;
-          float level;
-          id(backlight).current_values_as_brightness(&level);
-          id(backlight_output).set_level(level);
+      - script.execute: return_home
+      # Dims after the time of the options (Nachtruhe: 15 s), not at all with "Nie"
+      - if:
+          condition:
+            lambda: 'return (extras::night_active(id(night_mode).active_index().value_or(0)) ? extras::NIGHT_DIM_MS : extras::option_ms(std::string(id(dim_timeout).current_option()))) > 0;'
+          then:
+            - delay: !lambda 'return extras::night_active(id(night_mode).active_index().value_or(0)) ? extras::NIGHT_DIM_MS : extras::option_ms(std::string(id(dim_timeout).current_option()));'
+            - lambda: |-
+                id(display_dimmed) = true;
+                float level;
+                id(backlight).current_values_as_brightness(&level);
+                id(backlight_output).set_level(level);
+                id(refresh_leds).execute();
+  # Back to the main menu after the time of the options without input, except while media plays in its view or
+  # the work timer runs
+  - id: return_home
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: 'return extras::option_ms(std::string(id(home_return).current_option())) > 0;'
+          then:
+            - delay: !lambda 'return extras::option_ms(std::string(id(home_return).current_option()));'
+            - if:
+                condition:
+                  lambda: |-
+                    using namespace media_menu;
+                    const int screen = id(current_screen);
+                    const bool busy = (screen == SCREEN_VLC && id(playback_state) == "playing") ||
+                                      (screen == SCREEN_SONOS && sonos::playing()) ||
+                                      (screen == SCREEN_IPTV && iptv::state().live) ||
+                                      (screen == SCREEN_WORK && home::running()) || extras::interrupting();
+                    return screen != SCREEN_MAIN && !busy;
+                then:
+                  - script.execute:
+                      id: show_screen
+                      target: !lambda 'return media_menu::SCREEN_MAIN;'
+                  - script.execute: refresh_leds
   # The display turns off after the selected time (default 10 min) without input, except while VLC or Sonos plays in its view.
   - id: sleep_check
     then:
@@ -6046,7 +6135,9 @@ script:
               const int screen = id(current_screen);
               const bool playing = (screen == media_menu::SCREEN_VLC && id(playback_state) == "playing") ||
                                    (screen == media_menu::SCREEN_SONOS && sonos::playing());
-              return id(backlight).remote_values.is_on() && !playing && std::string(id(sleep_timeout).current_option()) != "Nie";
+              return id(backlight).remote_values.is_on() && !playing &&
+                     (std::string(id(sleep_timeout).current_option()) != "Nie" ||
+                      extras::night_active(id(night_mode).active_index().value_or(0)));
           then:
             - script.execute: display_sleep
           else:
@@ -6055,8 +6146,10 @@ script:
     mode: restart
     then:
       - delay: !lambda |-
-          const auto option = id(sleep_timeout).current_option();
-          return std::max(1, atoi(std::string(option).c_str())) * 60000;
+          const uint32_t ms = extras::option_ms(std::string(id(sleep_timeout).current_option()));
+          if (extras::night_active(id(night_mode).active_index().value_or(0)))
+            return ms == 0 ? extras::NIGHT_SLEEP_MS : std::min(ms, extras::NIGHT_SLEEP_MS);
+          return std::max<uint32_t>(ms, 60000);
       - if:
           condition:
             lambda: |-
@@ -6274,6 +6367,17 @@ script:
     then:
       - lambda: |-
           using namespace media_menu;
+          auto option_select = [](int option) -> select::Select * {
+            switch (option) {
+              case OPTION_DIM_TIME: return id(dim_timeout);
+              case OPTION_SLEEP: return id(sleep_timeout);
+              case OPTION_NIGHT: return id(night_mode);
+              case OPTION_SAVER: return id(saver_mode);
+              case OPTION_LED_DIM: return id(led_dim);
+              case OPTION_HOME_RETURN: return id(home_return);
+              default: return id(hold_time);
+            }
+          };
           switch (id(option_index)) {
             case OPTION_BRIGHTNESS: {
               const float level = id(backlight).remote_values.get_brightness();
@@ -6294,17 +6398,14 @@ script:
               id(option_undim).execute();
               break;
             }
-            case OPTION_SLEEP: {
-              auto call = id(sleep_timeout).make_call();
-              if (step > 0)
-                call.select_next(false);
-              else
-                call.select_previous(false);
-              call.perform();
-              break;
-            }
-            case OPTION_SAVER: {
-              auto call = id(saver_mode).make_call();
+            case OPTION_DIM_TIME:
+            case OPTION_SLEEP:
+            case OPTION_NIGHT:
+            case OPTION_SAVER:
+            case OPTION_LED_DIM:
+            case OPTION_HOME_RETURN:
+            case OPTION_HOLD: {
+              auto call = option_select(id(option_index))->make_call();
               if (step > 0)
                 call.select_next(false);
               else
@@ -6393,8 +6494,9 @@ script:
               lv_label_set_text(label, text.c_str());
           };
           static const char *const names[OPTION_COUNT] = {
-              "Helligkeit", "Gedimmt", "Abschaltzeit", "Bildschirmschoner",
-              "Tasten-LEDs", "LED-Test", "Standort", "Sonos-Raum", "Geräteinfo", "Neustart"};
+              "Helligkeit", "Gedimmt", "Dimmzeit", "Abschaltzeit", "Nachtruhe", "Bildschirmschoner",
+              "Tasten-LEDs", "LEDs gedimmt", "LED-Test", "Zum Hauptmenü", "Langer Druck", "Standort",
+              "Sonos-Raum", "Geräteinfo", "Neustart"};
           static const char *const test_names[LED_TEST_COUNT] = {
               "Tastenfarben", "Einzel-LED", "Farbton", "Helligkeit", "Werkstest 1", "Werkstest 2", "Alle aus"};
           const bool testing = id(led_test_active);
@@ -6492,11 +6594,37 @@ script:
             case OPTION_DIM:
               snprintf(buffer, sizeof(buffer), "%d %%", int(id(dim_level).state));
               info[0].value = buffer;
-              info[0].detail = "nach 1 min";
+              info[0].detail = std::string(id(dim_timeout).current_option()) == "Nie"
+                                   ? "nie"
+                                   : "nach " + std::string(id(dim_timeout).current_option());
+              break;
+            case OPTION_DIM_TIME:
+              info[0].value = std::string(id(dim_timeout).current_option());
+              info[0].detail = "ohne Bedienung";
               break;
             case OPTION_SLEEP:
               info[0].value = std::string(id(sleep_timeout).current_option());
               info[0].detail = "ohne Bedienung";
+              break;
+            case OPTION_NIGHT:
+              info[0].value = std::string(id(night_mode).current_option());
+              info[0].detail = id(night_mode).active_index().value_or(0) == 0 ? ""
+                               : extras::night_active(id(night_mode).active_index().value_or(0))
+                                   ? "aktiv: dimmt nach 15 s,\naus nach 1 min"
+                                   : "dimmt nach 15 s,\naus nach 1 min";
+              break;
+            case OPTION_LED_DIM:
+              info[0].value = std::string(id(led_dim).current_option());
+              info[0].detail = "bei gedimmtem Display";
+              break;
+            case OPTION_HOME_RETURN:
+              info[0].value = std::string(id(home_return).current_option());
+              info[0].detail = "ohne Bedienung";
+              break;
+            case OPTION_HOLD:
+              info[0].value = std::string(id(hold_time).current_option());
+              snprintf(buffer, sizeof(buffer), "%u ms", unsigned(extras::hold_ms(id(hold_time).active_index().value_or(1))));
+              info[0].detail = buffer;
               break;
             case OPTION_SAVER:
             {
@@ -6708,10 +6836,22 @@ script:
                   permille = range(id(dim_level).state, id(dim_level).traits.get_min_value(),
                                    id(dim_level).traits.get_max_value());
                   break;
-                case OPTION_SLEEP: {
-                  const auto index = id(sleep_timeout).active_index();
-                  const size_t size = id(sleep_timeout).size();
-                  permille = index.has_value() && size > 1 ? int(*index * 1000 / (size - 1)) : -1;
+                case OPTION_DIM_TIME:
+                case OPTION_SLEEP:
+                case OPTION_NIGHT:
+                case OPTION_LED_DIM:
+                case OPTION_HOME_RETURN:
+                case OPTION_HOLD: {
+                  select::Select *const selects[] = {id(dim_timeout), id(sleep_timeout), id(night_mode), id(led_dim),
+                                                     id(home_return), id(hold_time)};
+                  const int options[] = {OPTION_DIM_TIME, OPTION_SLEEP, OPTION_NIGHT, OPTION_LED_DIM,
+                                         OPTION_HOME_RETURN, OPTION_HOLD};
+                  for (int i = 0; i < 6; i++)
+                    if (options[i] == option) {
+                      const auto index = selects[i]->active_index();
+                      const size_t size = selects[i]->size();
+                      permille = index.has_value() && size > 1 ? int(*index * 1000 / (size - 1)) : -1;
+                    }
                   break;
                 }
                 case OPTION_SAVER: {
@@ -7022,13 +7162,19 @@ script:
           if (ringing)
             for (auto &led : leds)
               led = RINGING;
+          // Dimmed display: the key LEDs as chosen in the options, during the Nachtruhe off
+          const bool dimmed = lit && id(display_dimmed) && !ambient && !ringing && !testing;
+          const int dim_mode = id(led_dim).active_index().value_or(0);
+          const bool leds_off =
+              dimmed && (dim_mode == 2 || extras::night_active(id(night_mode).active_index().value_or(0)));
+          const float led_scale = id(led_level).state / 100.0f * (dimmed && dim_mode == 1 ? id(dim_level).state / 100.0f : 1.0f);
           auto effect_of = [&](const Led &led) {
-            return !lit || !led.on ? LED_EFFECT_OFF : led.alternate ? LED_EFFECT_ALTERNATE : led.effect;
+            return !lit || leds_off || !led.on ? LED_EFFECT_OFF : led.alternate ? LED_EFFECT_ALTERNATE : led.effect;
           };
           for (uint8_t key = 1; key <= 5; key++) {
             const Led &led = leds[key - 1];
             const uint8_t brightness =
-                scaled ? std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f)) : led.brightness;
+                scaled ? std::max(1, int(led.brightness * led_scale + 0.5f)) : led.brightness;
             id(keyboard).set_key_led(DEVICE_HOST, key, effect_of(led), led.hue, led.saturation, brightness,
                                      led.period);
           }
@@ -7162,7 +7308,7 @@ script:
                 led = ringing ? RINGING : AMBIENT;
             for (uint8_t slot = 0; slot < 5; slot++) {
               const Led &led = ext[slot];
-              const uint8_t brightness = std::max(1, int(led.brightness * id(led_level).state / 100.0f + 0.5f));
+              const uint8_t brightness = std::max(1, int(led.brightness * led_scale + 0.5f));
               id(keyboard).set_key_led(DEVICE_EXT, slot + 1, effect_of(led), led.hue, led.saturation, brightness,
                                        led.period);
             }
