@@ -34,6 +34,7 @@ enum Screen : int {
   SCREEN_ARCADE = 12,
   SCREEN_PLAY = 13,
   SCREEN_IPTV = 14,
+  SCREEN_COPILOT = 15,
 };
 
 // Area colours: icons in the main menu and key LEDs (hue for the LEDs, RGB for the displays)

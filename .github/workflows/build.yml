@@ -63,6 +63,7 @@ jobs:
               printf 'wifi_winden_ssid: "ci-winden"\nwifi_winden_password: "ci-password"\n' >> "$SECRETS"
               printf 'iptvnator_base_url: "http://192.0.2.1:8765"\n' >> "$SECRETS"
               printf 'iptv_xtream_url: "http://192.0.2.1/player_api.php?action=get_live_streams"\n' >> "$SECRETS"
+              printf 'copilot_status_url: "http://192.0.2.1:8766"\n' >> "$SECRETS"
               ;;
           esac
           echo "CONFIG=$CONFIG" >> "$GITHUB_ENV"

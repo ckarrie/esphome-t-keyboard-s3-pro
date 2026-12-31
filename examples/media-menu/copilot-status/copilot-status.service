@@ -1,0 +1,14 @@
+# systemd user service for copilot_status.py (see README: Copilot-Status)
+#   install -Dm755 copilot_status.py ~/.local/share/copilot-status/copilot_status.py
+#   install -Dm644 copilot-status.service ~/.config/systemd/user/copilot-status.service
+#   systemctl --user daemon-reload && systemctl --user enable --now copilot-status
+[Unit]
+Description=Copilot session status for the T-Keyboard
+
+[Service]
+# --allow: only the keyboard (its IP address) and this PC may read the session names
+ExecStart=/usr/bin/python3 %h/.local/share/copilot-status/copilot_status.py --port 8766 --allow 192.168.1.27,127.0.0.1
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
