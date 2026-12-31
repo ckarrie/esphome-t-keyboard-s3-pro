@@ -164,6 +164,8 @@ esphome:
             media_menu::install_flag_glyph(font->get_lv_font());
           // Only for the confetti on the day (not listed in Arbeit)
           calendar::add("${birthday_calendar}", "Geburtstag", 0xFF7FB0, calendar::BIRTHDAYS);
+          // Last run's appointments until Home Assistant answers
+          calendar::load();
           set_weather(STENKULLA, "${weather_stenkulla}");
           set_weather(WINDEN, "${weather_winden}");
           set_indoor(STENKULLA, "${indoor_stenkulla}");
@@ -237,6 +239,10 @@ api:
     key: !secret api_encryption_key
   # Keep running without Home Assistant
   reboot_timeout: 0s
+  # Ask a Home Assistant for its calendars as soon as it connects (the one in Winden only after some seconds)
+  on_client_connected:
+    - delay: 2s
+    - lambda: 'calendar::request();'
 
 ota:
   - platform: esphome
@@ -6422,7 +6428,7 @@ script:
                 note = calendar::when_text(next.front());
                 title = next.front().summary;
               } else {
-                title = calendar::state().fetched != 0 ? "Keine Termine" : id(work_next_text);
+                title = calendar::known() ? "Keine Termine" : id(work_next_text);
               }
               tiles[4] = extension::time("", media_menu::COLOR_WORK, now.is_valid() ? now.strftime("%H:%M") : "--:--",
                                          WHITE, note, title);
@@ -6453,7 +6459,7 @@ script:
               for (int slot = 0; slot < 4 && slot < int(groups.size()); slot++) {
                 const auto items = calendar::views_of(groups[slot].name);
                 std::string header = groups[slot].name;
-                std::string text = calendar::state().fetched == 0 ? "..." : "Keine Termine";
+                std::string text = !calendar::known() ? "..." : "Keine Termine";
                 if (!items.empty()) {
                   const int view = std::min<int>(calendar::state().group_view[slot], items.size() - 1);
                   if (items.size() > 1)

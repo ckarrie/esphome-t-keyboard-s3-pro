@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <string>
 #include <vector>
@@ -13,7 +15,9 @@
 #include "esphome/components/api/homeassistant_service.h"
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/preferences.h"
 
 #include "home.h"
 
@@ -56,6 +60,7 @@ struct State {
   std::vector<Appointment> appointments;  // sorted, at most MAX_APPOINTMENTS
   uint32_t requested = 0;  // millis of the last request, 0: never
   uint32_t fetched = 0;    // millis of the last answer with the entity, 0: never
+  bool cached = false;     // appointments of the last run loaded from flash (shown until the answers arrive)
   uint32_t round = 0;      // request round, answers of older rounds are dropped
   uint32_t fetched_round = 0;
   int view = 0;            // H2: 0 clock with the next appointment, 1..n appointment n
@@ -280,10 +285,12 @@ inline void next_group_view(int slot) {
   changed();
 }
 
+// Appointments are known: fetched in this run or loaded from flash
+inline bool known() { return state().fetched != 0 || state().cached; }
+
 // "14:30 Title" / "morgen Title"; empty without fetched appointments
 inline std::string next_text() {
-  const auto &s = state();
-  if (s.fetched == 0)
+  if (!known())
     return "";
   const auto items = upcoming();
   if (items.empty())
@@ -331,7 +338,10 @@ inline std::string key_of(const std::string &value) {
   return "";
 }
 
-inline void parse(uint32_t round, JsonArrayConst events) {
+void save();
+
+// The answer of the Home Assistant of one site: replaces the appointments of that site's calendars
+inline void parse(uint32_t round, home::Site site, JsonArrayConst events) {
   auto &s = state();
   if (round != s.round)
     return;
@@ -365,18 +375,14 @@ inline void parse(uint32_t round, JsonArrayConst events) {
                                return source != nullptr && source->role != LISTED && days_from_today(item) != 0;
                              }),
               items.end());
-  // Each Home Assistant answers for its own calendars: the answers of one round add up
-  if (s.fetched_round == round) {
-    for (const auto &old : s.appointments) {
-      bool known = false;
-      for (const auto &item : items)
-        known |= item.source == old.source && item.start == old.start && item.summary == old.summary;
-      if (!known)
-        items.push_back(old);
-    }
-    std::stable_sort(items.begin(), items.end(),
-                     [](const Appointment &a, const Appointment &b) { return a.start < b.start; });
+  // Each Home Assistant answers for its own calendars: keep those of the other site (from earlier or from flash)
+  for (const auto &old : s.appointments) {
+    const Source *source = source_of(old);
+    if (source != nullptr && source->site != site && (now.empty() || old.end > now))
+      items.push_back(old);
   }
+  std::stable_sort(items.begin(), items.end(),
+                   [](const Appointment &a, const Appointment &b) { return a.start < b.start; });
   // H2 shows the first 10 of all, the extension module the next ones of each calendar group
   if (items.size() > MAX_STORED)
     items.resize(MAX_STORED);
@@ -387,6 +393,83 @@ inline void parse(uint32_t round, JsonArrayConst events) {
   if (s.view > count())
     s.view = 0;
   changed();
+  save();
+}
+
+// The appointments survive a restart in flash: Arbeit shows them at once, while the Home Assistant in Winden
+// reconnects through the tunnel only after some seconds. Lines of "source\tstart\tend\tsummary".
+struct Stored {
+  uint32_t sources;  // hash of the calendar list: other calendars (new firmware) drop the stored appointments
+  char text[4092];
+};
+
+inline esphome::ESPPreferenceObject &preference() {
+  static esphome::ESPPreferenceObject preference =
+      esphome::global_preferences->make_preference<Stored>(0x43414C31, true);
+  return preference;
+}
+
+inline std::string serialize() {
+  std::string text;
+  for (const auto &item : state().appointments) {
+    std::string summary = item.summary.substr(0, 80);
+    std::replace(summary.begin(), summary.end(), '\t', ' ');
+    std::replace(summary.begin(), summary.end(), '\n', ' ');
+    std::string line = std::to_string(item.source) + "\t" + item.start + "\t" + item.end + "\t" + summary + "\n";
+    if (text.size() + line.size() >= sizeof(Stored::text))
+      break;
+    text += line;
+  }
+  return text;
+}
+
+inline void save() {
+  static std::string saved;
+  std::string text = serialize();
+  if (text == saved)
+    return;
+  saved = text;
+  auto *stored = new Stored{};
+  stored->sources = esphome::fnv1_hash(state().entities);
+  memcpy(stored->text, text.data(), text.size());
+  preference().save(stored);
+  delete stored;
+  esphome::global_preferences->sync();
+}
+
+// on_boot after calendar::add
+inline void load() {
+  auto &s = state();
+  auto *stored = new Stored{};
+  if (preference().load(stored) && stored->sources == esphome::fnv1_hash(s.entities)) {
+    stored->text[sizeof(stored->text) - 1] = '\0';
+    const std::string text = stored->text;
+    size_t pos = 0;
+    while (pos < text.size()) {
+      size_t end = text.find('\n', pos);
+      if (end == std::string::npos)
+        break;
+      const std::string line = text.substr(pos, end - pos);
+      pos = end + 1;
+      const size_t a = line.find('\t'), b = line.find('\t', a + 1), c = line.find('\t', b + 1);
+      if (c == std::string::npos)
+        continue;
+      Appointment item;
+      item.source = atoi(line.substr(0, a).c_str());
+      item.start = line.substr(a + 1, b - a - 1);
+      item.end = line.substr(b + 1, c - b - 1);
+      item.summary = line.substr(c + 1);
+      if (item.start.size() < 16 || source_of(item) == nullptr)
+        continue;
+      item.date = item.start.substr(0, 10);
+      item.all_day = item.start.substr(11, 5) == "00:00";
+      s.appointments.push_back(item);
+    }
+    s.cached = !s.appointments.empty();
+    ESP_LOGI("calendar", "%u appointments from flash", unsigned(s.appointments.size()));
+    changed();
+  }
+  delete stored;
 }
 
 // Sends calendar.get_events to every connected Home Assistant, each with the calendars of its site (Source::site).
@@ -433,9 +516,10 @@ inline void request() {
     request.call_id = api->next_action_response_call_id();
     request.wants_response = true;
     request.response_template = esphome::StringRef(templ.c_str(), templ.size());
+    const home::Site site = home::site_of_client(client);
     const bool sent = client->send_homeassistant_action(request);
     sent_count += sent;
-    api->register_action_response_callback(request.call_id, sent, [round](const ActionResponse &response) {
+    api->register_action_response_callback(request.call_id, sent, [round, site](const ActionResponse &response) {
       if (!response.is_success()) {
         // e.g. a calendar unknown to this Home Assistant
         ESP_LOGD("calendar", "%.*s", int(response.get_error_message().size()),
@@ -444,7 +528,7 @@ inline void request() {
       }
       JsonVariantConst result = response.get_json()["response"];
       if (result.is<JsonArrayConst>()) {
-        parse(round, result.as<JsonArrayConst>());
+        parse(round, site, result.as<JsonArrayConst>());
         return;
       }
       // Home Assistant could not turn the rendered template into a list: parse the text
@@ -454,7 +538,7 @@ inline void request() {
         ESP_LOGW("calendar", "Unexpected response");
         return;
       }
-      parse(round, doc.as<JsonArrayConst>());
+      parse(round, site, doc.as<JsonArrayConst>());
     });
   }
   ESP_LOGD("calendar", "%s requested from %d Home Assistant(s), until %s", s.entities.c_str(), sent_count, end);
