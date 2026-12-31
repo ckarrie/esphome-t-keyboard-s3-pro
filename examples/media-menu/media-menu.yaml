@@ -713,25 +713,6 @@ image:
     on_error:
       - lambda: 'lv_label_set_text(id(doorbell_loading), "Kein Bild");'
 
-  # IPTV channel logos (Xtream stream_icon, iptv.h): slot 0 on H1, slots 1–5 on E1–E5, loaded one at a time
-  - platform: online_image
-    id: iptv_logo_0
-    url: http://127.0.0.1/logo.png
-    format: PNG
-    type: RGB565
-    transparency: alpha_channel
-    resize: 112x46
-    buffer_size: 8192
-    on_download_finished:
-      - lambda: |-
-          iptv::logo_done(0, true);
-          lv_image_set_src(id(iptv_logo_image), id(iptv_logo_0)->get_lv_image_dsc());
-      - script.execute: iptv_logo_next
-      - script.execute: iptv_render
-    on_error:
-      - lambda: 'iptv::logo_done(0, false);'
-      - script.execute: iptv_logo_next
-
 # Outfit (geometric, for values, states and numbers) and Barlow Semi Condensed (narrow, more text per line, for
 # names, headers and lists), both with Latin glyphs (umlauts, accents) for titles and playlist entries.
 # Icons come from Material Design Icons in their final size; scaled labels would be transformed in software.
@@ -1604,7 +1585,7 @@ lvgl:
                   y: 6
                   width: 26
                   height: 17
-                  pad_all: 1
+                  pad_all: 0
                   radius: 2
                   border_width: 1
                   border_color: 0x6A747C
@@ -3885,8 +3866,9 @@ lvgl:
                   id: iptv_logo_image
                   hidden: true
                   align: top_mid
-                  y: 6
-                  src: iptv_logo_0
+                  y: 11
+                  # Placeholder; iptv_render shows the logo decoded by iptv.h
+                  src: sonos_logo
               - label:
                   id: iptv_number
                   align: top_mid
@@ -4023,6 +4005,16 @@ lvgl:
                   text_font: mdi_96
                   text_color: 0x68D9FF
                   text: "\U000F0141" # mdi:chevron-left
+              # Name of the previous channel (iptv::neighbour_name)
+              - label:
+                  id: iptv_up_name
+                  align: bottom_mid
+                  y: -10
+                  width: 100
+                  text_font: text_18
+                  text_align: center
+                  long_mode: dot
+                  text: ""
         - obj:
             x: 0
             y: 256
@@ -4036,6 +4028,16 @@ lvgl:
                   text_font: mdi_96
                   text_color: 0x68D9FF
                   text: "\U000F0142" # mdi:chevron-right
+              # Name of the next channel (iptv::neighbour_name)
+              - label:
+                  id: iptv_down_name
+                  align: bottom_mid
+                  y: -10
+                  width: 100
+                  text_font: text_18
+                  text_align: center
+                  long_mode: dot
+                  text: ""
         - obj:
             x: 0
             y: 384
@@ -4259,6 +4261,14 @@ interval:
                   return true;
           then:
             - script.execute: copilot_status
+  # EPG: takes over finished requests and starts the next one (iptv_epg_fetch, cheap without a result)
+  - interval: 250ms
+    then:
+      - if:
+          condition:
+            lambda: 'return iptv::channels().loaded;'
+          then:
+            - script.execute: iptv_epg_fetch
   - interval: 2s
     then:
       - if:
@@ -4275,22 +4285,34 @@ interval:
                   script.is_running: iptv_status
           then:
             - script.execute: iptv_status
-      # E1–E5: programme progress, EPG when due
+      # E1–E5: programme progress
+      - if:
+          condition:
+            lambda: |-
+              return id(current_screen) == media_menu::SCREEN_IPTV &&
+                     id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT);
+          then:
+            - script.execute: ext_render
+      # Channel list in the background (for the EPG): at boot and every 6 hours, while the keyboard is quiet
       - if:
           condition:
             and:
-              - lambda: |-
-                  return id(current_screen) == media_menu::SCREEN_IPTV &&
-                         id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT);
               - wifi.connected:
+              - not:
+                  script.is_running: iptv_channels
+              - lambda: |-
+                  if (iptv::worker_busy())
+                    return false;
+                  const auto &c = iptv::channels();
+                  static uint32_t tried = 0;
+                  const uint32_t now = millis();
+                  if ((c.loaded && now - c.fetched_at < 6 * 3600000UL) || now - iptv::input_at() < 10000 ||
+                      (tried != 0 && now - tried < 5 * 60000UL))
+                    return false;
+                  tried = now;
+                  return true;
           then:
-            - script.execute: ext_render
-            - if:
-                condition:
-                  not:
-                    script.is_running: iptv_epg_fetch
-                then:
-                  - script.execute: iptv_epg_fetch
+            - script.execute: iptv_channels
   - interval: 2s
     then:
       - if:
@@ -5996,6 +6018,7 @@ script:
     mode: restart
     then:
       - lambda: |-
+          iptv::input_at() = millis();
           if (extras::ambient_on()) {
             extras::ambient_on() = false;
             lv_obj_add_flag(id(ambient_layer), LV_OBJ_FLAG_HIDDEN);
@@ -7404,6 +7427,12 @@ script:
           };
           for (int slot = 0; slot < 5; slot++)
             extension::apply(slot, widgets[slot], tiles[slot]);
+          // IPTV: the logo of the channel, dimmed behind its programme
+          for (int slot = 0; slot < 5; slot++)
+            iptv::set_watermark(slot, widgets[slot].tile,
+                                id(current_screen) == SCREEN_IPTV && tiles[slot].kind == extension::KIND_EPG
+                                    ? iptv::ext_channel(slot)
+                                    : 0);
           if (lv_obj_has_flag(id(ext_cover), LV_OBJ_FLAG_HIDDEN) == cover)
             lv_obj_set_hidden(id(ext_cover), !cover);
           {
@@ -7904,63 +7933,23 @@ script:
                   tag: iptv
                   format: "Channel list unreachable"
       - script.execute: iptv_list_changed
-  # EPG (now and next) of the channels on E1–E5, one request per channel until none is due (iptv::epg_due)
+  # EPG and logos of all channels (iptv::start_next): the channel on H1 and E1–E5 first, the others in the
+  # background. The requests run in iptv.h's worker task on the second core; this only takes over results and
+  # hands out the next request.
   - id: iptv_epg_fetch
     mode: single
     then:
-      - while:
-          condition:
-            lambda: |-
-              iptv::epg_pending() = id(current_screen) == media_menu::SCREEN_IPTV &&
-                                            id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT)
-                                        ? iptv::next_epg()
-                                        : 0;
-              return iptv::epg_pending() > 0;
-          then:
-            - if:
-                condition:
-                  lambda: |-
-                    if (!iptv::epg_url("${iptv_xtream_url}", iptv::epg_pending()).empty())
-                      return true;
-                    iptv::epg_failed(iptv::epg_pending());
-                    return false;
-                then:
-                  - http_request.get:
-                      url: !lambda 'return iptv::epg_url("${iptv_xtream_url}", iptv::epg_pending());'
-                      capture_response: true
-                      max_response_buffer_size: 12kB
-                      on_response:
-                        then:
-                          - lambda: |-
-                              if (response->status_code != 200) {
-                                ESP_LOGW("iptv", "EPG of %d returned HTTP %d", iptv::epg_pending(), response->status_code);
-                                iptv::epg_failed(iptv::epg_pending());
-                              } else if (!iptv::parse_epg(iptv::epg_pending(), body)) {
-                                ESP_LOGW("iptv", "EPG of %d did not parse (%u bytes)", iptv::epg_pending(),
-                                         (unsigned) body.size());
-                              }
-                      on_error:
-                        then:
-                          - lambda: 'iptv::epg_failed(iptv::epg_pending());'
-                  - script.execute: ext_render
-  # Logo of the shown channel (H1)
-  - id: iptv_logo_next
-    then:
       - lambda: |-
-          using namespace media_menu;
-          auto &logos = iptv::logos();
-          const auto &tv = iptv::state();
-          const iptv::Channel *current = tv.live ? iptv::find(tv.number) : nullptr;
-          logos.wanted[0] = current != nullptr ? current->logo : "";
-          const int slot = iptv::next_logo();
-          if (slot < 0)
+          const auto done = iptv::collect();
+          const bool shown = id(current_screen) == media_menu::SCREEN_IPTV &&
+                             id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT);
+          if (done.kind != iptv::JOB_NONE && shown)
+            id(ext_render).execute();
+          if (done.kind != iptv::JOB_NONE && done.number == iptv::state().number)
+            id(iptv_render).execute();
+          if (id(iptv_channels).is_running() || !wifi::global_wifi_component->is_connected())
             return;
-          lv_obj_t *const widgets[iptv::LOGO_SLOTS] = {id(iptv_logo_image)};
-          esphome::online_image::OnlineImage *const images[iptv::LOGO_SLOTS] = {id(iptv_logo_0)};
-          // The buffer is replaced now; the widget must not draw the old one
-          lv_obj_set_hidden(widgets[slot], true);
-          images[slot]->set_url(logos.requested[slot]);
-          images[slot]->update();
+          iptv::start_next(shown, "${iptv_xtream_url}");
   - id: iptv_list_changed
     then:
       - lambda: |-
@@ -7987,7 +7976,6 @@ script:
               style::bg_opa(rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
             }
           }
-      - script.execute: iptv_logo_next
       - script.execute: iptv_render
       - script.execute: key_marks
       - script.execute: ext_render
@@ -8010,35 +7998,55 @@ script:
       - script.execute: iptv_list_close
   - id: iptv_render
     then:
-      - script.execute: iptv_logo_next
       - script.execute: pager_progress
       - lambda: |-
           using namespace media_menu;
           const auto &tv = iptv::state();
-          set_edge(id(iptv_edge), tv.live ? iptv::epg_permille() : -1, 0x7C8CFF);
+          // Programme from IPTVnator, otherwise from the EPG of the channel list (iptv::current_epg)
+          const bool own = tv.live && tv.epg.empty();
+          const iptv::Programme programme = own ? iptv::current_epg(tv.number).now : iptv::Programme{};
+          const std::string title = !tv.live ? "" : own ? programme.title : tv.epg;
+          set_edge(id(iptv_edge), !tv.live ? -1 : own ? iptv::programme_permille(programme) : iptv::epg_permille(),
+                   0x7C8CFF);
           set_edge(id(iptv_volume_edge), tv.supports_volume && tv.volume >= 0 && !tv.muted ? tv.volume * 10 : -1,
                    0x68D9FF);
           static uint32_t shown = UINT32_MAX;
-          static std::string shown_times;
+          static std::string shown_times, shown_title;
           static bool shown_bt = false;
           static uint32_t shown_extra = UINT32_MAX;
-          const std::string times = tv.live ? iptv::epg_times() : "";
+          const std::string times = !tv.live                         ? ""
+                                    : !own                           ? iptv::epg_times()
+                                    : programme.title.empty()        ? ""
+                                                                     : iptv::clock_of(programme.start) + "–" +
+                                                                         iptv::clock_of(programme.end);
           // Logo, channel list and Senderliste change the layout without a new status
-          const bool logo = tv.live && iptv::logo_shown(0);
+          const lv_image_dsc_t *const logo_image = tv.live ? iptv::logo_image(tv.number) : nullptr;
+          const bool logo = logo_image != nullptr;
+          static const lv_image_dsc_t *shown_logo = nullptr;
+          static uint32_t shown_logo_changes = 0;
+          if (logo && (logo_image != shown_logo || shown_logo_changes != iptv::logo_changes())) {
+            lv_image_set_src(id(iptv_logo_image), logo_image);
+            shown_logo = logo_image;
+            shown_logo_changes = iptv::logo_changes();
+          }
           const bool holdable = tv.reachable && iptv::channels().loaded && !iptv::channels().items.empty() &&
                                 !iptv::list().open;
           const uint32_t extra = (logo ? 1 : 0) | (holdable ? 2 : 0) | (iptv::channels().changes << 2);
-          if (shown == tv.changes && shown_times == times && shown_bt == id(bt_connected) && shown_extra == extra)
+          if (shown == tv.changes && shown_times == times && shown_title == title && shown_bt == id(bt_connected) &&
+              shown_extra == extra)
             return;
           shown = tv.changes;
           shown_times = times;
+          shown_title = title;
           shown_bt = id(bt_connected);
           shown_extra = extra;
           lv_obj_set_hidden(id(iptv_logo_image), !logo);
           lv_obj_set_hidden(id(iptv_number), logo);
           lv_obj_set_hidden(id(iptv_hold_hint), !holdable);
-          lv_obj_set_y(id(iptv_channel), logo ? 52 : 28);
-          lv_obj_set_height(id(iptv_channel), logo ? 26 : 50);
+          // With the logo it replaces the name; the programme gets two lines below it
+          lv_obj_set_hidden(id(iptv_channel), logo);
+          lv_obj_set_y(id(iptv_epg), logo ? 64 : 78);
+          lv_obj_set_height(id(iptv_epg), logo ? 34 : 20);
           std::string number = "IPTVnator";
           std::string channel = !tv.reachable ? "nicht erreichbar" : !tv.known ? "..." : "Kein Live-TV";
           if (tv.live) {
@@ -8048,11 +8056,18 @@ script:
           }
           lv_label_set_text(id(iptv_number), number.c_str());
           lv_label_set_text(id(iptv_channel), channel.c_str());
-          lv_label_set_text(id(iptv_epg), tv.live ? tv.epg.c_str() : "");
+          lv_label_set_text(id(iptv_epg), title.c_str());
           lv_label_set_text(id(iptv_epg_time), times.c_str());
           const lv_color_t active = lv_color_hex(tv.live ? 0x68D9FF : 0x4A5A64);
           style::text_color(id(iptv_up_icon), active, LV_PART_MAIN);
           style::text_color(id(iptv_down_icon), active, LV_PART_MAIN);
+          // Next to the arrow the channel it switches to; the open Senderliste pages with H2/H3 instead
+          const std::string previous = tv.live && !iptv::list().open ? iptv::neighbour_name(-1) : "";
+          const std::string next = tv.live && !iptv::list().open ? iptv::neighbour_name(1) : "";
+          lv_label_set_text(id(iptv_up_name), previous.c_str());
+          lv_label_set_text(id(iptv_down_name), next.c_str());
+          lv_obj_align(id(iptv_up_icon), LV_ALIGN_CENTER, 0, previous.empty() ? 0 : -14);
+          lv_obj_align(id(iptv_down_icon), LV_ALIGN_CENTER, 0, next.empty() ? 0 : -14);
           lv_label_set_text(id(iptv_mute_icon), tv.muted ? "\U000F0581" : "\U000F057E");
           style::text_color(id(iptv_mute_icon),
                             lv_color_hex(!tv.supports_volume && !id(bt_connected) ? 0x4A5A64
