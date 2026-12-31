@@ -174,7 +174,7 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
 
   const bool epg = tile.kind == KIND_EPG;
   show(w.header, tile.kind == KIND_INFO || value || timer || (epg && !tile.header.empty()));
-  lv_obj_set_y(w.header, timer ? 12 : epg ? 14 : 6);
+  lv_obj_set_y(w.header, timer ? 12 : 6);
   set_text(w.header, tile.header);
   set_color(w.header, value ? (filled ? tile.color : 0xABC4D2) : tile.color);
 
@@ -187,8 +187,10 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
     set_text(w.text, time ? tile.title : tile.text);
     lv_obj_set_y(w.note, epg ? 90 : !time ? 24 : timer ? 82 : 52);
     lv_obj_set_height(w.note, epg ? 30 : LV_SIZE_CONTENT);
-    lv_obj_set_y(w.text, epg ? 42 : time ? 70 : 42);
-    lv_obj_set_height(w.text, epg ? 46 : time ? 50 : 80);
+    // EPG: over the logo (a watermark) three lines, below the name two
+    const bool watermark = epg && tile.header.empty();
+    lv_obj_set_y(w.text, watermark ? 14 : epg ? 26 : time ? 70 : 42);
+    lv_obj_set_height(w.text, watermark ? 70 : epg ? 48 : time ? 50 : 80);
   }
   const bool body = (tile.kind == KIND_INFO && !compact) || filled;
   show(w.body, body);

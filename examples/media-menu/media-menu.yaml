@@ -735,11 +735,11 @@ image:
     format: PNG
     type: RGB565
     transparency: alpha_channel
-    resize: 112x34
+    resize: 116x80
     buffer_size: 8192
     on_download_finished:
       - lambda: |-
-          iptv::logo_done(1, true);
+          iptv::logo_done(1, true, id(iptv_logo_1)->get_lv_image_dsc());
           lv_image_set_src(id(ext_logo_1), id(iptv_logo_1)->get_lv_image_dsc());
       - script.execute: iptv_logo_next
       - script.execute: ext_render
@@ -752,11 +752,11 @@ image:
     format: PNG
     type: RGB565
     transparency: alpha_channel
-    resize: 112x34
+    resize: 116x80
     buffer_size: 8192
     on_download_finished:
       - lambda: |-
-          iptv::logo_done(2, true);
+          iptv::logo_done(2, true, id(iptv_logo_2)->get_lv_image_dsc());
           lv_image_set_src(id(ext_logo_2), id(iptv_logo_2)->get_lv_image_dsc());
       - script.execute: iptv_logo_next
       - script.execute: ext_render
@@ -769,11 +769,11 @@ image:
     format: PNG
     type: RGB565
     transparency: alpha_channel
-    resize: 112x34
+    resize: 116x80
     buffer_size: 8192
     on_download_finished:
       - lambda: |-
-          iptv::logo_done(3, true);
+          iptv::logo_done(3, true, id(iptv_logo_3)->get_lv_image_dsc());
           lv_image_set_src(id(ext_logo_3), id(iptv_logo_3)->get_lv_image_dsc());
       - script.execute: iptv_logo_next
       - script.execute: ext_render
@@ -786,11 +786,11 @@ image:
     format: PNG
     type: RGB565
     transparency: alpha_channel
-    resize: 112x34
+    resize: 116x80
     buffer_size: 8192
     on_download_finished:
       - lambda: |-
-          iptv::logo_done(4, true);
+          iptv::logo_done(4, true, id(iptv_logo_4)->get_lv_image_dsc());
           lv_image_set_src(id(ext_logo_4), id(iptv_logo_4)->get_lv_image_dsc());
       - script.execute: iptv_logo_next
       - script.execute: ext_render
@@ -803,11 +803,11 @@ image:
     format: PNG
     type: RGB565
     transparency: alpha_channel
-    resize: 112x34
+    resize: 116x80
     buffer_size: 8192
     on_download_finished:
       - lambda: |-
-          iptv::logo_done(5, true);
+          iptv::logo_done(5, true, id(iptv_logo_5)->get_lv_image_dsc());
           lv_image_set_src(id(ext_logo_5), id(iptv_logo_5)->get_lv_image_dsc());
       - script.execute: iptv_logo_next
       - script.execute: ext_render
@@ -1008,12 +1008,12 @@ lvgl:
                 hidden: true
                 align: center
                 src: sonos_logo
-            # IPTV: channel logo above the name
+            # IPTV: channel logo, dimmed behind the programme
             - image:
                 id: ext_logo_1
                 hidden: true
-                align: top_mid
-                y: 6
+                align: center
+                y: -6
                 src: iptv_logo_1
             - label:
                 id: ext_icon_1
@@ -1118,8 +1118,8 @@ lvgl:
             - image:
                 id: ext_logo_2
                 hidden: true
-                align: top_mid
-                y: 6
+                align: center
+                y: -6
                 src: iptv_logo_2
             - label:
                 id: ext_icon_2
@@ -1224,8 +1224,8 @@ lvgl:
             - image:
                 id: ext_logo_3
                 hidden: true
-                align: top_mid
-                y: 6
+                align: center
+                y: -6
                 src: iptv_logo_3
             - label:
                 id: ext_icon_3
@@ -1330,8 +1330,8 @@ lvgl:
             - image:
                 id: ext_logo_4
                 hidden: true
-                align: top_mid
-                y: 6
+                align: center
+                y: -6
                 src: iptv_logo_4
             - label:
                 id: ext_icon_4
@@ -1436,8 +1436,8 @@ lvgl:
             - image:
                 id: ext_logo_5
                 hidden: true
-                align: top_mid
-                y: 6
+                align: center
+                y: -6
                 src: iptv_logo_5
             - label:
                 id: ext_icon_5
@@ -7440,7 +7440,8 @@ script:
           if (lv_obj_has_flag(id(ext_cover), LV_OBJ_FLAG_HIDDEN) == cover)
             lv_obj_set_hidden(id(ext_cover), !cover);
           {
-            // IPTV logos: the playing channel green, the marked one of the Senderliste orange
+            // IPTV logos: a dimmed watermark behind the programme, the playing channel green, the marked one of the
+            // Senderliste orange
             lv_obj_t *const logos[5] = {id(ext_logo_1), id(ext_logo_2), id(ext_logo_3), id(ext_logo_4), id(ext_logo_5)};
             const bool iptv_screen = id(current_screen) == SCREEN_IPTV;
             const auto &list = iptv::list();
@@ -7456,6 +7457,7 @@ script:
               style::image_recolor(logos[slot], lv_color_hex(marked ? 0xFF8800 : playing ? 0x66E096 : 0xFFFFFF),
                                    LV_PART_MAIN);
               style::image_recolor_opa(logos[slot], LV_OPA_COVER, LV_PART_MAIN);
+              style::image_opa(logos[slot], LV_OPA_30, LV_PART_MAIN);
             }
           }
           {

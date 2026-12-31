@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <esp_heap_caps.h>
+#include <lvgl.h>
 
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/hal.h"
@@ -258,6 +259,7 @@ struct Logos {
   std::string requested[LOGO_SLOTS];
   std::string loaded[LOGO_SLOTS];
   std::string failed[LOGO_SLOTS];
+  bool opaque[LOGO_SLOTS]{};  // no transparent background (e.g. a white box); not usable as a watermark
   int busy = -1;
   uint32_t busy_since = 0;
 };
@@ -269,7 +271,22 @@ inline Logos &logos() {
 
 inline bool logo_shown(int slot) {
   const auto &l = logos();
-  return !l.wanted[slot].empty() && l.loaded[slot] == l.wanted[slot];
+  return !l.wanted[slot].empty() && l.loaded[slot] == l.wanted[slot] && !(slot > 0 && l.opaque[slot]);
+}
+
+// Opaque if all four corners are (RGB565A8: the alpha plane follows the colours)
+inline bool opaque_image(const lv_image_dsc_t *dsc) {
+  if (dsc == nullptr || dsc->data == nullptr || dsc->header.cf != LV_COLOR_FORMAT_RGB565A8)
+    return dsc != nullptr && dsc->header.cf == LV_COLOR_FORMAT_RGB565;
+  const uint32_t w = dsc->header.w, h = dsc->header.h;
+  if (w == 0 || h == 0)
+    return false;
+  const uint8_t *alpha = dsc->data + w * h * 2;
+  const uint32_t corners[4] = {0, w - 1, (h - 1) * w, h * w - 1};
+  for (uint32_t at : corners)
+    if (alpha[at] < 200)
+      return false;
+  return true;
 }
 
 // Next slot to download, -1 if none (or one is still downloading)
@@ -292,8 +309,9 @@ inline int next_logo() {
   return -1;
 }
 
-inline void logo_done(int slot, bool ok) {
+inline void logo_done(int slot, bool ok, const lv_image_dsc_t *dsc = nullptr) {
   auto &l = logos();
+  l.opaque[slot] = ok && opaque_image(dsc);
   if (ok)
     l.loaded[slot] = l.requested[slot];
   else
