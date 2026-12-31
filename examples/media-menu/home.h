@@ -653,6 +653,129 @@ inline int change_level(int delta) {
   return entry.level;
 }
 
+// --- Washing machine (Twättstuga Stenkulla) ---
+// Home Assistant detects the run from the power of its socket (automations "Waschmaschine Start" and
+// "Waschmaschine fertig") and keeps it in helpers: running, done (until confirmed), start time and the learned
+// duration. Zuhause shows it on H3 (its socket entry), the main menu as a badge on Zuhause.
+
+struct Washer {
+  int entry = -1;     // the socket entry of the machine
+  std::string done_entity;
+  int running = -1;   // -1 unknown, 0 no, 1 yes
+  int done = -1;
+  time_t start = 0;   // start of the run (epoch)
+  int minutes = 0;    // learned duration
+};
+
+inline Washer &washer() {
+  static Washer w;
+  return w;
+}
+
+// Entities of the helpers; the socket must have been added with home::add before
+inline void set_washer(const std::string &socket, const std::string &running, const std::string &done,
+                       const std::string &start, const std::string &duration) {
+  auto &s = state();
+  auto &w = washer();
+  for (int i = 0; i < int(s.entries.size()); i++)
+    if (s.entries[i].entity == socket)
+      w.entry = i;
+  w.done_entity = done;
+  auto *api = esphome::api::global_api_server;
+  if (api == nullptr || w.entry < 0)
+    return;
+  // A run or a finished laundry shows up on H3
+  auto show = []() {
+    auto &s = state();
+    if (s.entries[washer().entry].site == s.site && s.list == LIST_NONE)
+      s.socket = washer().entry;
+  };
+  auto flag = [api, show](const std::string &entity, int Washer::*field) {
+    api->subscribe_home_assistant_state(entity, {}, [field, show](esphome::StringRef value) {
+      const std::string text = value.str();
+      auto &w = washer();
+      if (is_unavailable(text) && w.*field >= 0)
+        return;
+      const int now = text == "on" ? 1 : text == "off" ? 0 : -1;
+      if (now == 1 && w.*field != 1)
+        show();
+      w.*field = now;
+      changed();
+    });
+  };
+  flag(running, &Washer::running);
+  flag(done, &Washer::done);
+  api->subscribe_home_assistant_state(start, std::string("timestamp"), [](esphome::StringRef value) {
+    const double timestamp = strtod(value.str().c_str(), nullptr);
+    if (timestamp > 0) {
+      washer().start = time_t(timestamp);
+      changed();
+    }
+  });
+  api->subscribe_home_assistant_state(duration, {}, [](esphome::StringRef value) {
+    const double minutes = strtod(value.str().c_str(), nullptr);
+    if (minutes > 0) {
+      washer().minutes = int(minutes + 0.5);
+      changed();
+    }
+  });
+}
+
+enum WasherState : uint8_t { WASHER_IDLE, WASHER_RUNNING, WASHER_DONE };
+constexpr uint32_t WASHER_RUNNING_RGB = 0x4FC3F7, WASHER_DONE_RGB = 0x4CD964;
+
+// Only for the Home Assistant of the current site
+inline WasherState washer_state() {
+  const auto &w = washer();
+  if (w.entry < 0 || state().entries[w.entry].site != state().site)
+    return WASHER_IDLE;
+  return w.running == 1 ? WASHER_RUNNING : w.done == 1 ? WASHER_DONE : WASHER_IDLE;
+}
+
+// Seconds left of the learned duration, 0 when overdue; -1 unknown (no time yet)
+inline int32_t washer_left() {
+  const auto &w = washer();
+  const time_t now = ::time(nullptr);
+  if (w.start == 0 || w.minutes == 0 || now < 1700000000)
+    return -1;
+  return int32_t(std::max<int64_t>(0, int64_t(w.start) + w.minutes * 60 - now));
+}
+
+// Progress of the run in permille
+inline int washer_permille() {
+  const int32_t left = washer_left();
+  if (washer_state() == WASHER_DONE)
+    return 1000;
+  if (left < 0)
+    return 0;
+  return std::clamp(1000 - int(int64_t(left) * 1000 / (washer().minutes * 60)), 0, 1000);
+}
+
+// "1:25" (hours:minutes, rounded up), "gleich" when overdue, "fertig"
+inline std::string washer_text() {
+  if (washer_state() == WASHER_DONE)
+    return "fertig";
+  const int32_t left = washer_left();
+  if (left < 0)
+    return "läuft";
+  if (left < 60)
+    return "gleich";
+  const int minutes = (left + 59) / 60;
+  char text[12];
+  snprintf(text, sizeof(text), "%d:%02d", minutes / 60, minutes % 60);
+  return text;
+}
+
+// The laundry was taken out
+inline void confirm_washer() {
+  auto &w = washer();
+  if (w.entry < 0)
+    return;
+  w.done = 0;
+  call(state().entries[w.entry].site, "input_boolean.turn_off", {{"entity_id", w.done_entity}});
+  changed();
+}
+
 // --- Work timer (Arbeit H1, extension "Fokus 25" / "Pause 5") ---
 
 struct Timer {

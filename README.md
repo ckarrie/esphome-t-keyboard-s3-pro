@@ -406,13 +406,13 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
 
 | Ebene | H1 | H2 | H3 | H4 | Drehregler drehen |
 |---|---|---|---|---|---|
-| 0 Hauptmenü | Medien | Zuhause | Spiele | Arbeit; lang drücken: Optionen; bei Müll-Erinnerung: bestätigen | – |
+| 0 Hauptmenü | Medien | Zuhause (Badge: Waschmaschine) | Spiele | Arbeit; lang drücken: Optionen; bei Müll-Erinnerung: bestätigen | – |
 | 1 Medien | VLC | BT-Control | Sonos | IPTV | – |
 | 2 VLC | Titel; öffnet die Playlist | vorheriger Titel | nächster Titel | Play/Pause; lang drücken: Stopp | Lautstärke |
 | 2 BT-Control | vorheriger Titel; lang drücken: Geräteauswahl | Play/Pause | nächster Titel | Stummschalten | Lautstärke |
 | 2 Sonos | Titel; öffnet die Quellen; lang drücken: Raumauswahl | vorheriger Titel | nächster Titel | Play/Pause | Lautstärke |
 | 2 IPTV | Senderlogo, Sender und Sendung; lang drücken: Senderliste | vorheriger Sender (mit Namen) | nächster Sender (mit Namen) | Stummschalten | Lautstärke |
-| 1 Zuhause | Szenen (Liste; H1 aktiviert) | Licht an/aus; lang drücken: Licht wählen | Schalter an/aus; lang drücken: Schalter wählen | Wetter; Druck: Details | Helligkeit des Lichts |
+| 1 Zuhause | Szenen (Liste; H1 aktiviert) | Licht an/aus; lang drücken: Licht wählen | Schalter an/aus; lang drücken: Schalter wählen; Waschmaschine fertig: quittieren | Wetter; Druck: Details | Helligkeit des Lichts |
 | 1 Arbeit | Timer starten/pausieren; lang drücken: zurücksetzen | Uhr und nächster Termin; jeder Druck: nächste 10 Termine einzeln | Mikrofon stumm/an (systemweit, F20) | Zeiterfassung an/aus; lang drücken: Copilot-Chats | Timer-Dauer |
 | 1 Optionen | Liste (der ausgewählte Eintrag läuft als Lauftext, wenn er zu lang ist); nächste Einstellung | Wert der Einstellung | weniger / aus | mehr / an; Aktion (zweimal drücken) | Einstellung wählen |
 | 1 Spiele | ABC | Zahlen | Farben | Mehr | – |
@@ -456,6 +456,70 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
 - **Müll-Erinnerung**: Ab 16 Uhr am Vortag bis 10 Uhr am Abholtag zeigt H4 im Hauptmenü die Tonnen aus dem Müll-Kalender des aktuellen Standorts in ihren Farben (Rest grau, Bio/Lebensmittelabfall braun, Papier blau, Gelber Sack/Wertstoffe gelb, Glas grün), die LED atmet. Winden nutzt die `waste_collection_schedule`-Kalender, Stenkulla `waste_stenkulla` (Västervik Miljö & Energi). Jeder Müllkalender wird nur beim Home Assistant seines Standorts abgefragt (`calendar::add(..., calendar::LISTED, STENKULLA, true)`) und erinnert nur dort. In Arbeit erscheinen beide Müllkalender an beiden Standorten (`calendar::add(..., true, true)`); Termine aus Stenkulla beginnen mit einer kleinen Schwedenfahne, Termine aus Winden haben keinen Zusatz. Die Fahne ist ein Bild-Zeichen (U+E000), das `media_menu::install_flag_glyph` beim Start in die Textschriften einhängt. Ein Druck auf H4 bestätigt (bis zum Neustart).
 - **Geburtstag**: Hat jemand laut `birthday_calendar` Geburtstag, regnet ab 7 Uhr einmal Konfetti über alle Displays und H1 zeigt eine Karte mit Torte und Namen. Ein Tastendruck beendet die Animation.
 - **Türklingel** (Winden): Klingelt es (`doorbell_sensor`), geht das Display an, alle LEDs blinken orange und H2/H3 zeigen das Bild von `doorbell_camera` (alle 3 Sekunden neu, über `ha_winden_url` mit dem Kamera-Token aus Home Assistant). Nach 30 Sekunden oder einem Tastendruck ist die Ansicht wieder weg.
+- **Waschmaschine** (Twättstuga Stenkulla): Home Assistant erkennt den Waschgang an der Leistung der Messsteckdose (`sensor.nous_a1t_stenkulla_002_power`). Eingeschaltet zieht die Maschine etwa 12 W, am Programmende schaltet sie sich selbst ab (0 W). Läuft sie, zeigt H3 in Zuhause sie automatisch: blaues Waschmaschinen-Symbol, darunter die Restzeit (Stunden:Minuten, „gleich“, wenn die gelernte Dauer überschritten ist) und den Fortschritt als Rand. Im Hauptmenü steht auf Zuhause oben links ein blaues Badge mit der Restzeit. Ist die Wäsche fertig, werden Badge und H3 grün, die LED von Zuhause (Hauptmenü) bzw. H3 atmet grün. Ein Druck auf H3 quittiert (Wäsche ausgeräumt). Die Restzeit rechnet die Tastatur selbst aus Startzeit und gelernter Dauer (`home::set_washer` im `on_boot`-Block). Home Assistant braucht dafür diese Helfer und zwei Automationen:
+
+  | Helfer | Zweck |
+  |---|---|
+  | `timer.waschmaschine` | Restzeit in Home Assistant (Wiederherstellen nach Neustart an) |
+  | `input_number.waschmaschine_dauer` | gelernte Dauer in Minuten (20–300) |
+  | `input_datetime.waschmaschine_start` | Start (Datum und Uhrzeit) |
+  | `input_boolean.waschmaschine_lauft` | läuft |
+  | `input_boolean.waschmaschine_fertig` | fertig, bis quittiert |
+
+  ```yaml
+  - id: waschmaschine_start
+    alias: Waschmaschine Start
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.nous_a1t_stenkulla_002_power
+        above: 3
+        for: { seconds: 30 }
+    conditions:
+      - condition: state
+        entity_id: input_boolean.waschmaschine_lauft
+        state: "off"
+    actions:
+      - action: input_datetime.set_datetime
+        target: { entity_id: input_datetime.waschmaschine_start }
+        data: { timestamp: "{{ now().timestamp() - 30 }}" }
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.waschmaschine_lauft }
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.waschmaschine_fertig }
+      - action: timer.start
+        target: { entity_id: timer.waschmaschine }
+        data:
+          duration: "{{ (states('input_number.waschmaschine_dauer') | float(151) * 60 - 30) | int | timestamp_custom('%H:%M:%S', false) }}"
+  - id: waschmaschine_ende
+    alias: Waschmaschine fertig
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.nous_a1t_stenkulla_002_power
+        below: 2
+        for: { minutes: 1 }
+    conditions:
+      - condition: state
+        entity_id: input_boolean.waschmaschine_lauft
+        state: "on"
+    actions:
+      - variables:
+          minutes: "{{ ((now().timestamp() - state_attr('input_datetime.waschmaschine_start', 'timestamp') | float(0)) / 60 - 1) | round(0) | int }}"
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.waschmaschine_lauft }
+      - action: timer.cancel
+        target: { entity_id: timer.waschmaschine }
+      - if: "{{ minutes >= 10 }}"
+        then:
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.waschmaschine_fertig }
+      # Gleitender Mittelwert der Dauer
+      - if: "{{ 20 <= minutes <= 300 }}"
+        then:
+          - action: input_number.set_value
+            target: { entity_id: input_number.waschmaschine_dauer }
+            data:
+              value: "{{ (states('input_number.waschmaschine_dauer') | float(minutes) * 0.6 + minutes * 0.4) | round(0) }}"
+  ```
 - **Auto**: Mit Erweiterungsmodul zeigt Zuhause E5 Akkustand (auch als Rand) und Ladezustand des Autos (`car_*`), ein Druck öffnet die Detailansicht: Akku und Reichweite, Laden an/aus mit Bestätigung (H2 zweimal), Ladestrom per Drehregler (wird nach 1,5 Sekunden ohne Drehen gesetzt), PV-Leistung und Netzbezug über Tibber in Winden (`pv_power`, `grid_power`). Die Daten des Autos kommen vom Home Assistant in Winden, in Stenkulla über den WireGuard-Tunnel. In Stenkulla lädt das Auto am Ladeziegel: Ladeleistung und H4 kommen dann von dessen Messsteckdose (`car_plug_stenkulla`), über 100 W gilt als „lädt“.
 
 Einrichtung: `examples/media-menu/secrets.yaml` mit denselben Werten wie für das [VLC-Beispiel](#beispiel-vlc-per-http-steuern) anlegen, ergänzt um `api_encryption_key` (32 Byte Base64, z. B. `openssl rand -base64 32`), `wireguard_private_key` (siehe unten) `wifi_winden_ssid` und `wifi_winden_password` für das zweite WLAN (die Tastatur verbindet sich mit dem erreichbaren) sowie `iptvnator_base_url` und `iptv_xtream_url` für IPTV und `copilot_status_url` für die Copilot-Chats (siehe oben). Dann flashen:

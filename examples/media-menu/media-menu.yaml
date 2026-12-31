@@ -195,6 +195,10 @@ esphome:
               "sensor.nous_a1t_stenkulla_001_power");
           add(STENKULLA, SWITCH, "switch.nous_a1t_stenkulla_002_switch", "Waschmaschine", false,
               "sensor.nous_a1t_stenkulla_002_power");
+          // Run and end come from the helpers of the automations "Waschmaschine Start/fertig" (home::set_washer)
+          set_washer("switch.nous_a1t_stenkulla_002_switch", "input_boolean.waschmaschine_lauft",
+                     "input_boolean.waschmaschine_fertig", "input_datetime.waschmaschine_start",
+                     "input_number.waschmaschine_dauer");
           add(STENKULLA, SWITCH, "input_boolean.abwesenheit", "Abwesenheit", true);
           add(STENKULLA, SWITCH, "switch.ikea_smart_home_steckdose_1", "Steckdose Vorgarten", false,
               "sensor.stenkulla_steckdose_01_device_power");
@@ -857,17 +861,18 @@ font:
     bpp: 4
     # creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off, microphone-off, briefcase-clock,
     # weather (home::weather_art): cloud, sunny, night, fog, windy, alert-circle-outline, help-circle-outline,
-    # trash-can (waste reminder), car-electric, ev-station, solar-power, battery-charging, bell-ring, check-bold
+    # trash-can (waste reminder), car-electric, ev-station, solar-power, battery-charging, bell-ring, check-bold,
+    # washing-machine
     glyphs: ["\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6", "\U000F036D", "\U000F10D0",
              "\U000F015F", "\U000F0599", "\U000F0594", "\U000F0591", "\U000F059D", "\U000F05D6", "\U000F0625",
              "\U000F0A79", "\U000F0B6C", "\U000F05F1", "\U000F0A72", "\U000F0084", "\U000F009E",
-             "\U000F0E1E"]
-  # Small parts of the weather icons: water (drop), snowflake, flash, star
+             "\U000F0E1E", "\U000F072A"]
+  # Small parts of the weather icons: water (drop), snowflake, flash, star; washing-machine (badge)
   - file: *mdi_font
     id: mdi_24
     size: 24
     bpp: 4
-    glyphs: ["\U000F058C", "\U000F0717", "\U000F0241", "\U000F04CE"]
+    glyphs: ["\U000F058C", "\U000F0717", "\U000F0241", "\U000F04CE", "\U000F072A"]
   - file: *mdi_font
     id: mdi_96
     size: 96
@@ -1640,6 +1645,30 @@ lvgl:
                   bg_opa: COVER
                   scrollable: false
                   clickable: false
+              # Washing machine (home::washer_state): blue with the time left while running, green when done
+              - obj:
+                  id: main_washer_badge
+                  hidden: true
+                  x: 4
+                  y: 5
+                  width: size_content
+                  height: 24
+                  radius: 12
+                  pad_all: 0
+                  pad_left: 6
+                  pad_right: 6
+                  border_width: 0
+                  bg_color: 0x4FC3F7
+                  bg_opa: COVER
+                  scrollable: false
+                  clickable: false
+                  widgets:
+                    - label:
+                        id: main_washer_badge_text
+                        align: center
+                        text_font: text_14
+                        text_color: 0x000000
+                        text: ""
         - obj:
             x: 0
             y: 256
@@ -4854,6 +4883,10 @@ script:
                     } else if (key == 1) {
                       if (!of_kind(SCENE).empty())
                         open_list(LIST_SCENES);
+                    } else if (key == 3 && s.socket >= 0 && s.socket == washer().entry && washer_state() == WASHER_DONE) {
+                      // Laundry taken out
+                      id(navigation_feedback).execute(key);
+                      confirm_washer();
                     } else if (key == 2 || key == 3) {
                       const int entry = key == 2 ? s.light : s.socket;
                       if (entry >= 0) {
@@ -5623,6 +5656,16 @@ script:
       - lambda: |-
           using namespace home;
           const auto &s = state();
+          {
+            // The washing machine's time left changes without a Home Assistant update
+            static std::string washer_shown;
+            const std::string washer = std::to_string(washer_state()) + washer_text() +
+                                       std::to_string(washer_permille() / 10);
+            if (washer != washer_shown) {
+              washer_shown = washer;
+              changed();
+            }
+          }
           static uint32_t rendered = UINT32_MAX;
           if (s.changes == rendered)
             return;
@@ -5669,6 +5712,18 @@ script:
             }
             const Entry &entry = s.entries[key.entry];
             set_text(key.name, entry.name);
+            const WasherState washing = key.entry == washer().entry ? washer_state() : WASHER_IDLE;
+            if (washing != WASHER_IDLE) {
+              // Washing machine: time left (or "fertig") and the progress along the edge
+              const uint32_t color = washing == WASHER_DONE ? WASHER_DONE_RGB : WASHER_RUNNING_RGB;
+              const bool armed = is_armed(key.entry);
+              set_text(key.icon, "\U000F072A");
+              set_color(key.icon, color);
+              set_text(key.text, armed ? "aus?" : washer_text());
+              set_color(key.text, armed ? 0xFFB347 : 0xFFFFFF);
+              media_menu::set_edge(key.arc, washer_permille(), color);
+              continue;
+            }
             set_text(key.icon, entry.on == 1 ? key.on_icon : key.off_icon);
             set_color(key.icon, entry.on == 1 ? HOME : entry.on == 0 ? 0xFFFFFF : GREY);
             std::string text = entry.on == 1 ? "an" : entry.on == 0 ? "aus" : "?";
@@ -5752,6 +5807,18 @@ script:
             }
             style::bg_color(id(home_weather_tile), lv_color_hex(top), LV_PART_MAIN);
             style::bg_grad_color(id(home_weather_tile), lv_color_hex(bottom), LV_PART_MAIN);
+          }
+          {
+            // Badge on Zuhause in the main menu
+            const WasherState washing = washer_state();
+            lv_obj_t *badge = id(main_washer_badge), *label = id(main_washer_badge_text);
+            lv_obj_set_hidden(badge, washing == WASHER_IDLE);
+            if (washing != WASHER_IDLE) {
+              style::bg_color(badge, lv_color_hex(washing == WASHER_DONE ? WASHER_DONE_RGB : WASHER_RUNNING_RGB),
+                              LV_PART_MAIN);
+              lv_obj_set_style_text_font(label, washing == WASHER_DONE ? id(mdi_24) : id(text_14), LV_PART_MAIN);
+              set_text(label, washing == WASHER_DONE ? "\U000F072A" : washer_text());
+            }
           }
           lv_obj_set_hidden(id(home_list), s.list == LIST_NONE);
           if (s.list != LIST_NONE) {
@@ -7000,6 +7067,8 @@ script:
               leds[0] = {!home::of_kind(home::SCENE).empty(), HUE_HOME, 100, 12};
               entity(home.light, 2);
               entity(home.socket, 3);
+              if (home.socket >= 0 && home.socket == home::washer().entry && home::washer_state() == home::WASHER_DONE)
+                leds[2] = {true, 120, 100, 40, false, LED_EFFECT_FADE, 2400};
               leds[3] = {true, HUE_HOME, uint8_t(home.weather_view != home::WEATHER_NOW ? 100 : 0),
                          uint8_t(flash(4) ? 45 : home.weather_view != home::WEATHER_NOW ? 30 : 12)};
               if (home.list != home::LIST_NONE)
@@ -7140,6 +7209,8 @@ script:
             else if (copilot::unseen_done() > 0)
               leds[3] = {true, 120, 100, 30, false, LED_EFFECT_FADE, 2400};
           }
+          if (id(current_screen) == SCREEN_MAIN && !testing && home::washer_state() == home::WASHER_DONE)
+            leds[1] = {true, 120, 100, 40, false, LED_EFFECT_FADE, 2400};  // Zuhause: laundry done
           if (id(knob_led_active) && !testing)
             leds[4] = {true, 42, 30, 40};
           if (id(current_screen) == SCREEN_MAIN && !testing) {
