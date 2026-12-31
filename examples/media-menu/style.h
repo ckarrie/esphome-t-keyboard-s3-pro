@@ -21,11 +21,13 @@ STYLE_SETTER(bg_grad_color, lv_color_t, lv_color_eq(current, value))
 STYLE_SETTER(arc_color, lv_color_t, lv_color_eq(current, value))
 STYLE_SETTER(line_color, lv_color_t, lv_color_eq(current, value))
 STYLE_SETTER(border_color, lv_color_t, lv_color_eq(current, value))
+STYLE_SETTER(image_recolor, lv_color_t, lv_color_eq(current, value))
 STYLE_SETTER(text_opa, lv_opa_t, current == value)
 STYLE_SETTER(bg_opa, lv_opa_t, current == value)
 STYLE_SETTER(arc_opa, lv_opa_t, current == value)
 STYLE_SETTER(border_opa, lv_opa_t, current == value)
 STYLE_SETTER(opa, lv_opa_t, current == value)
+STYLE_SETTER(image_recolor_opa, lv_opa_t, current == value)
 
 #undef STYLE_SETTER
 
