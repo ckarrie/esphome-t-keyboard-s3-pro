@@ -289,8 +289,8 @@ inline void set_hold_hint(lv_obj_t *container) {
 
 // Pager (VLC, IPTV with the extension): holding H2/H3 shows the previous/next five entries on E1–E5. Its frame
 // runs up the left side of H2, over the tops of H2 and H3 and down the right side of H3, in a transparent
-// container of 128×256 over both keys (top layer): a grey track (children 0–5) and the fill while a key is held
-// (children 6–11), H3 from H2's left side on, H2 back from H3's right side.
+// container of 128×256 over both keys (top layer): a grey track (children 0–5) and the position in the
+// playlist as a white fill from H2's left side on (children 6–11).
 constexpr float PAGER_SIDE = EDGE_BOTTOM - EDGE_RADIUS, PAGER_CORNER = 1.5708f * (EDGE_RADIUS - EDGE_WIDTH / 2.0f),
                 PAGER_TOP = EDGE_SIZE - EDGE_RADIUS;
 constexpr float PAGER_LENGTHS[6] = {PAGER_SIDE, PAGER_CORNER, PAGER_TOP, PAGER_TOP, PAGER_CORNER, PAGER_SIDE};
@@ -377,6 +377,7 @@ inline void set_pager_fill(lv_obj_t *container, float from, float to) {
 
 struct Pager {
   bool ready = false;  // the current view offers it (key_marks)
+  float shown = -1;    // fill of the frame (set_pager_progress)
   bool hold = false;   // the current H2/H3 press pages when held
   int screen = -1;     // SCREEN_VLC or SCREEN_IPTV while E1–E5 show a page, -1 otherwise
   int first = 0;       // index of the entry on E1
@@ -387,6 +388,21 @@ struct Pager {
 inline Pager &pager() {
   static Pager p;
   return p;
+}
+
+// Position in the playlist: up to the end of the page on E1–E5, otherwise up to the playing entry (index, -1
+// unknown: only the track)
+inline void set_pager_progress(lv_obj_t *frame, int screen, int count, int current) {
+  auto &p = pager();
+  float progress = 0;
+  if (count > 0 && p.screen == screen)
+    progress = float(std::min(count, p.first + 5)) / count;
+  else if (count > 0 && current >= 0)
+    progress = float(std::min(count, current + 1)) / count;
+  if (lv_obj_get_child_count(frame) != 0 && progress == p.shown)
+    return;
+  p.shown = progress;
+  set_pager_fill(frame, 0, progress);
 }
 
 // dir -1 previous, 1 next five; the first page starts next to the current entry (index, -1 unknown)

@@ -39,7 +39,7 @@
 #   Medien:         E1 VLC, E2 BT-Control, E3 Sonos with what is playing; a press opens the view
 #   VLC:            E1 -10 s, E2 +10 s, E3 fullscreen, E4 next subtitle track (or off), E5 random order
 #   VLC, IPTV:      holding H3/H2 shows the next/previous five playlist entries or channels on E1–E5 (a press
-#                   plays it; the knob or 30 s return), with a frame over H2/H3 filling while held
+#                   plays it; the knob or 30 s return); a frame over H2/H3 shows the position in the playlist
 #   Sonos:          E1 shuffle, E2 repeat (off, all, one track), E3 mute, E4 -15 s, E5 +15 s
 #   BT-Control:     E1 rewind, E2 fast forward, E3 stop, E4 volume down, E5 volume up
 #   Zuhause:        E1–E5 the favourites (home::add(..., true)): scenes, lights and switches
@@ -132,7 +132,7 @@ esphome:
             media_menu::set_dash(mark, media_menu::MARK_GREY);
           for (lv_obj_t *hint : {id(main_hold_hint), id(vlc_hold_hint), id(bt_hold_hint), id(sonos_hold_hint),
                                  id(home_light_hint), id(home_switch_hint), id(work_timer_hint),
-                                 id(iptv_hold_hint), id(work_copilot_hint)})
+                                 id(iptv_hold_hint), id(work_copilot_hint), id(pager_hint_2), id(pager_hint_3)})
             media_menu::set_hold_hint(hint);
           // Long appointment titles scroll (vertically once they need more lines than fit)
           media_menu::set_row_scrolling(id(work_event_title), true);
@@ -1426,8 +1426,8 @@ lvgl:
           width: 128
           height: 36
           styles: tile
-      # VLC/IPTV with the extension: frame over H2 and H3 (holding them pages E1–E5), fills white while held
-      # (media_menu::set_pager_fill, key_marks, key_hold)
+      # VLC/IPTV with the extension: frame over H2 and H3 with the position in the playlist (pager_progress);
+      # grey lines at the bottom: holding H2/H3 pages E1–E5 (key_marks, key_hold)
       - obj:
           id: pager_frame
           hidden: true
@@ -1435,6 +1435,24 @@ lvgl:
           y: 128
           width: 128
           height: 256
+          styles: tile
+          clickable: false
+      - obj:
+          id: pager_hint_2
+          hidden: true
+          x: 0
+          y: 220
+          width: 128
+          height: 36
+          styles: tile
+          clickable: false
+      - obj:
+          id: pager_hint_3
+          hidden: true
+          x: 0
+          y: 348
+          width: 128
+          height: 36
           styles: tile
           clickable: false
       # Doorbell: bell on H1, camera picture over H2/H3 (two images, each showing its half), close on H4
@@ -5313,27 +5331,6 @@ script:
       - lambda: |-
           using namespace media_menu;
           lv_obj_t *bar = id(hold_bar);
-          if (pager().hold && (key == 2 || key == 3)) {
-            // Pager: the frame over H2/H3 fills towards the side of the key (H3 rightwards, H2 leftwards)
-            lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_t *frame = id(pager_frame);
-            lv_anim_delete(frame, nullptr);
-            lv_anim_t anim;
-            lv_anim_init(&anim);
-            lv_anim_set_var(&anim, frame);
-            lv_anim_set_values(&anim, 0, 1000);
-            lv_anim_set_duration(&anim, 550);
-            if (key == 3)
-              lv_anim_set_exec_cb(&anim, [](void *obj, int32_t value) {
-                set_pager_fill(static_cast<lv_obj_t *>(obj), 0, value / 1000.0f);
-              });
-            else
-              lv_anim_set_exec_cb(&anim, [](void *obj, int32_t value) {
-                set_pager_fill(static_cast<lv_obj_t *>(obj), 1 - value / 1000.0f, 1);
-              });
-            lv_anim_start(&anim);
-            return;
-          }
           // Host H1–H4 are keys 1–4, the extension displays E1–E5 (keys 6–10) follow below them
           lv_obj_set_y(bar, (key <= 4 ? key - 1 : key - 2) * 128 + BOTTOM_Y);
           // The dash turns white at once and grows along the dotted hint into both corners
@@ -5351,10 +5348,7 @@ script:
           });
           lv_anim_start(&anim);
       - delay: 600ms
-      - lambda: |-
-          lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);
-          lv_anim_delete(id(pager_frame), nullptr);
-          media_menu::set_pager_fill(id(pager_frame), 0, 0);
+      - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
       - script.execute: display_activity
       - lambda: |-
           using namespace media_menu;
@@ -5481,11 +5475,11 @@ script:
                         ((screen == SCREEN_VLC && !id(playback_state).empty()) ||
                          (screen == SCREEN_IPTV && iptv::state().live && iptv::channels().loaded &&
                           !iptv::channels().items.empty()));
-          lv_obj_t *frame = id(pager_frame);
-          if (pager.ready && lv_obj_get_child_count(frame) == 0)
-            set_pager_fill(frame, 0, 0);
-          if (lv_obj_has_flag(frame, LV_OBJ_FLAG_HIDDEN) == pager.ready)
-            lv_obj_set_hidden(frame, !pager.ready);
+          for (lv_obj_t *obj : {id(pager_frame), id(pager_hint_2), id(pager_hint_3)})
+            if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) == pager.ready)
+              lv_obj_set_hidden(obj, !pager.ready);
+          if (pager.ready)
+            id(pager_progress).execute();
           lv_obj_t *marks[] = {id(short_mark_1), id(short_mark_2), id(short_mark_3), id(short_mark_4)};
           for (int i = 0; i < 4; i++) {
             const bool hidden = list || !pressable[i];
@@ -7684,6 +7678,7 @@ script:
                   id(pager_changed).execute();
   - id: pager_changed
     then:
+      - script.execute: pager_progress
       - if:
           condition:
             lambda: 'return id(current_screen) == media_menu::SCREEN_IPTV;'
@@ -7693,6 +7688,24 @@ script:
           else:
             - script.execute: ext_render
             - script.execute: refresh_leds
+  # Frame over H2/H3: the position in the playlist (media_menu::set_pager_progress)
+  - id: pager_progress
+    then:
+      - lambda: |-
+          using namespace media_menu;
+          if (!pager().ready)
+            return;
+          const int screen = id(current_screen);
+          if (screen == SCREEN_IPTV) {
+            set_pager_progress(id(pager_frame), screen, iptv::channels().items.size(), iptv::current_index());
+          } else if (screen == SCREEN_VLC) {
+            const auto &list = vlc_playlist::playlist();
+            int current = -1;
+            for (size_t i = 0; i < list.size(); i++)
+              if (pager().vlc_item >= 0 && list.id(size_t(i)) == uint32_t(pager().vlc_item))
+                current = int(i);
+            set_pager_progress(id(pager_frame), screen, list.size(), current);
+          }
   - id: pager_close
     then:
       - script.stop: pager_timeout
@@ -7998,6 +8011,7 @@ script:
   - id: iptv_render
     then:
       - script.execute: iptv_logo_next
+      - script.execute: pager_progress
       - lambda: |-
           using namespace media_menu;
           const auto &tv = iptv::state();
@@ -8109,6 +8123,7 @@ script:
                     const int item = root["currentplid"] | -1;
                     if (media_menu::pager().vlc_item != item) {
                       media_menu::pager().vlc_item = item;
+                      id(pager_progress).execute();
                       if (media_menu::pager().screen == media_menu::SCREEN_VLC) {
                         id(ext_render).execute();
                         id(refresh_leds).execute();
@@ -8369,10 +8384,7 @@ binary_sensor:
             script.is_running: key_hold
           then:
             - script.stop: key_hold
-            - lambda: |-
-                lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);
-                lv_anim_delete(id(pager_frame), nullptr);
-                media_menu::set_pager_fill(id(pager_frame), 0, 0);
+            - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
             - script.execute: {id: key_press, key: 2}
   - platform: tkeyboard_s3_pro
     id: key_h3
@@ -8398,10 +8410,7 @@ binary_sensor:
             script.is_running: key_hold
           then:
             - script.stop: key_hold
-            - lambda: |-
-                lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);
-                lv_anim_delete(id(pager_frame), nullptr);
-                media_menu::set_pager_fill(id(pager_frame), 0, 0);
+            - lambda: 'lv_obj_add_flag(id(hold_bar), LV_OBJ_FLAG_HIDDEN);'
             - script.execute: {id: key_press, key: 3}
   - platform: tkeyboard_s3_pro
     id: key_h4
