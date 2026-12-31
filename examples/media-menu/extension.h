@@ -18,6 +18,7 @@ enum Kind : uint8_t {
   KIND_INFO,   // small coloured header with a wrapped text (now playing)
   KIND_VALUE,  // drawn value of a game; colours fill the display
   KIND_TIME,   // large time (clock, timer) with a small note and optionally a title below
+  KIND_EPG,    // TV channel: logo (or name as header) at the top, current programme, small "ab 16:00 next"
 };
 
 struct Tile {
@@ -74,6 +75,17 @@ inline Tile time(const std::string &header, uint32_t color, const std::string &v
   tile.time_color = value_color;
   tile.note = note;
   tile.title = title;
+  return tile;
+}
+
+// TV channel with its programme; header (the name) only without a logo, the progress runs along the edge
+inline Tile epg(const std::string &header, uint32_t color, const std::string &now, const std::string &next) {
+  Tile tile;
+  tile.kind = KIND_EPG;
+  tile.header = header;
+  tile.color = color;
+  tile.text = now;
+  tile.note = next;
   return tile;
 }
 
@@ -160,21 +172,23 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
     lv_obj_set_y(w.time, timer ? 34 : 8);
   }
 
-  show(w.header, tile.kind == KIND_INFO || value || timer);
-  lv_obj_set_y(w.header, timer ? 12 : 6);
+  const bool epg = tile.kind == KIND_EPG;
+  show(w.header, tile.kind == KIND_INFO || value || timer || (epg && !tile.header.empty()));
+  lv_obj_set_y(w.header, timer ? 12 : epg ? 14 : 6);
   set_text(w.header, tile.header);
   set_color(w.header, value ? (filled ? tile.color : 0xABC4D2) : tile.color);
 
   // Info text below the header; the colour name of a filled value tile in the middle
   const bool compact = tile.kind == KIND_INFO && !tile.note.empty();
-  show(w.note, compact || (time && !tile.note.empty()));
-  show(w.text, compact || (time && !tile.title.empty()));
-  if (compact || time) {
+  show(w.note, compact || ((time || epg) && !tile.note.empty()));
+  show(w.text, compact || (time && !tile.title.empty()) || epg);
+  if (compact || time || epg) {
     set_text(w.note, tile.note);
     set_text(w.text, time ? tile.title : tile.text);
-    lv_obj_set_y(w.note, !time ? 24 : timer ? 82 : 52);
-    lv_obj_set_y(w.text, time ? 70 : 42);
-    lv_obj_set_height(w.text, time ? 50 : 80);
+    lv_obj_set_y(w.note, epg ? 90 : !time ? 24 : timer ? 82 : 52);
+    lv_obj_set_height(w.note, epg ? 30 : LV_SIZE_CONTENT);
+    lv_obj_set_y(w.text, epg ? 42 : time ? 70 : 42);
+    lv_obj_set_height(w.text, epg ? 46 : time ? 50 : 80);
   }
   const bool body = (tile.kind == KIND_INFO && !compact) || filled;
   show(w.body, body);
