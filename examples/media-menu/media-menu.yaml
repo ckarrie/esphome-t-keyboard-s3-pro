@@ -4918,10 +4918,8 @@ script:
             if (indoor) {
               set_text(id(home_weather_header), "Innen");
               set_text(id(home_weather_big), std::isnan(weather.indoor) ? "–" : decimal(weather.indoor, "%.1f°"));
-              std::string outside = "Außen " + (std::isnan(weather.temperature) ? std::string("–")
-                                                                                 : decimal(weather.temperature, "%.1f°"));
-              if (!std::isnan(weather.humidity))
-                outside += " · " + decimal(weather.humidity, "%.0f %%");
+              const std::string outside = "Außen " + (std::isnan(weather.temperature) ? std::string("–")
+                                                                                       : decimal(weather.temperature, "%.1f°"));
               set_text(id(home_weather_details),
                        std::isnan(weather.wind) ? outside : outside + "\n" + decimal(weather.wind, "Wind %.0f km/h"));
             } else {
