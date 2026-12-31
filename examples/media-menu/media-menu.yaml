@@ -867,16 +867,6 @@ lvgl:
           width: 128
           height: 36
           styles: tile
-      # White dash of the pressed key, growing into the corners while a long press is held (key_hold, press_flash);
-      # after the dashes so it covers them
-      - obj:
-          id: hold_bar
-          hidden: true
-          x: 0
-          y: 92
-          width: 128
-          height: 36
-          styles: tile
       # E1
       - obj:
           id: ext_tile_1
@@ -1343,6 +1333,16 @@ lvgl:
                 styles: tile
                 clickable: false
                 hidden: true
+      # White dash of the pressed key, growing into the corners while a long press is held (key_hold, press_flash);
+      # after the dashes and the extension tiles so it covers them
+      - obj:
+          id: hold_bar
+          hidden: true
+          x: 0
+          y: 92
+          width: 128
+          height: 36
+          styles: tile
       # Doorbell: bell on H1, camera picture over H2/H3 (two images, each showing its half), close on H4
       - obj:
           id: doorbell_layer
@@ -4020,8 +4020,10 @@ script:
                         calendar::next_group_view(slot);
                         id(work_calendar_close).execute();
                       } else if (id(bt_connected)) {
-                        // Meta+L locks the screen in KDE Plasma (CachyOS) and Windows
+                        // Meta+L locks the screen in Windows (and KDE Plasma); the consumer key "AL Terminal
+                        // Lock/Screensaver" is KEY_SCREENLOCK in Linux, which KDE Plasma binds to locking as well
                         id(bt_shortcut).execute(MOD_GUI, HID_L);
+                        id(bt_send).execute(0x19E);
                       }
                       id(work_render).execute();
                       break;
@@ -4620,7 +4622,7 @@ script:
   # Long presses (keys with a grey line): main menu H4 options, VLC H4 stop, BT-Control H1 host selection,
   # Sonos H1 room selection, Zuhause H2/H3 choose the light/switch, Arbeit H1 reset the timer.
   # A short press keeps its normal function.
-  # A short press turns the dash of H1–H4 white for a moment (not while it shows step dots or is hidden)
+  # A short press turns the dash of H1–H4/E1–E5 white for a moment (not while it shows step dots or is hidden)
   - id: press_flash
     mode: restart
     parameters:
@@ -4631,10 +4633,14 @@ script:
           lv_obj_t *marks[] = {id(short_mark_1), id(short_mark_2), id(short_mark_3), id(short_mark_4)};
           lv_obj_t *bar = id(hold_bar);
           lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
-          if (key < 1 || key > 4 || lv_obj_has_flag(marks[key - 1], LV_OBJ_FLAG_HIDDEN) ||
-              lv_obj_get_style_opa(marks[key - 1], LV_PART_MAIN) == LV_OPA_TRANSP)
+          if (key >= 6) {
+            if (!ext_dash_shown(key - 6))
+              return;
+          } else if (key < 1 || key > 4 || lv_obj_has_flag(marks[key - 1], LV_OBJ_FLAG_HIDDEN) ||
+                     lv_obj_get_style_opa(marks[key - 1], LV_PART_MAIN) == LV_OPA_TRANSP) {
             return;
-          lv_obj_set_y(bar, (key - 1) * 128 + BOTTOM_Y);
+          }
+          lv_obj_set_y(bar, (key <= 4 ? key - 1 : key - 2) * 128 + BOTTOM_Y);
           set_dash(bar, 0xFFFFFF);
           lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
       - delay: 180ms
@@ -5145,8 +5151,18 @@ script:
           condition:
             lambda: 'return id(bt_connected);'
           then:
+            # Like a real keyboard: modifiers first, then the key, released in reverse order. KWin ignores e.g.
+            # Meta+L when the modifier arrives in the same report as the key.
+            - lambda: |-
+                id(hid_keyboard)->set_value(std::vector<uint8_t>{uint8_t(modifiers), 0, 0, 0, 0, 0, 0, 0});
+                bt_devices::notify_all(id(hid_keyboard));
+            - delay: 30ms
             - lambda: |-
                 id(hid_keyboard)->set_value(std::vector<uint8_t>{uint8_t(modifiers), 0, uint8_t(code), 0, 0, 0, 0, 0});
+                bt_devices::notify_all(id(hid_keyboard));
+            - delay: 50ms
+            - lambda: |-
+                id(hid_keyboard)->set_value(std::vector<uint8_t>{uint8_t(modifiers), 0, 0, 0, 0, 0, 0, 0});
                 bt_devices::notify_all(id(hid_keyboard));
             - delay: 30ms
             - lambda: |-
@@ -6574,6 +6590,7 @@ script:
             set_edge(id(ext_edge_5), car ? int(extras::car().battery * 10) : -1,
                      extras::car_charging() ? 0x66E096 : extras::CAR_COLOR);
           }
+          bool steps[5] = {};
           // Arbeit: E1–E4 show one dot per appointment of their calendar, the current one in its colour
           {
             const auto groups = calendar::groups();
@@ -6592,7 +6609,47 @@ script:
                 }
               }
               media_menu::set_ext_steps(slot, widgets[slot].tile, count, current, color);
+              steps[slot] = count >= 2;
             }
+          }
+          // Short press dash like on H1–H4 (not where step dots show, not while the cover hides the tiles)
+          {
+            bool pressable[5] = {};
+            switch (id(current_screen)) {
+              case SCREEN_MAIN: {
+                const int favourites = int(home::favourites().size());
+                pressable[0] = favourites > 0;
+                pressable[1] = favourites > 1;
+                pressable[2] = sonos::has_room();
+                pressable[3] = pressable[4] = true;
+                break;
+              }
+              case SCREEN_HOME:
+              case SCREEN_CAR: {
+                const int favourites = int(home::favourites().size());
+                for (int slot = 0; slot < 5; slot++)
+                  pressable[slot] = slot < favourites;
+                if (extras::car_shown())
+                  pressable[4] = true;
+                break;
+              }
+              case SCREEN_WORK:
+                pressable[4] = id(bt_connected);
+                break;
+              case SCREEN_MEDIA:
+                pressable[0] = pressable[1] = pressable[2] = true;
+                break;
+              case SCREEN_VLC:
+              case SCREEN_BT:
+                for (bool &p : pressable)
+                  p = true;
+                break;
+              case SCREEN_SONOS:
+                pressable[3] = pressable[4] = sonos::has_room();
+                break;
+            }
+            for (int slot = 0; slot < 5; slot++)
+              media_menu::set_ext_dash(slot, widgets[slot].tile, pressable[slot] && !steps[slot] && !cover);
           }
   # Next appointment as "14:30 Title" (start_time: "2025-01-31 14:30:00")
   - id: work_appointment_update

@@ -421,6 +421,30 @@ inline void set_site_flag(lv_obj_t *flag, bool sweden) {
   }
 }
 
+// Short press dash at the bottom of an extension display (tile: its container), like short_mark_1..4 of the host
+inline lv_obj_t *&ext_dash(int slot) {
+  static lv_obj_t *dashes[5] = {};
+  return dashes[slot];
+}
+
+inline void set_ext_dash(int slot, lv_obj_t *tile, bool pressable) {
+  if (slot < 0 || slot >= 5)
+    return;
+  lv_obj_t *&dash = ext_dash(slot);
+  if (dash == nullptr) {
+    if (!pressable)
+      return;
+    dash = step_row(tile, BOTTOM_Y);
+    set_dash(dash, MARK_GREY);
+  }
+  if (lv_obj_has_flag(dash, LV_OBJ_FLAG_HIDDEN) == pressable)
+    lv_obj_set_flag(dash, LV_OBJ_FLAG_HIDDEN, !pressable);
+}
+
+inline bool ext_dash_shown(int slot) {
+  return slot >= 0 && slot < 5 && ext_dash(slot) != nullptr && !lv_obj_has_flag(ext_dash(slot), LV_OBJ_FLAG_HIDDEN);
+}
+
 // Step dots at the bottom of an extension display (tile: its container), count < 2 hides them
 inline void set_ext_steps(int slot, lv_obj_t *tile, int count, int current, uint32_t rgb) {
   static lv_obj_t *rows[5] = {};
