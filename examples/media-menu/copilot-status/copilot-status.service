@@ -6,8 +6,8 @@
 Description=Copilot session status for the T-Keyboard
 
 [Service]
-# --allow: only the keyboard (its IP address) and this PC may read the session names
-ExecStart=/usr/bin/python3 %h/.local/share/copilot-status/copilot_status.py --port 8766 --allow 192.168.1.27,127.0.0.1
+# --allow: only the keyboard and this PC may read the session names (host names are resolved every minute)
+ExecStart=/usr/bin/python3 %h/.local/share/copilot-status/copilot_status.py --port 8766 --allow t-keyboard-media.local,127.0.0.1
 Restart=on-failure
 
 [Install]

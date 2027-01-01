@@ -20,8 +20,11 @@
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 
+#include "esphome/components/http_request/http_request.h"
 #include "esphome/components/json/json_util.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include "media_menu.h"
@@ -169,8 +172,8 @@ inline std::string clean_name(std::string name) {
   return out;
 }
 
-inline bool parse_channels(const std::string &body) {
-  JsonDocument doc = esphome::json::parse_json(body);
+inline bool parse_channels(const uint8_t *data, size_t len) {
+  JsonDocument doc = esphome::json::parse_json(data, len);
   JsonArray array = doc.as<JsonArray>();
   if (array.isNull())
     return false;
@@ -191,6 +194,37 @@ inline bool parse_channels(const std::string &body) {
   c.fetched_at = esphome::millis();
   c.changes++;
   return true;
+}
+
+// Reads the channel list straight into PSRAM and parses it there: as a std::string the body (tens of kB) would
+// need one block of internal RAM that is often not free any more, and the allocation aborts
+inline bool load_channels(esphome::http_request::HttpContainer *container, size_t max_size = 96 * 1024) {
+  esphome::RAMAllocator<uint8_t> allocator;
+  uint8_t *buffer = allocator.allocate(max_size);
+  if (buffer == nullptr)
+    return false;
+  size_t used = 0;
+  bool ok = true;
+  uint32_t last_data = esphome::millis();
+  while (used < max_size) {
+    const int read = container->read(buffer + used, std::min<size_t>(1024, max_size - used));
+    const auto result = esphome::http_request::http_read_loop_result(read, last_data, 5000,
+                                                                    container->is_read_complete());
+    if (result == esphome::http_request::HttpReadLoopResult::COMPLETE)
+      break;
+    if (result == esphome::http_request::HttpReadLoopResult::RETRY)
+      continue;
+    if (result != esphome::http_request::HttpReadLoopResult::DATA) {
+      ok = false;
+      break;
+    }
+    used += read;
+    esphome::App.feed_wdt();
+  }
+  ok = ok && used > 0 && parse_channels(buffer, used);
+  ESP_LOGD("iptv", "Channel list: %u bytes", (unsigned) used);
+  allocator.deallocate(buffer, max_size);
+  return ok;
 }
 
 inline const Channel *find(int number) {

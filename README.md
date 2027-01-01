@@ -792,6 +792,7 @@ Nutzt die Fernbedienung von [IPTVnator](https://github.com/4gray/iptvnator).
   - `home::add(home::STENKULLA|WINDEN, home::SCENE|LIGHT|SWITCH, "entity_id", "Name", favorit)`
   - Als Szene gehen auch Skripte, als Schalter auch `input_boolean`.
   - Bei Steckdosen mit Leistungsmessung kommt der Leistungssensor (in W) als letztes Argument dazu.
+  - Eigene Symbole statt Stecker/Glühbirne: `home::set_icons("entity_id", an, aus)` mit MDI-Codepoints (z. B. Abwesenheit: `home-export-outline` / `home-account`). Die Glyphen gehören auch in `mdi_52` und `mdi_64`.
 - Zustand und Helligkeit kommen live aus Home Assistant.
 - **Zwei Home-Assistant-Instanzen:**
   - Sind beide verbunden, gehen die Aktionen nur an die des Standorts.
@@ -1031,14 +1032,17 @@ Twättstuga Stenkulla.
 
 **Einrichtung als systemd-User-Dienst** (`--allow` lässt nur diese Adressen zu):
 
+- `--allow` nimmt IPs und Hostnamen, z. B. `t-keyboard-media.local,127.0.0.1`.
+- Hostnamen werden jede Minute neu aufgelöst. Eine neue DHCP-Adresse der Tastatur braucht also keine Anpassung.
+
 1. Skript und Service-Datei installieren.
-2. Die IP der Tastatur in `ExecStart` (`--allow`) anpassen.
+2. Falls die Tastatur anders heißt: den Hostnamen in `ExecStart` (`--allow`) anpassen.
 3. Dienst neu laden und starten.
 
    ```bash
    install -Dm644 examples/media-menu/copilot-status/copilot_status.py ~/.local/share/copilot-status/copilot_status.py
    install -Dm644 examples/media-menu/copilot-status/copilot-status.service ~/.config/systemd/user/copilot-status.service
-   # IP der Tastatur in ExecStart (--allow) anpassen, dann:
+   # ggf. Hostnamen in ExecStart (--allow) anpassen, dann:
    systemctl --user daemon-reload && systemctl --user enable --now copilot-status
    ```
 

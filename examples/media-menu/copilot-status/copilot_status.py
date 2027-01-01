@@ -16,6 +16,8 @@ import argparse
 import json
 import os
 import re
+import socket
+import threading
 import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -146,8 +148,39 @@ def sessions():
     return [{k: v for k, v in s.items() if k != "updated"} for s in result[:MAX_SESSIONS]]
 
 
+class Allowed:
+    """Client addresses; host names (e.g. t-keyboard-media.local) are resolved again every minute,
+    so a new DHCP address of the keyboard is accepted."""
+
+    def __init__(self, entries):
+        self.entries = entries
+        self.addresses = set()
+        self.resolved = 0.0
+        self.lock = threading.Lock()
+
+    def __bool__(self):
+        return bool(self.entries)
+
+    def __contains__(self, address):
+        with self.lock:
+            if time.monotonic() - self.resolved > 60 or (address not in self.addresses and
+                                                         time.monotonic() - self.resolved > 5):
+                self.resolve()
+            return address in self.addresses
+
+    def resolve(self):
+        addresses = set()
+        for entry in self.entries:
+            try:
+                addresses.update(info[4][0] for info in socket.getaddrinfo(entry, None, socket.AF_INET))
+            except OSError:
+                pass
+        self.addresses = addresses
+        self.resolved = time.monotonic()
+
+
 class Handler(BaseHTTPRequestHandler):
-    allowed = set()
+    allowed = Allowed(set())
 
     def do_GET(self):
         if self.allowed and self.client_address[0] not in self.allowed:
@@ -172,9 +205,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8766)
-    parser.add_argument("--allow", default="", help="comma-separated client addresses, e.g. the keyboard's IP")
+    parser.add_argument("--allow", default="", help="comma-separated client addresses or host names, e.g. t-keyboard-media.local")
     args = parser.parse_args()
-    Handler.allowed = {a.strip() for a in args.allow.split(",") if a.strip()}
+    Handler.allowed = Allowed({a.strip() for a in args.allow.split(",") if a.strip()})
     if not Handler.allowed:
         print("Hinweis: ohne --allow kann jedes Gerät im LAN die Sessionnamen abrufen.", flush=True)
     ThreadingHTTPServer((args.bind, args.port), Handler).serve_forever()

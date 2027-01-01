@@ -200,6 +200,7 @@ esphome:
                      "input_boolean.waschmaschine_fertig", "input_datetime.waschmaschine_start",
                      "input_number.waschmaschine_dauer");
           add(STENKULLA, SWITCH, "input_boolean.abwesenheit", "Abwesenheit", true);
+          set_icons("input_boolean.abwesenheit", "\U000F0F9B", "\U000F0826");  // home-export-outline, home-account
           add(STENKULLA, SWITCH, "switch.ikea_smart_home_steckdose_1", "Steckdose Vorgarten", false,
               "sensor.stenkulla_steckdose_01_device_power");
           add(WINDEN, SCENE, "scene.hue_eg_wohnzimmer_hell", "Wohnzimmer hell", true);
@@ -839,6 +840,7 @@ font:
              "\U000F0293", "\U000F0A16", "\U000F049D", "\U000F049E", "\U000F0456", "\U000F0457", "\U000F0458",
              "\U000F0581", "\U000F057E", "\U000F075E", "\U000F075D",
              "\U000F02DC", "\U000F00D6", "\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6",
+             "\U000F0F9B", "\U000F0826",
              "\U000F036D", "\U000F0568", "\U000F0E47", "\U000F0DDB", "\U000F04FE", "\U000F0176",
              "\U000F10D0", "\U000F03E4", "\U000F051B", "\U000F00F0",
              "\U000F00EB",
@@ -862,11 +864,11 @@ font:
     # creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off, microphone-off, briefcase-clock,
     # weather (home::weather_art): cloud, sunny, night, fog, windy, alert-circle-outline, help-circle-outline,
     # trash-can (waste reminder), car-electric, ev-station, solar-power, battery-charging, bell-ring, check-bold,
-    # washing-machine
+    # washing-machine, home-export-outline, home-account (Abwesenheit)
     glyphs: ["\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6", "\U000F036D", "\U000F10D0",
              "\U000F015F", "\U000F0599", "\U000F0594", "\U000F0591", "\U000F059D", "\U000F05D6", "\U000F0625",
              "\U000F0A79", "\U000F0B6C", "\U000F05F1", "\U000F0A72", "\U000F0084", "\U000F009E",
-             "\U000F0E1E", "\U000F072A"]
+             "\U000F0E1E", "\U000F072A", "\U000F0F9B", "\U000F0826"]
   # Small parts of the weather icons: water (drop), snowflake, flash, star; washing-machine (badge)
   - file: *mdi_font
     id: mdi_24
@@ -4187,7 +4189,8 @@ lvgl:
                   x: 6
                   y: 28
                   width: 116
-                  height: 72
+                  height: SIZE_CONTENT
+                  max_height: 72
                   long_mode: dot
                   text_font: text_18
                   text_align: center
@@ -4197,6 +4200,7 @@ lvgl:
                   x: 4
                   y: 104
                   width: 120
+                  height: 18
                   long_mode: dot
                   text_font: text_12
                   text_color: 0xABC4D2
@@ -4223,7 +4227,8 @@ lvgl:
                   x: 6
                   y: 28
                   width: 116
-                  height: 72
+                  height: SIZE_CONTENT
+                  max_height: 72
                   long_mode: dot
                   text_font: text_18
                   text_align: center
@@ -4233,6 +4238,7 @@ lvgl:
                   x: 4
                   y: 104
                   width: 120
+                  height: 18
                   long_mode: dot
                   text_font: text_12
                   text_color: 0xABC4D2
@@ -4259,7 +4265,8 @@ lvgl:
                   x: 6
                   y: 28
                   width: 116
-                  height: 72
+                  height: SIZE_CONTENT
+                  max_height: 72
                   long_mode: dot
                   text_font: text_18
                   text_align: center
@@ -4269,6 +4276,7 @@ lvgl:
                   x: 4
                   y: 104
                   width: 120
+                  height: 18
                   long_mode: dot
                   text_font: text_12
                   text_color: 0xABC4D2
@@ -5726,7 +5734,7 @@ script:
               media_menu::set_edge(key.arc, washer_permille(), color);
               continue;
             }
-            set_text(key.icon, entry.on == 1 ? key.on_icon : key.off_icon);
+            set_text(key.icon, icon_of(entry, entry.on == 1));
             set_color(key.icon, entry.on == 1 ? HOME : entry.on == 0 ? 0xFFFFFF : GREY);
             std::string text = entry.on == 1 ? "an" : entry.on == 0 ? "aus" : "?";
             if (entry.on == 1 && entry.kind == LIGHT && entry.level > 0)
@@ -7404,9 +7412,7 @@ script:
             const auto &entry = home::state().entries[index];
             const bool on = entry.on == 1;
             const uint32_t color = entry.kind == home::SCENE || on ? media_menu::COLOR_HOME : entry.on == 0 ? WHITE : GREY;
-            const char *icon = entry.kind == home::SCENE   ? "\U000F0674"
-                               : entry.kind == home::LIGHT ? (on ? "\U000F06E8" : "\U000F0336")
-                                                           : (on ? "\U000F06A5" : "\U000F06A6");
+            const char *icon = entry.kind == home::SCENE ? "\U000F0674" : home::icon_of(entry, on);
             if (home::is_armed(index))
               return extension::icon(icon, 0xFFB347, on ? "Ausschalten?" : "Einschalten?");
             return extension::icon(icon, color, entry.name);
@@ -8121,6 +8127,11 @@ script:
               style::text_color(states[i], lv_color_hex(copilot::color(session.status)), LV_PART_MAIN);
               lv_label_set_text(names[i], session.name.c_str());
               lv_label_set_text(repos[i], session.repo.c_str());
+              // Repo directly below the title (however many lines it has), wrapped over the space left
+              lv_obj_update_layout(names[i]);
+              const int repo_y = 28 + lv_obj_get_height(names[i]) + 4;
+              lv_obj_set_y(repos[i], repo_y);
+              lv_obj_set_height(repos[i], 124 - repo_y);
             }
           }
       - if:
@@ -8134,15 +8145,14 @@ script:
     then:
       - http_request.get:
           url: "${iptv_xtream_url}"
-          capture_response: true
-          max_response_buffer_size: 96kB
+          capture_response: false
           on_response:
             then:
               - lambda: |-
                   if (response->status_code != 200)
                     ESP_LOGW("iptv", "Channel list returned HTTP %d", response->status_code);
-                  else if (!iptv::parse_channels(body))
-                    ESP_LOGW("iptv", "Channel list did not parse (%u bytes)", (unsigned) body.size());
+                  else if (!iptv::load_channels(response.get()))
+                    ESP_LOGW("iptv", "Channel list did not parse");
                   else
                     ESP_LOGI("iptv", "Channel list: %u channels", (unsigned) iptv::channels().items.size());
           on_error:

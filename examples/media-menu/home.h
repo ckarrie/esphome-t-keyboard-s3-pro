@@ -39,6 +39,8 @@ struct Entry {
   int on = -1;      // -1 unknown, 0 off, 1 on
   int level = -1;   // lights: brightness in percent, -1 unknown
   float power = NAN;  // switches with a power sensor: W
+  const char *on_icon = nullptr;   // MDI glyph instead of the default of the kind (see set_icons)
+  const char *off_icon = nullptr;
 };
 
 // List opened on one of the keys H1–H3 of the Zuhause view
@@ -240,6 +242,24 @@ inline void add(Site site, Kind kind, const std::string &entity, const std::stri
       changed();
     });
   }
+}
+
+// Own icons for an entry, e.g. for an input_boolean that isn't a socket; the glyphs must be in mdi_52 and mdi_64
+inline void set_icons(const std::string &entity, const char *on_icon, const char *off_icon) {
+  for (auto &entry : state().entries)
+    if (entry.entity == entity) {
+      entry.on_icon = on_icon;
+      entry.off_icon = off_icon;
+    }
+}
+
+// Icon of a light or switch entry for its state
+inline const char *icon_of(const Entry &entry, bool on) {
+  if (entry.on_icon != nullptr)
+    return on ? entry.on_icon : entry.off_icon;
+  if (entry.kind == LIGHT)
+    return on ? "\U000F06E8" : "\U000F0336";  // lightbulb-on, lightbulb-outline
+  return on ? "\U000F06A5" : "\U000F06A6";    // power-plug, power-plug-off
 }
 
 // Weather entity of a site; its state and attributes follow Home Assistant
