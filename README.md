@@ -518,6 +518,10 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 
 - **H1–H4** öffnen bzw. lösen aus, was ihr Display zeigt.
 - **Drehregler drehen** ändert den Wert der Ansicht (Lautstärke, Helligkeit, Listeneintrag, Timer).
+- **Drehregler-Symbol** (`mdi:knob`) zeigt, was der Drehregler gerade steuert:
+  - Blau oben rechts auf der Kachel, z. B. Lautstärke, Licht, Timer, Ladegrenze oder Quiz-Kategorie.
+  - Schwarz am Ende der markierten Listenzeile; der Text endet davor.
+  - Grau auf einer Kachel, die der Drehregler steuern kann, solange er gerade eine offene Liste steuert.
 - **Ein Druck auf den Drehregler führt zur vorherigen Ansicht, Halten zurück zum Hauptmenü.**
 - **Farbe je Bereich** (Symbole und Tasten-LEDs):
   - Medien blau

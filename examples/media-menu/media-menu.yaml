@@ -875,6 +875,12 @@ font:
     size: 24
     bpp: 4
     glyphs: ["\U000F058C", "\U000F0717", "\U000F0241", "\U000F04CE", "\U000F072A"]
+  # knob: marks the tile or list row the knob controls (interval below)
+  - file: *mdi_font
+    id: mdi_14
+    size: 14
+    bpp: 4
+    glyphs: ["\U000F1B96"]
   - file: *mdi_font
     id: mdi_96
     size: 96
@@ -911,6 +917,19 @@ lvgl:
   # Covers all panels while the backlight is off (see script screen_saver).
   top_layer:
     widgets:
+      # Knob mark: which tile (or list row) the knob controls, grey if it could control this tile but controls
+      # another one right now; placed by the interval "knob marks"
+      - label:
+          id: knob_mark_active
+          hidden: true
+          text_font: mdi_14
+          text: "\U000F1B96"
+      - label:
+          id: knob_mark_idle
+          hidden: true
+          text_font: mdi_14
+          text_color: 0x50606A
+          text: "\U000F1B96"
       # Short grey dash in the middle: the key takes a short press. Keys that also take a long press have grey dots
       # up into both corners in their page (script key_marks).
       - obj:
@@ -2315,7 +2334,8 @@ lvgl:
                   widgets:
                   - label:
                       id: sonos_room
-                      width: 108
+                      # leaves the top right corner to the knob mark
+                      width: 76
                       long_mode: wrap
                       text_font: text_14
                       text_color: 0xABC4D2
@@ -2741,7 +2761,8 @@ lvgl:
                   id: home_light_name
                   align: TOP_MID
                   y: 12
-                  width: 108
+                  # leaves the top right corner to the knob mark
+                  width: 76
                   height: 20
                   long_mode: dot
                   text_font: text_14
@@ -4284,6 +4305,120 @@ lvgl:
                   text: ""
 
 interval:
+  # Knob marks: the knob icon in the top right corner of the tile the knob controls, or at the end of the
+  # selected list row; a grey one on a tile it controls once the list closes
+  - interval: 100ms
+    then:
+      - lambda: |-
+          using namespace media_menu;
+          constexpr int NONE = -1;
+          int key = NONE, row = NONE, idle = NONE;
+          lv_obj_t *const *rows = nullptr;
+          static lv_obj_t *const picker[5] = {id(picker_row_0), id(picker_row_1), id(picker_row_2), id(picker_row_3),
+                                              id(picker_row_4)};
+          static lv_obj_t *const iptv_rows[5] = {id(iptv_row_0), id(iptv_row_1), id(iptv_row_2), id(iptv_row_3),
+                                                 id(iptv_row_4)};
+          static lv_obj_t *const home_rows[5] = {id(home_row_0), id(home_row_1), id(home_row_2), id(home_row_3),
+                                                 id(home_row_4)};
+          static lv_obj_t *const sonos_rows[5] = {id(sonos_row_0), id(sonos_row_1), id(sonos_row_2),
+                                                  id(sonos_row_3), id(sonos_row_4)};
+          static lv_obj_t *const option_rows[5] = {id(option_row_0), id(option_row_1), id(option_row_2),
+                                                   id(option_row_3), id(option_row_4)};
+          static lv_obj_t *const bt_rows[5] = {id(bt_row_0), id(bt_row_1), id(bt_row_2), id(bt_row_3), id(bt_row_4)};
+          switch (id(current_screen)) {
+            case SCREEN_VLC:
+              if (id(picker_active))
+                key = 0, row = id(picker_index) % 5, rows = picker;
+              else
+                key = 0;
+              break;
+            case SCREEN_BT:
+              key = 3;
+              break;
+            case SCREEN_IPTV:
+              if (iptv::list().open)
+                key = 0, row = iptv::list().index % 5, rows = iptv_rows, idle = 3;
+              else
+                key = 3;
+              break;
+            case SCREEN_HOME: {
+              const auto &s = home::state();
+              if (s.list != home::LIST_NONE) {
+                key = s.list == home::LIST_SCENES ? 0 : s.list == home::LIST_LIGHTS ? 1 : 2;
+                row = s.list_index % 5, rows = home_rows;
+                if (key != 1)
+                  idle = 1;
+              } else
+                key = 1;
+              break;
+            }
+            case SCREEN_WORK:
+            case SCREEN_COPILOT:
+              key = 0;
+              break;
+            case SCREEN_CAR:
+              key = 2;
+              break;
+            case SCREEN_SONOS:
+              if (sonos::state().list != sonos::LIST_NONE)
+                key = 0, row = sonos::state().list_index % 5, rows = sonos_rows;
+              else
+                key = 0;
+              break;
+            case SCREEN_OPTIONS:
+              key = 0, row = (id(led_test_active) ? id(led_test_mode) : id(option_index)) % 5, rows = option_rows;
+              break;
+            case SCREEN_BT_DEVICES:
+              key = 0, row = id(bt_cursor) % 5, rows = bt_rows;
+              break;
+            case SCREEN_PLAY:
+              // Quiz: the knob picks the category (header of H1)
+              if (arcade::state().game == arcade::QUIZ)
+                key = 0;
+              break;
+          }
+          {
+            // The quiz header on H1 moves left of the mark; the other games keep the full width
+            static bool quiz_header = false;
+            const bool quiz = id(current_screen) == SCREEN_PLAY && key == 0;
+            if (quiz != quiz_header) {
+              quiz_header = quiz;
+              lv_obj_set_width(id(play_header_1), quiz ? 96 : 124);
+              lv_obj_align(id(play_header_1), LV_ALIGN_TOP_MID, quiz ? -12 : 0, 6);
+            }
+          }
+          if (extras::interrupting())
+            key = idle = NONE;
+          // The selected row keeps its end free for the mark (its text scrolls or ends in "..." before it)
+          static lv_obj_t *padded = nullptr;
+          lv_obj_t *const marked = key != NONE && rows != nullptr ? rows[row] : nullptr;
+          if (marked != padded) {
+            if (padded != nullptr)
+              lv_obj_set_style_pad_right(padded, 4, LV_PART_MAIN);
+            if (marked != nullptr)
+              lv_obj_set_style_pad_right(marked, 20, LV_PART_MAIN);
+            padded = marked;
+          }
+          static int shown_key = NONE - 1, shown_row = NONE - 1, shown_idle = NONE - 1;
+          if (key == shown_key && row == shown_row && idle == shown_idle)
+            return;
+          shown_key = key, shown_row = row, shown_idle = idle;
+          lv_obj_t *active = id(knob_mark_active), *grey = id(knob_mark_idle);
+          lv_obj_set_hidden(active, key == NONE);
+          if (key != NONE) {
+            if (rows != nullptr) {
+              // On the filled row: black like the text of the selected row
+              lv_obj_set_pos(active, 2 + 124 - 18, key * 128 + 4 + 24 * row + 4);
+              style::text_color(active, lv_color_hex(0x000000), LV_PART_MAIN);
+            } else {
+              // Inside the edge gauge, left of its top right corner
+              lv_obj_set_pos(active, 102, key * 128 + 8);
+              style::text_color(active, lv_color_hex(0x68D9FF), LV_PART_MAIN);
+            }
+          }
+          lv_obj_set_hidden(grey, idle == NONE);
+          if (idle != NONE)
+            lv_obj_set_pos(grey, 102, idle * 128 + 8);
   # More games (arcade.h): timing, drawing and LEDs while a game is shown
   - interval: 50ms
     then:
