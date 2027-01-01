@@ -1024,7 +1024,11 @@ Twättstuga Stenkulla.
   - **wartet** (der Chat stellt eine Rückfrage): orange
   - **arbeitet**: blau
   - **fertig**: grün
-- **Abfrage:** alle 5 Sekunden (Secret `copilot_status_url`, z. B. `http://192.168.1.127:8766`). Ist der Dienst nicht erreichbar, seltener.
+- **Abfrage:** alle 5 Sekunden (Secret `copilot_status_url`, z. B. `http://192.168.1.127:8766`), Timeout 3 s.
+  - Einzelne Fehlschläge behalten den letzten Stand. Erst nach 3 in Folge steht „nicht erreichbar“ da, dann wird seltener abgefragt.
+- **Anzeigedauer:** Ein Chat erscheint, solange er in VS Code oder der Copilot CLI geöffnet ist (höchstens 8).
+  - Fertige Chats blendet die Option **Fertige Chats** nach ihrer letzten Antwort aus (Nie, 5 min … 1 Tag, Standard 1 h).
+  - Wartende und arbeitende Chats bleiben immer sichtbar.
 - **Badge** auf der Arbeit-Kachel im Hauptmenü und auf der Zeiterfassung zeigt die Anzahl:
   - orange, wenn ein Chat wartet
   - sonst grün für neu fertige Chats
@@ -1081,6 +1085,7 @@ Twättstuga Stenkulla.
   - Nicht, während VLC, Sonos oder IPTV in ihrer Ansicht abspielen.
   - Nicht bei laufendem Arbeitszeit-Timer oder einer Klingel-/Erinnerungsanzeige.
 - **Dauer des langen Tastendrucks:** kurz 400 ms, normal 600 ms, lang 900 ms
+- **Fertige Chats:** blendet fertige [Copilot-Chats](#copilot-chats) nach Nie, 5, 15 oder 30 Minuten, 1, 2, 4 oder 8 Stunden oder 1 Tag aus (Standard 1 h)
 - **Standort:** Auto, Stenkulla, Winden (siehe [Zuhause](#standorte-und-einträge))
 - **Sonos-Raum vergessen:** Die Sonos-Ansicht sucht dann neu.
 - **Geräteinfo:** verteilt auf H2–H4. H4 blättert durch vier Seiten:

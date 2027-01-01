@@ -531,6 +531,18 @@ select:
     initial_option: "Normal"
     optimistic: true
     restore_value: true
+  # Copilot: done chats leave the list (and badge, LEDs) this long after their last answer
+  - platform: template
+    id: copilot_done
+    name: Fertige Copilot-Chats ausblenden nach
+    icon: mdi:robot-happy-outline
+    options: ["Nie", "5 min", "15 min", "30 min", "1 h", "2 h", "4 h", "8 h", "1 Tag"]
+    initial_option: "1 h"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: 'copilot::set_hide_done(i);'
+      - script.execute: copilot_render
 
   # Before the display turns off: white/black against afterimages, or slow colours (extras.h) by the time of day or
   # the weather from 6 to 23 o'clock (the display turns off at night)
@@ -4473,7 +4485,7 @@ interval:
               - lambda: |-
                   static uint32_t skipped = 0;
                   const uint32_t failures = copilot::state().failures;
-                  const uint32_t every = failures == 0 ? 1 : failures < 3 ? 12 : 60;
+                  const uint32_t every = failures < copilot::FAILURES_UNREACHABLE ? 1 : failures < 6 ? 12 : 60;
                   if (++skipped < every)
                     return false;
                   skipped = 0;
@@ -6587,6 +6599,7 @@ script:
               case OPTION_SAVER: return id(saver_mode);
               case OPTION_LED_DIM: return id(led_dim);
               case OPTION_HOME_RETURN: return id(home_return);
+              case OPTION_COPILOT_DONE: return id(copilot_done);
               default: return id(hold_time);
             }
           };
@@ -6616,7 +6629,8 @@ script:
             case OPTION_SAVER:
             case OPTION_LED_DIM:
             case OPTION_HOME_RETURN:
-            case OPTION_HOLD: {
+            case OPTION_HOLD:
+            case OPTION_COPILOT_DONE: {
               auto call = option_select(id(option_index))->make_call();
               if (step > 0)
                 call.select_next(false);
@@ -6707,7 +6721,7 @@ script:
           };
           static const char *const names[OPTION_COUNT] = {
               "Helligkeit", "Gedimmt", "Dimmzeit", "Abschaltzeit", "Nachtruhe", "Bildschirmschoner",
-              "Tasten-LEDs", "LEDs gedimmt", "LED-Test", "Zum Hauptmenü", "Langer Druck", "Standort",
+              "Tasten-LEDs", "LEDs gedimmt", "LED-Test", "Zum Hauptmenü", "Langer Druck", "Fertige Chats", "Standort",
               "Sonos-Raum", "Geräteinfo", "Neustart"};
           static const char *const test_names[LED_TEST_COUNT] = {
               "Tastenfarben", "Einzel-LED", "Farbton", "Helligkeit", "Werkstest 1", "Werkstest 2", "Alle aus"};
@@ -6833,6 +6847,12 @@ script:
               info[0].value = std::string(id(home_return).current_option());
               info[0].detail = "ohne Bedienung";
               break;
+            case OPTION_COPILOT_DONE: {
+              info[0].value = std::string(id(copilot_done).current_option());
+              const int hidden = int(copilot::state().all.size() - copilot::state().sessions.size());
+              info[0].detail = hidden > 0 ? std::to_string(hidden) + " ausgeblendet" : "nach letzter Antwort";
+              break;
+            }
             case OPTION_HOLD:
               info[0].value = std::string(id(hold_time).current_option());
               snprintf(buffer, sizeof(buffer), "%u ms", unsigned(extras::hold_ms(id(hold_time).active_index().value_or(1))));
@@ -7057,12 +7077,13 @@ script:
                 case OPTION_NIGHT:
                 case OPTION_LED_DIM:
                 case OPTION_HOME_RETURN:
-                case OPTION_HOLD: {
+                case OPTION_HOLD:
+                case OPTION_COPILOT_DONE: {
                   select::Select *const selects[] = {id(dim_timeout), id(sleep_timeout), id(night_mode), id(led_dim),
-                                                     id(home_return), id(hold_time)};
+                                                     id(home_return), id(hold_time), id(copilot_done)};
                   const int options[] = {OPTION_DIM_TIME, OPTION_SLEEP, OPTION_NIGHT, OPTION_LED_DIM,
-                                         OPTION_HOME_RETURN, OPTION_HOLD};
-                  for (int i = 0; i < 6; i++)
+                                         OPTION_HOME_RETURN, OPTION_HOLD, OPTION_COPILOT_DONE};
+                  for (int i = 0; i < 7; i++)
                     if (options[i] == option) {
                       const auto index = selects[i]->active_index();
                       const size_t size = selects[i]->size();
@@ -8205,6 +8226,8 @@ script:
     then:
       - http_request.get:
           url: "${copilot_status_url}/api/sessions"
+          # Wi-Fi round trips to the keyboard reach 2 s at times
+          timeout: 3s
           capture_response: true
           max_response_buffer_size: 8kB
           on_response:
@@ -8214,6 +8237,7 @@ script:
                     ESP_LOGW("copilot", "Status returned HTTP %d", response->status_code);
                     copilot::unreachable();
                   } else {
+                    copilot::set_hide_done(id(copilot_done).active_index().value_or(4));
                     copilot::parse(body);
                     if (id(current_screen) == media_menu::SCREEN_COPILOT)
                       copilot::acknowledge();
@@ -8259,7 +8283,7 @@ script:
             shown_minute = minute;
             std::string summary;
             if (!c.reachable)
-              summary = c.failures > 0 ? "nicht erreichbar" : "...";
+              summary = c.failures >= copilot::FAILURES_UNREACHABLE ? "nicht erreichbar" : "...";
             else if (c.sessions.empty())
               summary = "keine Chats offen";
             else {

@@ -61,6 +61,7 @@ enum Option : int {
   OPTION_LED_TEST,
   OPTION_HOME_RETURN,
   OPTION_HOLD,
+  OPTION_COPILOT_DONE,
   OPTION_SITE,
   OPTION_SONOS,
   OPTION_INFO,
@@ -125,6 +126,11 @@ inline const OptionText &option_text(int option) {
        "Wie lange eine Taste gehalten werden muss, damit der Druck als lang zählt: kurz 400 ms, normal 600 ms, lang "
        "900 ms. Ein langer Druck öffnet zum Beispiel die Optionen oder Copilot.",
        PREVIOUS_NEXT, "Normal"},
+      {"Fertige Chats ausblenden",
+       "Fertige Copilot-Chats verschwinden so lange nach ihrer letzten Antwort aus der Liste, dem Badge und den "
+       "LEDs. Wartende und arbeitende Chats bleiben immer sichtbar. Schreibst du wieder in einen Chat, taucht er "
+       "sofort wieder auf.",
+       PREVIOUS_NEXT, "1 h"},
       {"Home Assistant wählen",
        "Welcher Home Assistant die Zuhause-Ansicht, Wetter und Kalender liefert. Auto wählt den Standort anhand des "
        "WLAN-Namens, auch nach einem Wechsel zwischen den Standorten.",

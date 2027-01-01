@@ -33,7 +33,9 @@ struct Session {
 struct State {
   bool reachable = false;
   bool known = false;
-  std::vector<Session> sessions;
+  std::vector<Session> all;       // as served by the PC
+  std::vector<Session> sessions;  // shown: without done chats older than hide_done_after
+  int64_t hide_done_after = 3600; // seconds, 0 = never
   int64_t server_now = 0;  // the PC's clock at parsed_at, so ages do not depend on the keyboard's clock
   uint32_t parsed_at = 0;
   uint32_t failures = 0;
@@ -47,15 +49,53 @@ inline State &state() {
   return s;
 }
 
+// Single failures (Wi-Fi latency) keep the last status; only the third in a row counts as unreachable
+constexpr uint32_t FAILURES_UNREACHABLE = 3;
+
 inline void unreachable() {
   auto &s = state();
   s.failures++;
-  if (s.reachable || s.known) {
+  if (s.failures >= FAILURES_UNREACHABLE && (s.reachable || s.known)) {
     s.reachable = false;
     s.known = false;
+    s.all.clear();
     s.sessions.clear();
     s.changes++;
   }
+}
+
+inline int64_t now() {
+  const auto &s = state();
+  return s.server_now > 0 ? s.server_now + (esphome::millis() - s.parsed_at) / 1000 : 0;
+}
+
+// Shown sessions from all: done chats disappear hide_done_after seconds after their last answer
+inline void filter(bool changed = false) {
+  auto &s = state();
+  std::vector<Session> shown;
+  const int64_t current = now();
+  for (const auto &session : s.all)
+    if (session.status != DONE || s.hide_done_after <= 0 || current <= 0 ||
+        current - session.since < s.hide_done_after)
+      shown.push_back(session);
+  changed = changed || shown.size() != s.sessions.size();
+  for (size_t i = 0; !changed && i < shown.size(); i++) {
+    const auto &a = shown[i], &b = s.sessions[i];
+    changed = a.id != b.id || a.name != b.name || a.status != b.status || a.since != b.since ||
+              a.branch != b.branch || a.model != b.model || a.tools != b.tools || a.text != b.text;
+  }
+  s.sessions = std::move(shown);
+  s.offset = std::min(s.offset, std::max(0, int(s.sessions.size()) - 1));
+  if (changed)
+    s.changes++;
+}
+
+// Option "Fertige Chats": index of the select (Nie, 5 min ... 1 Tag)
+inline void set_hide_done(int index) {
+  static constexpr int64_t SECONDS[] = {0, 300, 900, 1800, 3600, 7200, 14400, 28800, 86400};
+  state().hide_done_after = SECONDS[index >= 0 && index < 9 ? index : 4];
+  if (state().known)
+    filter();
 }
 
 inline void parse(const std::string &body) {
@@ -84,18 +124,13 @@ inline void parse(const std::string &body) {
     unreachable();
     return;
   }
-  bool changed = !s.known || !s.reachable || sessions.size() != s.sessions.size();
-  for (size_t i = 0; !changed && i < sessions.size(); i++) {
-    const auto &a = sessions[i], &b = s.sessions[i];
-    changed = a.id != b.id || a.name != b.name || a.status != b.status || a.since != b.since ||
-              a.branch != b.branch || a.model != b.model || a.tools != b.tools || a.text != b.text;
-  }
-  s.sessions = std::move(sessions);
+  const bool was_known = s.known && s.reachable;
+  s.all = std::move(sessions);
   s.server_now = now;
   s.parsed_at = esphome::millis();
   s.reachable = s.known = true;
   s.failures = 0;
-  s.offset = std::min(s.offset, std::max(0, int(s.sessions.size()) - 1));
+  filter(!was_known);
   if (s.acknowledged < 0) {
     // Chats finished before the keyboard started do not count as new
     s.acknowledged = 0;
@@ -103,8 +138,6 @@ inline void parse(const std::string &body) {
       if (session.status == DONE)
         s.acknowledged = std::max(s.acknowledged, session.since);
   }
-  if (changed)
-    s.changes++;
 }
 
 inline int count(Status status) {
