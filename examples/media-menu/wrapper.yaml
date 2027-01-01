@@ -1,0 +1,24 @@
+# Wrapper for the ESPHome Builder (Home Assistant add-on): copy only this file and secrets.yaml into the
+# ESPHome config folder. Everything else (media-menu.yaml, the *.h files, the component) is fetched from GitHub
+# and updated with "Clean Build Files" + "Install" (refresh below).
+#
+# Local settings go here: every substitution of media-menu.yaml can be overridden, every other key is merged
+# into the package (a key set here wins). The secrets are read from the secrets.yaml next to this file.
+
+substitutions:
+  # Examples, uncomment what differs from media-menu.yaml
+  # site_stenkulla_ssids: "Stenkulla"
+  # site_winden_ssids: "Karrie,Karrie.IoT"
+  # weather_winden: weather.forecast_home
+  # work_calendar: calendar.termine_christian_karrie
+
+packages:
+  t_keyboard:
+    url: https://github.com/ckarrie/esphome-t-keyboard-s3-pro
+    ref: main          # or a commit/tag to pin a version
+    files: [examples/media-menu/media-menu.yaml]
+    refresh: 1d
+
+# Optional: fixed address for OTA when mDNS doesn't reach the device (e.g. over WireGuard)
+# wifi:
+#   use_address: 10.200.200.18

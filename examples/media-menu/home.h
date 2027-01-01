@@ -665,11 +665,21 @@ struct Washer {
   int done = -1;
   time_t start = 0;   // start of the run (epoch)
   int minutes = 0;    // learned duration
+  uint32_t confirmed_at = 0;  // millis() of the last confirmation, 0 = none
 };
 
 inline Washer &washer() {
   static Washer w;
   return w;
+}
+
+// After confirming, H3 stays on the washer for this long and ignores presses,
+// so a second press doesn't switch the machine's socket
+constexpr uint32_t WASHER_QUIET_MS = 3000;
+
+inline bool washer_quiet() {
+  const auto &w = washer();
+  return w.confirmed_at != 0 && esphome::millis() - w.confirmed_at < WASHER_QUIET_MS;
 }
 
 // Entities of the helpers; the socket must have been added with home::add before
@@ -729,7 +739,9 @@ inline WasherState washer_state() {
   const auto &w = washer();
   if (w.entry < 0 || state().entries[w.entry].site != state().site)
     return WASHER_IDLE;
-  return w.running == 1 ? WASHER_RUNNING : w.done == 1 ? WASHER_DONE : WASHER_IDLE;
+  if (w.running == 1)
+    return WASHER_RUNNING;
+  return w.done == 1 || washer_quiet() ? WASHER_DONE : WASHER_IDLE;
 }
 
 // Seconds left of the learned duration, 0 when overdue; -1 unknown (no time yet)
@@ -753,6 +765,8 @@ inline int washer_permille() {
 
 // "1:25" (hours:minutes, rounded up), "gleich" when overdue, "fertig"
 inline std::string washer_text() {
+  if (washer_quiet())
+    return "ausgeräumt";
   if (washer_state() == WASHER_DONE)
     return "fertig";
   const int32_t left = washer_left();
@@ -772,6 +786,7 @@ inline void confirm_washer() {
   if (w.entry < 0)
     return;
   w.done = 0;
+  w.confirmed_at = std::max<uint32_t>(1, esphome::millis());
   call(state().entries[w.entry].site, "input_boolean.turn_off", {{"entity_id", w.done_entity}});
   changed();
 }

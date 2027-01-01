@@ -4884,9 +4884,11 @@ script:
                       if (!of_kind(SCENE).empty())
                         open_list(LIST_SCENES);
                     } else if (key == 3 && s.socket >= 0 && s.socket == washer().entry && washer_state() == WASHER_DONE) {
-                      // Laundry taken out
-                      id(navigation_feedback).execute(key);
-                      confirm_washer();
+                      // Laundry taken out; never switches the socket
+                      if (!washer_quiet()) {
+                        id(navigation_feedback).execute(key);
+                        confirm_washer();
+                      }
                     } else if (key == 2 || key == 3) {
                       const int entry = key == 2 ? s.light : s.socket;
                       if (entry >= 0) {

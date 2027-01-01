@@ -8,7 +8,30 @@
 - **Tasten-LEDs**: pro Taste Farbe mit Effekt (an, blinken, pulsieren) als Rückmeldung, z. B. bei Home-Assistant-Ereignissen.
 - **USB-HID (Makro-Tastatur)**: zusammen mit ESPHomes `tinyusb_keyboard` Shortcuts, Medientasten und mit `type_text` ganze Texte senden, inklusive deutschem Layout mit Umlauten.
 
-> ⚠️ **Status: experimentell.** Die Hardware-Test-Oberfläche wurde auf einem Host mit ST7735-Displays und Erweiterung geprüft. Das I²C-Protokoll der STM32-Firmware wurde aus den [LilyGO-Beispielen](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro/tree/arduino-esp32-libs_V2.0.14/examples) nachgebaut. Rückmeldungen und PRs sind willkommen.
+> ⚠️ **Status: experimentell.**
+>
+> - Auf echter Hardware getestet: Host- und Erweiterungsmodul mit ST7735-Displays, Tasten, LEDs und Hot-Plug.
+> - Noch ungetestet: USB-HID, siehe [Grenzen und offene Punkte](#grenzen-und-offene-punkte).
+> - Das I²C-Protokoll der STM32-Firmware wurde aus den [LilyGO-Beispielen](https://github.com/Xinyuan-LilyGO/T-Keyboard-S3-Pro/tree/arduino-esp32-libs_V2.0.14/examples) nachgebaut.
+> - Rückmeldungen und PRs sind willkommen.
+
+## Inhalt
+
+- [Bezeichnungen](#bezeichnungen)
+- [Wie die Hardware funktioniert](#wie-die-hardware-funktioniert)
+- [Installation](#installation)
+- [Erster Hardware-Test](#erster-hardware-test)
+- [Konfiguration](#konfiguration)
+- [Hot-Plug: An- und Abstecken des Erweiterungsmoduls](#hot-plug-an--und-abstecken-des-erweiterungsmoduls)
+- [Ausrichtung / Layout zur Laufzeit wechseln](#ausrichtung--layout-zur-laufzeit-wechseln)
+- [USB-HID (Makro-Tastatur)](#usb-hid-makro-tastatur)
+- Beispiele:
+  - [VLC per HTTP steuern](#beispiel-vlc-per-http-steuern)
+  - [Bedienpanel mit Medien, Zuhause, Spielen und Arbeit](#beispiel-bedienpanel-mit-medien-zuhause-spielen-und-arbeit)
+  - [Arbeitsalltag (Menü mit Kategorien)](#beispiel-arbeitsalltag-menü-mit-kategorien)
+- [Ideen und Anwendungsfälle](#ideen-und-anwendungsfälle)
+- [Grenzen und offene Punkte](#grenzen-und-offene-punkte)
+- [Credits und Lizenz](#credits-und-lizenz)
 
 ## Bezeichnungen
 
@@ -29,14 +52,41 @@ ESP32-S3 ───────────────┬───────�
    └──► STM32 Ext   (0x02): CS der Ext-Displays, Tasten, LEDs
 ```
 
-- **Drehgeber:** Drehen läuft direkt an den ESP32 (GPIO4/GPIO5, `rotary_encoder`). Der **Drucktaster des Knopfs** hängt dagegen am Host-STM32 als `KEY5`. Du liest ihn wie eine Taste: `key: knob` (= Host-Taste 5).
-- **BOOT0 des STM32** ist PA14 = SWCLK am SWD-Stecker auf der Rückseite der Tastenplatine, nicht KEY5. Der Knopf liegt an PA12. Tasten lösen also keinen Bootloader aus. Den Bootloader brauchst du nur fürs Firmware-Update.
-- **LEDs:** 14 WS2812C pro Modul, 2 je Taste: Taste 1 = LED 0+1, Taste 2 = 3+4, Taste 3 = 6+7, Taste 4 = 9+10, Taste 5 = 12+13 (laut STM32-Firmware). Die LEDs 2, 5, 8 und 11 liegen zwischen den Tasten.
-- ⚠️ **LED-Farben brauchen STM32-Firmware V2.** Die ältere LilyGO-Firmware V1 (Version `0x01`) setzt beim Farbton nur zusätzliche Bits und verwirft Werte über 104. Die Komponente erkennt V1, warnt im Log und zeigt warme Farbtöne (Rot, Orange, Gelb, Magenta) orange und kalte (Grün, Cyan, Blau, Violett) weiß. So bleiben z. B. „spielt“ (grün → weiß) und „pausiert“ (gelb → orange) unterscheidbar. Mit V2 erscheinen automatisch die echten Farben. Über den ESP32 lässt sich die Firmware nicht aktualisieren, nötig ist ein ST-Link oder ein 3,3-V-USB-UART-Adapter. Anleitung, Verkabelung und Materialliste: [STM32-Firmware auf V2 aktualisieren](docs/stm32-firmware-update.md).
+**Drehgeber und Knopf**
 
-- Alle Displays hängen am **selben SPI-Bus**. Welches Display Daten annimmt, legt der zuständige STM32 über seine Chip-Select-Leitungen fest (I²C-Register `0x01`).
-- Die Komponente leitet jeden LVGL-Flush an die überlappenden Displays weiter. Bei einem CS-Wechsel schreibt sie die Auswahl zweimal und wartet jeweils `cs_delay` (Standard 10 ms). Ein einzelner quittierter Schreibzugriff ließ im Hardware-Test das falsche Display ausgewählt. Am besten eignen sich daher ruhige UIs ohne Daueranimation über viele Displays.
-- Jeder Redraw blockiert die Hauptschleife. LVGL zeichnet ein Objekt auch dann neu, wenn ein Style auf den gleichen Wert gesetzt wird. Periodische Render-Lambdas sollten Farben daher nur bei Änderung setzen (siehe `examples/media-menu/style.h`). Sonst erzeugt jede Sekunde ein Display-Wechsel, und Laufschriften stocken.
+- Drehen läuft direkt an den ESP32 (GPIO4/GPIO5, `rotary_encoder`).
+- Der **Drucktaster des Knopfs** hängt dagegen am Host-STM32 als `KEY5`. Du liest ihn wie eine Taste: `key: knob` (= Host-Taste 5).
+- **BOOT0 des STM32** ist PA14 = SWCLK am SWD-Stecker auf der Rückseite der Tastenplatine, nicht KEY5. Der Knopf liegt an PA12.
+- Tasten lösen also keinen Bootloader aus. Den Bootloader brauchst du nur fürs Firmware-Update.
+
+**LEDs**
+
+- 14 WS2812C pro Modul, 2 je Taste (laut STM32-Firmware):
+  - Taste 1 = LED 0+1
+  - Taste 2 = 3+4
+  - Taste 3 = 6+7
+  - Taste 4 = 9+10
+  - Taste 5 = 12+13
+- Die LEDs 2, 5, 8 und 11 liegen zwischen den Tasten.
+- ⚠️ **LED-Farben brauchen STM32-Firmware V2.**
+  - Die ältere LilyGO-Firmware V1 (Version `0x01`) setzt beim Farbton nur zusätzliche Bits und verwirft Werte über 104.
+  - Die Komponente erkennt V1 und warnt im Log.
+  - Mit V1 zeigt sie warme Farbtöne (Rot, Orange, Gelb, Magenta) orange und kalte (Grün, Cyan, Blau, Violett) weiß. So bleiben z. B. „spielt“ (grün → weiß) und „pausiert“ (gelb → orange) unterscheidbar.
+  - Mit V2 erscheinen automatisch die echten Farben.
+  - Über den ESP32 lässt sich die Firmware nicht aktualisieren. Nötig ist ein ST-Link oder ein 3,3-V-USB-UART-Adapter.
+  - Anleitung, Verkabelung und Materialliste: [STM32-Firmware auf V2 aktualisieren](docs/stm32-firmware-update.md).
+
+**Displays und SPI**
+
+- Alle Displays hängen am **selben SPI-Bus**.
+- Welches Display Daten annimmt, legt der zuständige STM32 über seine Chip-Select-Leitungen fest (I²C-Register `0x01`).
+- Die Komponente leitet jeden LVGL-Flush an die überlappenden Displays weiter.
+- Bei einem CS-Wechsel schreibt sie die Auswahl zweimal und wartet jeweils `cs_delay` (Standard 10 ms). Ein einzelner quittierter Schreibzugriff ließ im Hardware-Test das falsche Display ausgewählt.
+- Am besten eignen sich daher ruhige UIs ohne Daueranimation über viele Displays.
+- Jeder Redraw blockiert die Hauptschleife.
+- LVGL zeichnet ein Objekt auch dann neu, wenn ein Style auf den gleichen Wert gesetzt wird.
+  - Periodische Render-Lambdas sollten Farben daher nur bei Änderung setzen (siehe `examples/media-menu/style.h`).
+  - Sonst erzeugt jede Sekunde ein Display-Wechsel, und Laufschriften stocken.
 - LilyGO empfiehlt bei mehreren Modulen höchstens **10 MHz SPI** (Standard hier).
 
 ## Installation
@@ -128,7 +178,16 @@ Für die Hintergrundbeleuchtung (GPIO1) und den Drehgeber (GPIO4/GPIO5) nimmst d
 | Erweiterungsmodul abziehen und wieder anstecken | Log „disconnected“/„connected“, die Displays zeigen wieder ihren Inhalt | Log und `Extension connected`-Sensor prüfen |
 | Buttons „LED test 1/2“ | LED-Testmuster der STM32-Firmware | – |
 
-**Live-Tuning** (Home Assistant oder Webserver auf Port 80): Mit `CS delay` (Standard 10 ms) und `Read delay` (Standard 0 µs) stellst du das I²C-Timing ein, ohne neu zu flashen. Bildfehler oder Inhalte auf dem falschen Display: `CS delay` erhöhen. Bleibt das Bild sauber, kannst du ihn senken; das macht das Neuzeichnen schneller. Die funktionierenden Werte trägst du danach in deine Konfiguration ein (`cs_delay`, `read_delay`). Über Rückmeldungen dazu freue ich mich (Issue).
+**Live-Tuning** (Home Assistant oder Webserver auf Port 80)
+
+Mit `CS delay` (Standard 10 ms) und `Read delay` (Standard 0 µs) stellst du das I²C-Timing ein, ohne neu zu flashen:
+
+1. Bei Bildfehlern oder Inhalten auf dem falschen Display `CS delay` erhöhen.
+2. Bleibt das Bild sauber, `CS delay` senken. Das macht das Neuzeichnen schneller.
+3. Reagieren Tasten nicht, `Read delay` erhöhen.
+4. Die funktionierenden Werte in deine Konfiguration eintragen (`cs_delay`, `read_delay`).
+
+Über Rückmeldungen dazu freue ich mich (Issue).
 
 ## Konfiguration
 
@@ -236,9 +295,11 @@ Beim Abziehen des Erweiterungsmoduls gehen seine Tasten auf `OFF`.
     clear: true       # übrige LEDs ausschalten
 ```
 
-Aus Lambdas: `id(keyboard).set_key_led(DEVICE_EXT, 3, LED_EFFECT_FADE, 120, 100, 40, 3000);` (Namespace `esphome::tkeyboard_s3_pro`).
-
-Die Effekte berechnet der Hub alle `led_update_interval` und schickt nur Änderungen. Das ist wichtig: Der STM32 arbeitet I²C-Befehle aus einer Warteschlange mit max. 100 Einträgen ab, und zu viele LED-Befehle würden die Display-Umschaltung verzögern. Bei `normal`/`test_*` per `set_led_mode` übernimmt wieder der STM32 die LEDs (in `normal` leuchtet die gedrückte Taste kurz).
+- **Aus Lambdas:** `id(keyboard).set_key_led(DEVICE_EXT, 3, LED_EFFECT_FADE, 120, 100, 40, 3000);` (Namespace `esphome::tkeyboard_s3_pro`).
+- **Effekte:** Der Hub berechnet sie alle `led_update_interval` und schickt nur Änderungen.
+  - Das ist wichtig: Der STM32 arbeitet I²C-Befehle aus einer Warteschlange mit max. 100 Einträgen ab.
+  - Zu viele LED-Befehle würden die Display-Umschaltung verzögern.
+- **Zurück zum STM32:** Bei `normal`/`test_*` per `set_led_mode` übernimmt wieder der STM32 die LEDs. In `normal` leuchtet die gedrückte Taste kurz.
 
 ## Hot-Plug: An- und Abstecken des Erweiterungsmoduls
 
@@ -260,7 +321,8 @@ tkeyboard_s3_pro:
 
 ## Ausrichtung / Layout zur Laufzeit wechseln
 
-Ein Register, das die Lage des Erweiterungsmoduls (horizontal/vertikal) meldet, gibt es in LilyGOs öffentlichem Code nicht. Zur Laufzeit lassen sich aber Anordnung und Drehung ändern, z. B. über einen Schalter in Home Assistant:
+- Ein Register, das die Lage des Erweiterungsmoduls (horizontal/vertikal) meldet, gibt es in LilyGOs öffentlichem Code nicht.
+- Zur Laufzeit lassen sich aber Anordnung und Drehung ändern, z. B. über einen Schalter in Home Assistant:
 
 ```yaml
 select:
@@ -278,9 +340,9 @@ select:
       - lvgl.widget.redraw:
 ```
 
-Passend dazu kannst du per `lvgl.page.show` eine LVGL-Seite für die jeweilige Anordnung zeigen.
-
-Die Fläche (`width`/`height`) ist fest. Sie muss alle Anordnungen umfassen, die du nutzen willst; setze sie dafür explizit, z. B. `width: 1152`, `height: 256`. Weitere Methoden: `set_panel_visible(device, index, bool)` und `set_panel_rotation(degrees)`.
+- Passend dazu kannst du per `lvgl.page.show` eine LVGL-Seite für die jeweilige Anordnung zeigen.
+- Die Fläche (`width`/`height`) ist fest. Sie muss alle Anordnungen umfassen, die du nutzen willst. Setze sie dafür explizit, z. B. `width: 1152`, `height: 256`.
+- Weitere Methoden: `set_panel_visible(device, index, bool)` und `set_panel_rotation(degrees)`.
 
 ## USB-HID (Makro-Tastatur)
 
@@ -332,25 +394,75 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 
 **Hinweise:**
 
-- **Tastaturlayout:** HID überträgt Tastenpositionen, keine Zeichen. Der PC übersetzt sie mit seinem eingestellten Layout. `type_text` rechnet deshalb für `us` oder `de` um. Beim deutschen Layout sind Y und Z vertauscht, Umlaute, ß, §, ° und € werden unterstützt, `^` und `` ` `` über Tottaste + Leertaste. Zeichen, die das Layout nicht kennt, werden übersprungen und geloggt. `tinyusb_keyboard.press` mit `key: z` sendet dagegen immer die physische US-Taste Z, auf einem deutschen PC also „y“.
-- **Timing:** Drücken und Loslassen in derselben Aktionsliste brauchen ein `delay: 20ms` dazwischen, sonst kann der Tastendruck verloren gehen. `type_text` reiht die Tasten in eine Warteschlange ein und arbeitet sie im Abstand von `key_delay` ab. Die Aktion kehrt sofort zurück, nachfolgende Aktionen warten also nicht, bis alles getippt ist.
-- **USB-Port:** TinyUSB belegt den USB-OTG-Port. Logs gehen dann über `USB_SERIAL_JTAG` oder WLAN. Beide teilen sich beim S3 aber den USB-PHY und die einzige Buchse. Ob serielle Logs neben HID ankommen, ist noch nicht auf Hardware geprüft; im Zweifel die Logs per WLAN/API lesen. Zum Flashen per Kabel das Gerät mit gedrückter BOOT-Taste anstecken. Danach geht es per OTA.
+- **Tastaturlayout:**
+  - HID überträgt Tastenpositionen, keine Zeichen. Der PC übersetzt sie mit seinem eingestellten Layout.
+  - `type_text` rechnet deshalb für `us` oder `de` um.
+  - Beim deutschen Layout sind Y und Z vertauscht. Umlaute, ß, §, ° und € werden unterstützt, `^` und `` ` `` über Tottaste + Leertaste.
+  - Zeichen, die das Layout nicht kennt, werden übersprungen und geloggt.
+  - `tinyusb_keyboard.press` mit `key: z` sendet dagegen immer die physische US-Taste Z, auf einem deutschen PC also „y“.
+- **Timing:**
+  - Drücken und Loslassen in derselben Aktionsliste brauchen ein `delay: 20ms` dazwischen, sonst kann der Tastendruck verloren gehen.
+  - `type_text` reiht die Tasten in eine Warteschlange ein und arbeitet sie im Abstand von `key_delay` ab.
+  - Die Aktion kehrt sofort zurück. Nachfolgende Aktionen warten also nicht, bis alles getippt ist.
+- **USB-Port:**
+  - TinyUSB belegt den USB-OTG-Port. Logs gehen dann über `USB_SERIAL_JTAG` oder WLAN.
+  - Beide teilen sich beim S3 aber den USB-PHY und die einzige Buchse.
+  - Ob serielle Logs neben HID ankommen, ist noch nicht auf Hardware geprüft. Im Zweifel die Logs per WLAN/API lesen.
+  - Zum Flashen per Kabel das Gerät mit gedrückter BOOT-Taste anstecken. Danach geht es per OTA.
 - `tinyusb_keyboard` und `usb_cdc_acm` schließen sich gegenseitig aus. Eine Maus wird nicht unterstützt.
 
 ## Beispiel: VLC per HTTP steuern
 
-Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Befehle direkt an VLC auf dem Laptop. USB dient nur für Strom, Flashen und Logs. Erweiterungsmodul, Home Assistant und USB-HID sind nicht nötig.
+- Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Befehle direkt an VLC auf dem Laptop.
+- USB dient nur für Strom, Flashen und Logs.
+- Erweiterungsmodul, Home Assistant und USB-HID sind nicht nötig.
 
-- Drehregler im Uhrzeigersinn / gegen den Uhrzeigersinn: **VLC-Lautstärke** um ca. 5 Prozentpunkte erhöhen / senken.
-- **H1**: aktueller Titel (oder Dateiname) mit verstrichener Zeit, plus Gesamtdauer, falls VLC eine meldet (bei Streams ohne Zeitangabe zählt die Tastatur die Wiedergabezeit selbst ab Titelwechsel bzw. Start). Die Anzeige aktualisiert sich auch bei Änderungen direkt in VLC. Lange Titel werden gekürzt.
-- **H2**: vorheriger Titel. **H3**: nächster Titel. **H4**: Wiedergabe stoppen oder aus dem Stopp-Zustand starten. Das Symbol auf H4 folgt dem VLC-Status.
+**Bedienung**
+
+- **Drehregler** im Uhrzeigersinn / gegen den Uhrzeigersinn: **VLC-Lautstärke** um ca. 5 Prozentpunkte erhöhen / senken.
+- **H1:** aktueller Titel (oder Dateiname) mit verstrichener Zeit, plus Gesamtdauer, falls VLC eine meldet.
+  - Bei Streams ohne Zeitangabe zählt die Tastatur die Wiedergabezeit selbst ab Titelwechsel bzw. Start.
+  - Die Anzeige aktualisiert sich auch bei Änderungen direkt in VLC.
+  - Lange Titel werden gekürzt.
+- **H2:** vorheriger Titel.
+- **H3:** nächster Titel.
+- **H4:** Wiedergabe stoppen oder aus dem Stopp-Zustand starten. Das Symbol auf H4 folgt dem VLC-Status.
 - **Untertitel** schaltet die Tastatur bei jedem neuen Playlist-Eintrag ab (`subtitle_track&val=-1`). Wer sie danach in VLC wieder einschaltet, behält sie bis zum nächsten Eintrag.
-- **Playlist-Auswahl:** Ein Druck auf **H1** lädt die VLC-Playlist und zeigt fünf Einträge pro Seite auf H1; der laufende Eintrag ist vorausgewählt und grün. H1 und der Drehregler leuchten dabei orange. Drehen wählt einen Eintrag (am Ende geht es vorn weiter), **H2/H3** blättern eine Seite zurück/vor, ein **Druck auf den Drehregler** startet den Eintrag. Ein weiterer Druck auf H1 oder 30 Sekunden ohne Bedienung schließen die Liste. Auch große Playlists (getestet mit ~2500 Einträgen / 600 kB JSON) werden blockweise gelesen und kompakt im PSRAM abgelegt ([`vlc_playlist.h`](examples/vlc-http/vlc_playlist.h)). Titel und Einträge nutzen Montserrat mit lateinischem Zeichensatz, Umlaute und Akzente werden also angezeigt.
-- Unter `http://t-keyboard-vlc.local/` lassen sich die **Displayhelligkeit** und die **gedimmte Helligkeit** einstellen; beide Werte bleiben nach einem Neustart erhalten. Nach zehn Minuten im Stopp-Zustand geht die Hintergrundbeleuchtung aus. Ein Druck auf eine Host-Taste oder den Drehregler weckt sie mit der letzten Helligkeit, ohne dabei einen VLC-Befehl zu senden.
-- Nach einer Minute ohne Tastendruck oder Drehbewegung sinkt die Hintergrundbeleuchtung auf „Helligkeit gedimmt“ (Standard 25 % der eingestellten, wahrgenommenen Helligkeit). Die nächste Bedienung stellt die eingestellte Helligkeit wieder her.
-- Die Tasten-LEDs zeigen den Status: H1 grün bei Wiedergabe, gelb bei Pause; H2/H3 leuchten gedimmt cyan, solange VLC erreichbar ist, und blitzen beim Drücken hell auf; H4 leuchtet passend zum Symbol grün oder korallrot. Der Drehregler leuchtet beim Drehen oder Drücken kurz warmweiß. Bei ausgeschalteter Hintergrundbeleuchtung bleiben die LEDs aus.
 
-1. In VLC **Werkzeuge → Einstellungen → Einstellungen anzeigen: Alle** öffnen. Unter **Interface → Hauptinterfaces** das **Web**-Interface aktivieren. Unter **Hauptinterfaces → Lua → Lua-HTTP** ein eigenes Passwort setzen. Speichern, VLC vollständig neu starten und mindestens zwei Titel in die Playlist laden.
+**Playlist-Auswahl**
+
+- Ein Druck auf **H1** lädt die VLC-Playlist und zeigt fünf Einträge pro Seite auf H1.
+- Der laufende Eintrag ist vorausgewählt und grün.
+- H1 und der Drehregler leuchten dabei orange.
+- **Drehen** wählt einen Eintrag (am Ende geht es vorn weiter).
+- **H2/H3** blättern eine Seite zurück/vor.
+- Ein **Druck auf den Drehregler** startet den Eintrag.
+- Ein weiterer Druck auf H1 oder 30 Sekunden ohne Bedienung schließen die Liste.
+- Auch große Playlists (getestet mit ~2500 Einträgen / 600 kB JSON) werden blockweise gelesen und kompakt im PSRAM abgelegt ([`vlc_playlist.h`](examples/vlc-http/vlc_playlist.h)).
+- Titel und Einträge nutzen Montserrat mit lateinischem Zeichensatz. Umlaute und Akzente werden also angezeigt.
+
+**Helligkeit und Abschalten**
+
+- Unter `http://t-keyboard-vlc.local/` lassen sich die **Displayhelligkeit** und die **gedimmte Helligkeit** einstellen. Beide Werte bleiben nach einem Neustart erhalten.
+- **Dimmen:** Nach einer Minute ohne Tastendruck oder Drehbewegung sinkt die Hintergrundbeleuchtung auf „Helligkeit gedimmt“ (Standard 25 % der eingestellten, wahrgenommenen Helligkeit). Die nächste Bedienung stellt die eingestellte Helligkeit wieder her.
+- **Abschalten:** Nach zehn Minuten im Stopp-Zustand geht die Hintergrundbeleuchtung aus.
+- **Wecken:** Ein Druck auf eine Host-Taste oder den Drehregler weckt sie mit der letzten Helligkeit, ohne dabei einen VLC-Befehl zu senden.
+
+**Tasten-LEDs**
+
+- H1: grün bei Wiedergabe, gelb bei Pause.
+- H2/H3: leuchten gedimmt cyan, solange VLC erreichbar ist, und blitzen beim Drücken hell auf.
+- H4: leuchtet passend zum Symbol grün oder korallrot.
+- Drehregler: leuchtet beim Drehen oder Drücken kurz warmweiß.
+- Bei ausgeschalteter Hintergrundbeleuchtung bleiben die LEDs aus.
+
+**Einrichtung**
+
+1. VLC-Web-Interface aktivieren:
+   1. In VLC **Werkzeuge → Einstellungen → Einstellungen anzeigen: Alle** öffnen.
+   2. Unter **Interface → Hauptinterfaces** das **Web**-Interface aktivieren.
+   3. Unter **Hauptinterfaces → Lua → Lua-HTTP** ein eigenes Passwort setzen.
+   4. Speichern, VLC vollständig neu starten und mindestens zwei Titel in die Playlist laden.
 2. Im Browser auf dem Laptop `http://127.0.0.1:8080/requests/status.json` öffnen. Im Anmeldedialog:
    - **Benutzername:** Feld leer lassen. Du brauchst weder ein VLC-Konto noch deinen Laptop-Benutzernamen.
    - **Passwort:** Das in Schritt 1 gesetzte Lua-HTTP-Passwort eingeben.
@@ -395,14 +507,51 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
 
 ## Beispiel: Bedienpanel mit Medien, Zuhause, Spielen und Arbeit
 
-[`media-menu.yaml`](examples/media-menu/media-menu.yaml) ist ein Bedienpanel mit einem Konzept für zwei Einsätze: in der Familie nur mit dem Host-Modul (Medien, Home Assistant, Spiele) und im Büro mit Erweiterungsmodul (alles vom Host plus die fünf wichtigsten Aktionen der Ansicht auf E1–E5, siehe [unten](#mit-erweiterungsmodul-e1e5)). Überall gelten dieselben Regeln:
+[`media-menu.yaml`](examples/media-menu/media-menu.yaml) ist ein Bedienpanel mit einem Konzept für zwei Einsätze:
 
-- H1–H4 öffnen bzw. lösen aus, was ihr Display zeigt.
-- Der Drehregler ändert den Wert der Ansicht (Lautstärke, Helligkeit, Listeneintrag, Timer).
+- **Familie:** nur mit dem Host-Modul (Medien, Home Assistant, Spiele).
+- **Büro:** mit Erweiterungsmodul. Alles vom Host plus die fünf wichtigsten Aktionen der Ansicht auf E1–E5, siehe [unten](#mit-erweiterungsmodul-e1e5).
+
+### Bedienregeln
+
+Überall gelten dieselben Regeln:
+
+- **H1–H4** öffnen bzw. lösen aus, was ihr Display zeigt.
+- **Drehregler drehen** ändert den Wert der Ansicht (Lautstärke, Helligkeit, Listeneintrag, Timer).
 - **Ein Druck auf den Drehregler führt zur vorherigen Ansicht, Halten zurück zum Hauptmenü.**
-- Die Druckanzeigen liegen unten mittig, unter dem orangen Strich auf der Tastenkappe und genauso lang. Ein grauer Strich zeigt, dass die Taste kurz gedrückt werden kann; beim Drücken leuchtet er kurz weiß. Graue Punkte links und rechts davon bis in die unteren Ecken zeigen, dass sie auch lang gedrückt werden kann. Mit dem Fortschrittsrahmen (Timer, Lautstärke usw.), der mit etwas Abstand links, oben und rechts am Rand entlangläuft, ergibt das einen abgerundeten Rahmen. Die Displays E1–E5 des Erweiterungsmoduls zeigen den Strich genauso. Ohne Markierung hat die Taste gerade keine Funktion. Blättert eine Taste durch eine feste Zahl von Ansichten (Wetter mit Innen und Vorhersagetagen, Modus in ABC und Zahlen, Auswahl in den Optionen), zeigt sie stattdessen mittig einen kleinen Punkt pro Ansicht; der aktuelle ist farbig.
-- Werte stehen als Anzeige am Bildschirmrand (links hoch, oben entlang, rechts runter): Helligkeit und Last in Zuhause, Restzeit des Timers, Wiedergabeposition in VLC und Sonos (Sonos zeigt beim Ändern kurz die Lautstärke in Blau) und der Wert der Einstellung in den Optionen.
-- Jeder Bereich hat seine Farbe (Symbole und Tasten-LEDs): Medien blau, Zuhause gelb-orange, Spiele lila, Arbeit grün.
+- **Farbe je Bereich** (Symbole und Tasten-LEDs):
+  - Medien blau
+  - Zuhause gelb-orange
+  - Spiele lila
+  - Arbeit grün
+
+**Druckanzeigen**
+
+- Sie liegen unten mittig, unter dem orangen Strich auf der Tastenkappe, und sind genauso lang.
+- **Grauer Strich:** Die Taste kann kurz gedrückt werden. Beim Drücken leuchtet er kurz weiß.
+- **Graue Punkte** links und rechts davon bis in die unteren Ecken: Die Taste kann auch lang gedrückt werden.
+- Der Fortschrittsrahmen (Timer, Lautstärke usw.) läuft mit etwas Abstand links, oben und rechts am Rand entlang. Zusammen mit dem Strich ergibt das einen abgerundeten Rahmen.
+- Die Displays E1–E5 des Erweiterungsmoduls zeigen den Strich genauso.
+- **Ohne Markierung** hat die Taste gerade keine Funktion.
+- **Punkte statt Strich:** Blättert eine Taste durch eine feste Zahl von Ansichten, zeigt sie mittig einen kleinen Punkt pro Ansicht. Der aktuelle ist farbig.
+  - Beispiele: Wetter mit Innen und Vorhersagetagen, Modus in ABC und Zahlen, Auswahl in den Optionen.
+
+**Langer Tastendruck**
+
+- Tasten mit langem Tastendruck haben die gepunktete Verlängerung, z. B. H1 in BT-Control und Sonos, H4 in VLC während der Wiedergabe.
+- Beim Halten wird der Strich weiß und wächst entlang der Punkte nach links und rechts bis in die Ecken.
+- Ist er dort angekommen, ist der lange Tastendruck ausgelöst (nach 0,6 Sekunden, in den Optionen einstellbar).
+- Wer vorher loslässt, löst die normale Funktion aus.
+
+**Werte am Bildschirmrand** (links hoch, oben entlang, rechts runter)
+
+- Helligkeit und Last in Zuhause
+- Restzeit des Timers
+- Wiedergabeposition in VLC und Sonos (Sonos zeigt beim Ändern kurz die Lautstärke in Blau)
+- Wert der Einstellung in den Optionen
+- **Lautstärke:** Beim Drehen in VLC und Sonos zeigt ein Bogen am Displayrand kurz die Lautstärke, rot bei Stummschaltung.
+
+### Tastenbelegung
 
 | Ebene | H1 | H2 | H3 | H4 | Drehregler drehen |
 |---|---|---|---|---|---|
@@ -423,122 +572,631 @@ Mit [`vlc-http.yaml`](examples/vlc-http/vlc-http.yaml) sendet das Host-Modul Bef
 | 2 ABC / Zahlen / Farben | Ergebnis; zieht das nächste | bisher gezogen | Modus (ABC: alle 26 / ohne Q, X, Y; Zahlen: 1–6 / 1–10 / 1–100) | neue Runde | – |
 | 3 Geräteauswahl | Liste; verbindet den ausgewählten Eintrag | Neues Gerät koppeln (60 s) | Gerät entfernen (zweimal drücken) | Details zum Eintrag | Eintrag wählen |
 
-- **VLC** funktioniert wie im [VLC-Beispiel](#beispiel-vlc-per-http-steuern) und nutzt dieselben Secrets. **H4** pausiert bzw. setzt fort (das Symbol zeigt Pause während der Wiedergabe, sonst Play); langes Drücken stoppt. Ausnahme in der Playlist: **H1** startet den ausgewählten Eintrag, der Druck auf den Drehregler schließt die Playlist (zurück zur VLC-Ansicht). Zu lange Titel laufen beim ausgewählten Eintrag als Lauftext durch. Der VLC-Status wird nur abgefragt, solange die VLC-Ansicht offen ist.
-- **BT-Control** meldet sich per Bluetooth LE als Tastatur „T-Keyboard“ (HID over GATT, nur Medientasten) und sendet die Tasten an den gekoppelten PC. Einmalig in den Bluetooth-Einstellungen des PCs „Gerät hinzufügen“ wählen und „T-Keyboard“ koppeln (ohne PIN). Danach verbindet sich der PC von selbst wieder. Smartphones (Android) funktionieren ebenso, auch nach einem Neustart der Tastatur. Android leitet Play/Pause, Titelwechsel und Stummschalten nur an eine App weiter, die auf dem Handy selbst abspielt; bei Wiedergabe auf einem anderen Gerät (z. B. Sonos, Spotify Connect) wirkt nur die Lautstärke. H1 zeigt den Namen des verbundenen PCs (die Tastatur liest ihn über die bestehende Verbindung beim PC aus) oder „nicht verbunden“; die Tasten leuchten blau, solange ein PC verbunden ist. Ohne Verbindung blitzt die gedrückte Taste rot. Play/Pause leuchtet hell weiß, solange die Wiedergabe vermutlich läuft: Der PC meldet über Bluetooth keinen Wiedergabestatus, deshalb zählt die Tastatur nur ihre eigenen Play/Pause-Drücke mit (nach dem Verbinden gilt „pausiert“). Wird am PC selbst pausiert, stimmt die Anzeige bis zum nächsten Druck nicht.
-- **Geräteauswahl** (H1 in BT-Control lang drücken): Die Liste zeigt „Alle Geräte“ und die gekoppelten PCs; `>` markiert die Wahl, grün ist der verbundene PC. **H1** wählt den Eintrag: Danach darf sich nur dieser PC verbinden (ein anderer wird getrennt), bei „Alle Geräte“ jeder gekoppelte PC. **H2** öffnet für 60 Sekunden die Kopplung eines neuen PCs; ein verbundener PC wird dafür getrennt, bereits gekoppelte PCs werden in dieser Zeit abgewiesen. **H3** entfernt die Kopplung des ausgewählten PCs nach einem zweiten Druck. Die Auswahl und die Gerätenamen bleiben nach einem Neustart erhalten. Einschränkung: PCs mit wechselnder (privater) Bluetooth-Adresse lassen sich eventuell nicht einzeln wählen; dann „Alle Geräte“ nutzen.
-- **Sonos** steuert einen Sonos-Raum direkt über dessen UPnP-Schnittstelle (Port 1400) im LAN, ohne Konto oder Home Assistant. Beim ersten Öffnen sucht die Tastatur die Lautsprecher per SSDP und zeigt die Räume; **H1** wählt einen Raum, die Wahl bleibt nach einem Neustart erhalten (Raumwechsel: H1 lang drücken). Befehle gehen an den Koordinator der Gruppe, der Drehregler ändert die Gruppenlautstärke (wird 2 Sekunden lang angezeigt). H1 zeigt Raum, Titel und Interpret; bei Radio den Song (falls der Sender ihn meldet) und darunter den Sendernamen statt Stream-Adresse oder Dateiname. Hinter dem Text erscheint gedimmt das Senderlogo bzw. das Cover. Ein Druck auf **H1** öffnet die Quellen mit dem gerade laufenden Eintrag vorausgewählt; **H1** spielt den gewählten Eintrag, **H2/H3** blättern, das Logo des markierten Eintrags erscheint im Hintergrund. Oben stehen die Radiosender aus der YAML (Deutschlandfunk, SWR3, 1LIVE, hr3, HIT RADIO FFH, sunshine live, Radio TEDDY), darunter die Sonos-Favoriten. Die Sender stehen im `on_boot`-Block als `sonos::add_station("Name", "http://…", "http://…/logo.png")` (Logo optional, PNG oder JPEG; die Beispiele nutzen die TuneIn-Logos, die Sonos-Favoriten bringen ihr Bild selbst mit); jede direkte MP3/AAC-Stream-Adresse funktioniert, am zuverlässigsten mit `http://`. Sonos spielt sie ohne App und ohne Konto. Favoriten, die Sonos nur in der eigenen App öffnen kann, werden ausgeblendet: Das sind Verknüpfungen auf Ordner von Diensten wie den Sonos-Radio-Kategorien. Einzelne Sender, Playlists oder Alben, die in der Sonos-App als Favorit gespeichert sind (z. B. eine Spotify-Playlist oder ein TuneIn-Sender), spielt die Tastatur dagegen ab. In Spotify oder Sonos Radio blättern kann sie nicht, weil diese Dienste nur über ihre Cloud-Anmeldung durchsuchbar sind. Ist der Raum nicht mehr erreichbar (z. B. neue IP-Adresse), sucht die Tastatur ihn erneut.
-- **IPTV** nutzt die Fernbedienung von [IPTVnator](https://github.com/4gray/iptvnator) (ab 0.26, **Einstellungen → Remote** aktivieren, Port 8765; Secret `iptvnator_base_url`, z. B. `http://192.168.1.50:8765`). H1 zeigt Senderlogo, Sendername, laufende Sendung und deren Uhrzeit, ihr Fortschritt läuft am Displayrand mit; der Status wird alle 2 Sekunden abgefragt. **H2/H3** schalten einen Sender zurück/vor; unter dem Pfeil steht der Name des Senders, auf den sie schalten. Meldet der Player keine eigene Lautstärkesteuerung (`supportsVolume: false`), steuern Drehregler und **H4** per Bluetooth die Lautstärke und Stummschaltung des PCs (BT-Control muss verbunden sein). Senderliste und Logos liefert die IPTVnator-API nicht. Die Tastatur fragt sie deshalb beim Öffnen der Ansicht (höchstens alle 6 Stunden) direkt beim Xtream-Anbieter ab, für eine Kategorie: Secret `iptv_xtream_url` = `https://server/player_api.php?username=…&password=…&action=get_live_streams&category_id=…`. Die Kategorie-ID der in IPTVnator genutzten Gruppe steht in der Antwort von `action=get_live_categories`. Die Nummer `num` entspricht IPTVnators Kanalnummer. **H1 lang drücken** öffnet die Senderliste (laufender Sender grün, Drehregler wählt, H2/H3 blättern um fünf (Pfeile links/rechts), H1 schaltet um, Druck auf den Drehregler oder 30 Sekunden ohne Bedienung schließen sie). Mit Logo (PNG, am besten hell auf transparentem Grund) ersetzt es auf H1 den Sendernamen, die Sendung bekommt zwei Zeilen. Fehlt der Titel in IPTVnators Status, nimmt H1 Sendung, Uhrzeit und Fortschritt aus dem eigenen EPG. Mit Erweiterungsmodul zeigen E1–E5 die ersten fünf Sender bzw. die aktuelle Seite der Senderliste: oben der Name, darunter die laufende Sendung und direkt darunter klein die nächste (je höchstens zwei Zeilen); der Fortschritt der laufenden Sendung läuft am Displayrand mit, unten erscheint gedimmt das Senderlogo (nicht bei Logos mit undurchsichtigem Hintergrund). Der laufende Sender ist grün, der markierte orange. Das EPG kommt pro Sender per `action=get_short_epg&limit=6` (die nächsten sechs Sendungen) vom selben Xtream-Anbieter und liegt für alle Sender der Kategorie im PSRAM. Auch alle Logos lädt die Tastatur einmal, verkleinert sie auf höchstens 100×48 Pixel und behält sie im PSRAM; ein Senderwechsel zeigt das Logo deshalb sofort. Fehlende Logos (404) fragt sie nach 6 Stunden erneut an, andere Fehler nach 30 Minuten (der Sender auf H1 nach einer Minute). Alle Abfragen laufen nacheinander in einer eigenen Task auf dem zweiten Prozessorkern, über eine offen gehaltene HTTPS-Verbindung (Keep-alive); dort werden auch das JSON (nur Titel und Zeiten) und die PNGs dekodiert. Die Bedienung blockieren sie dadurch nicht. Zuerst kommen Logo und EPG des Senders auf H1, dann die Sender auf E1–E5, danach im Hintergrund alle anderen, auch in anderen Ansichten, eine Abfrage pro Sekunde. Die Senderliste wird dafür auch ohne Öffnen der Ansicht geladen: nach dem Start und alle 6 Stunden, jeweils erst nach 10 Sekunden ohne Bedienung, weil sie noch im Hauptprogramm abgefragt wird. Beim Blättern stehen die Sendungen so meist schon bereit. Neu geholt wird das EPG eines Senders nach 2 Stunden oder wenn keine nächste Sendung mehr bekannt ist, nach einem Fehler nach 30 Minuten (sichtbare Sender nach 2 Minuten). Die TLS-Puffer liegen per `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC` im PSRAM.
-- **Spiele** ziehen per Druck auf **H1** einen Zufallswert: Gut eine Sekunde lang laufen zufällige Werte durch, die immer langsamer werden; dann rastet das Ergebnis mit einem kurzen Zoom ein (H1 leuchtet währenddessen in wechselnden Farben). **H2** zeigt die bisher gezogenen Werte und einen Zähler, **H3** wechselt den Modus (startet eine neue Runde), **H4** startet eine neue Runde. Jedes Spiel behält seinen Verlauf, bis es neu gestartet wird.
-  - **ABC** zieht Buchstaben ohne Wiederholung, z. B. für „Stadt, Land, Fluss“, wahlweise ohne Q, X und Y. Sind alle gezogen, beginnt die nächste Runde automatisch.
-  - **Zahlen** würfeln mit Wiederholung im Bereich 1–6, 1–10 oder 1–100; H2 zeigt die letzten Würfe, den neuesten zuerst.
-  - **Farben** zieht eine von sechs Farben (Rot, Gelb, Grün, Blau, Orange, Lila): H1 füllt sich mit der Farbe und zeigt ihren Namen, die LED von H1 leuchtet passend. Dieselbe Farbe kommt nie zweimal hintereinander.
-- **Mehr** (H4 in Spiele, [`arcade.h`](examples/media-menu/arcade.h)) enthält drei Spiele für H1–H4; der Drehreglerknopf geht zurück. H4 der Auswahl zeigt die Rekorde (nur bis zum nächsten Neustart).
-  - **Reaktion**: Eine Taste drücken, dann leuchtet nach 1,5–4 Sekunden eine zufällige Taste grün (Display und LED). Wer sie trifft, sieht seine Reaktionszeit in ms und den Rekord. Zu früh oder die falsche Taste: Das Display wird rot.
-  - **Simon**: H1 rot, H2 gelb, H3 grün, H4 blau. Die Tastatur spielt eine Folge vor (Display und LED leuchten auf), man drückt sie nach; jede Runde kommt eine Farbe dazu und das Tempo zieht an. Ein Fehler beendet das Spiel mit Länge und Rekord, jede Taste startet neu. Mit Erweiterungsmodul spielen Reaktion und Simon auf allen neun Tasten (Simon: E1 orange, E2 lila, E3 türkis, E4 pink, E5 weiß); wird das Modul im Spiel an- oder abgesteckt, beginnt das Spiel neu.
-  - **Quiz** für Kinder: H1 stellt die Frage, H2–H4 sind die Antworten. Richtig wird grün, falsch rot (die richtige grün), nach gut einer Sekunde kommt die nächste Frage; oben auf H1 steht der Punktestand. Der Drehregler wechselt die Kategorie: Rechnen bis 10, 20 oder 100 (Plus und Minus), Anlaut (Bild, welcher Anfangsbuchstabe?), Buchstabe (welches Bild beginnt mit dem Buchstaben?), Farben (welche Farbe ist das?) und Uhrzeit (analoge Uhr, volle und halbe Stunden). Die Bilder stammen aus den Material Design Icons, z. B. Apfel, Hund, Katze, Fisch, Rakete oder Zug. Mit Erweiterungsmodul zeigen E1–E5 die letzten fünf Antworten (neueste auf E1): grün „Richtig“ bzw. rot „Falsch“ mit der Lösung (z. B. „7+3=10“, „15:30“), bei Anlaut und Buchstabe das Bild in Grün oder Rot mit dem Buchstaben; die LEDs leuchten passend.
-- **Zuhause** schaltet Szenen, Lichter und Schalter in Home Assistant, und zwar die des aktuellen **Standorts** (Stenkulla oder Winden; oben auf H1 angezeigt, im Hauptmenü als kleine Fahne oben rechts auf Zuhause: Schweden bzw. Deutschland). Die Einträge stehen im `on_boot`-Block als `home::add(home::STENKULLA|WINDEN, home::SCENE|LIGHT|SWITCH, "entity_id", "Name", favorit)`. Als Szene gehen auch Skripte, als Schalter auch `input_boolean`. Bei Steckdosen mit Leistungsmessung kommt der Leistungssensor (in W) als letztes Argument dazu; H3 zeigt im eingeschalteten Zustand statt „an“ die Leistung (unter 1 kW in W, sonst in kW), so wie Lichter ihre Helligkeit. Eine Anzeige am Bildschirmrand von H2 und H3 (links hoch, oben entlang, rechts runter) zeigt die Helligkeit bzw. die Last der Steckdose (grün, bezogen auf 3,7 kW); Schalter ohne Messung haben im eingeschalteten Zustand eine volle Anzeige. Steckdosen (`switch.*`) schalten erst nach Bestätigung: Der erste Druck (H3 oder Favorit auf dem Erweiterungsmodul) zeigt „an?“ bzw. „aus?“, ein zweiter Druck innerhalb von 3 Sekunden schaltet. Zustand und Helligkeit kommen live aus Home Assistant. H4 ist eine Wetterkachel (Substitutionen `weather_stenkulla`, `weather_winden`): Hintergrund mit Farbverlauf und ein Symbol aus mehreren farbigen Ebenen je nach Wetterlage (`home::weather_art`), dazu Standort, Temperatur sowie Höchst-/Tiefstwert und Zustand des Tages. Jeder weitere Druck blättert weiter: zuerst Innen (Innentemperatur groß, darunter Außentemperatur und Wind), dann die Vorhersage für die nächsten fünf Tage, ein Tag pro Ansicht (Wochentag, Höchst- und Tiefstwert, Niederschlag), danach wieder die aktuelle Ansicht. Nach 15 Sekunden ohne Druck geht es von selbst zurück. Die Vorhersage holt die Tastatur alle 30 Minuten per `weather.get_forecasts` vom Home Assistant des Standorts (nach einem Fehler nach 2 Minuten erneut; braucht Home Assistant 2025.10 oder neuer). Die Innentemperatur kommt aus `indoor_stenkulla` bzw. `indoor_winden`. Den Standort wählt die Tastatur nach dem WLAN-Namen (Substitutionen `site_stenkulla_ssids`, `site_winden_ssids`; in einem unbekannten WLAN bleibt der letzte). In den Optionen lässt er sich unter „Standort“ fest einstellen (Auto, Stenkulla, Winden). Sind beide Home-Assistant-Instanzen verbunden, gehen die Aktionen nur an die des Standorts: Stenkulla erkennt die Tastatur an der Adresse (`ha_stenkulla_peers`), jede andere Verbindung zählt als Winden. Kennen beide dieselbe Entity-ID (z. B. eine veraltete, gespiegelte Kopie), überschreibt deren „unavailable“ keinen echten Zustand. Ohne Home Assistant funktioniert alles andere; Zuhause zeigt dann unbekannte Zustände.
-- **Arbeit**: H1 ist ein Timer mit Fortschrittsanzeige am Bildschirmrand (Drehregler: Dauer; grün, in den letzten 2 Minuten rot, pausiert orange; ist er abgelaufen, blinken die beiden LEDs der Timer-Taste abwechselnd rot), H2 zeigt Uhrzeit und den nächsten Termin aus `work_calendar` (heute mit Uhrzeit, sonst „morgen“, „übermorg.“, „in 3 T“; ein Beginn um 00:00 gilt als ganztägig). Jeder Druck auf H2 blättert durch die nächsten 10 Termine aller Kalender aus `on_boot` (`calendar::add(entity, Name, Farbe)`, z. B. Arbeit, Familie, Charlotte und die Müllabfuhr) (der aktuelle Ansichtspunkt unten in der Farbe des jeweiligen Kalenders) mit Kalendername, Titel (zu lange Titel laufen durch), Tag und Uhrzeit; nach 15 s geht es zurück zur Uhr. Mehrtägige laufende Einträge (z. B. Ferien) heißen „läuft“. Die Termine kommen per `calendar.get_events` (60 Tage voraus, sobald sich ein Home Assistant verbindet, alle 15 Minuten und bei jeder Änderung des nächsten Termins) von dem Home Assistant, der die Kalender kennt; die Integration braucht dafür die Erlaubnis für Aktionen. Jede Antwort ersetzt nur die Termine der Kalender dieses Home Assistant. Die Termine liegen zusätzlich im Flash, so sind sie nach einem Neustart sofort da, auch wenn sich der Home Assistant in Winden erst nach einigen Sekunden über den Tunnel verbindet. H3 schaltet das Mikrofon des PCs systemweit stumm und wieder an (per Bluetooth, der PC ist wie bei BT-Control gekoppelt): Die Tastatur sendet F20, das Linux als Mikrofon-Stumm-Taste (XF86AudioMicMute) versteht und KDE Plasma (z. B. CachyOS) standardmäßig für alle Mikrofone nutzt. Den Zustand kennt die Tastatur nicht. Wer die Tastatur vor dieser Änderung gekoppelt hat, muss sie eventuell neu koppeln, weil der PC die alte Tastenbeschreibung (nur bis 0x65) zwischenspeichert, H4 schaltet die Zeiterfassung (`work_time_tracking`, z. B. ein `input_boolean`), lang gedrückt öffnet es die Copilot-Ansicht (siehe unten).
-- **Copilot-Chats**: Ein kleiner Dienst auf dem PC ([`copilot-status/copilot_status.py`](examples/media-menu/copilot-status/copilot_status.py), nur Python-Standardbibliothek) liest den Zustand der GitHub-Copilot-Sitzungen aus `~/.copilot/session-state/` (Copilot CLI und das Agents-Fenster von VS Code, nicht das klassische Chat-Panel) und liefert unter `/api/sessions` nur Name, Repository, Zustand und Zeitpunkt, keine Inhalte. Zustände: **wartet** (der Chat stellt eine Rückfrage, orange), **arbeitet** (blau), **fertig** (grün). Die Tastatur fragt ihn alle 5 Sekunden ab (Secret `copilot_status_url`, z. B. `http://192.168.1.127:8766`; ist er nicht erreichbar, seltener). Ein Badge auf der Arbeit-Kachel im Hauptmenü und auf der Zeiterfassung zeigt die Anzahl: orange, wenn ein Chat wartet, sonst grün für neu fertige Chats, sonst blau für laufende. Wartet ein Chat, pulsiert H4 orange, ist einer neu fertig, grün. **Arbeit → H4 lang drücken** öffnet die Ansicht: H1 fasst zusammen, H2–H4 (mit Erweiterungsmodul zusätzlich E1–E5) zeigen je einen Chat mit Zustand, Alter, Titel und Repository, die LEDs leuchten in der Farbe des Zustands. Der Drehregler blättert, ein Druck darauf führt zurück. Das Öffnen quittiert die fertigen Chats. Einrichtung als systemd-User-Dienst (`--allow` lässt nur diese Adressen zu):
+### Medien
 
-  ```bash
-  install -Dm644 examples/media-menu/copilot-status/copilot_status.py ~/.local/share/copilot-status/copilot_status.py
-  install -Dm644 examples/media-menu/copilot-status/copilot-status.service ~/.config/systemd/user/copilot-status.service
-  # IP der Tastatur in ExecStart (--allow) anpassen, dann:
-  systemctl --user daemon-reload && systemctl --user enable --now copilot-status
-  ```
-- **Schriften**: Zahlen und große Werte in [Outfit](https://fonts.google.com/specimen/Outfit), Beschriftungen in [Barlow Semi Condensed](https://fonts.google.com/specimen/Barlow+Semi+Condensed) (beide von Google Fonts, beim Kompilieren geladen), Symbole aus den Material Design Icons.
-- **Optionen** (H4 im Hauptmenü lang drücken): Displayhelligkeit (10–100 %), gedimmte Helligkeit (wird beim Ändern 2 Sekunden lang angezeigt), Dimmzeit (15 oder 30 Sekunden, 1, 2 oder 5 Minuten oder nie), Abschaltzeit des Displays (1, 5, 10 oder 30 Minuten oder nie), Nachtruhe (aus, 22–6, 23–6, 0–6 oder 22–7 Uhr: in diesem Zeitraum dimmt das Display schon nach 15 Sekunden und geht nach spätestens einer Minute aus, auch wenn die Abschaltzeit „nie“ ist), Bildschirmschoner (Aus: das Display wird beim Abschalten nur schwarz; Weiß/Schwarz; Ambient Tageszeit; Ambient Wetter, siehe unten), Helligkeit der Tasten-LEDs (10–100 %), Tasten-LEDs beim Dimmen (unverändert, mitgedimmt oder aus; in der Nachtruhe sind sie bei gedimmtem Display immer aus), LED-Test (siehe unten), Zurück zum Hauptmenü (aus oder nach 1, 5, 10 oder 30 Minuten ohne Bedienung; nicht während VLC, Sonos oder IPTV in ihrer Ansicht abspielen, bei laufendem Arbeitszeit-Timer oder einer Klingel-/Erinnerungsanzeige), Dauer des langen Tastendrucks (kurz 400 ms, normal 600 ms, lang 900 ms), Sonos-Raum vergessen (die Sonos-Ansicht sucht dann neu), Geräteinfo (verteilt auf H2–H4, H4 blättert durch vier Seiten: Netzwerk mit WLAN-Name, Signalstärke als Balken mit Prozentangabe, dBm und Kanal, IP-Adresse mit Standort, Laufzeit mit dem Grund des letzten Starts; System mit freiem RAM (Minimum seit dem Start, freies PSRAM, Belegung am Bildschirmrand), CPU-Last gesamt und je Kern (über die FreeRTOS-Laufzeitstatistik), Takt und Chiptemperatur sowie ESPHome-, STM32-Firmware-Version und Build-Zeit; Verbindungen mit den verbundenen Home Assistants, WireGuard-Tunnel samt letztem Handshake und Bluetooth-Host mit Zahl der gekoppelten Geräte; Sonstiges mit Erweiterungsmodul und seiner Firmware, Alter des letzten Kalender- und Wetterabrufs sowie MAC-Adresse und größtem freien RAM-Block) und Neustart. Vergessen und Neustart lösen erst beim zweiten Druck auf H4 innerhalb von 3 Sekunden aus. H1 zeigt die Seite der Optionsliste als Punkte. Das Optionen-Menü ist in Grün, Schwarz und Weiß gehalten. Alle Einstellungen bleiben nach einem Neustart erhalten und lassen sich auch im Web-Interface unter `http://t-keyboard-media.local/` ändern.
-- **LED-Test** (Optionen → LED-Test, H4 startet): H1 bzw. der Drehregler wählt den Test, H3/H4 ändern den Wert, der Drehreglerknopf kehrt zur Optionsliste zurück. *Tastenfarben*: H1 rot, H2 grün, H3 blau, H4 weiß, Drehregler gelb. *Einzel-LED*: schaltet eine der 14 LEDs des Host-Moduls (0–13) direkt weiß, unabhängig von der Tastenzuordnung des Treibers (Taste n = LEDs 3(n−1) und 3(n−1)+1); das Display zeigt die erwartete Taste. *Farbton* (in 30°-Schritten) und *Helligkeit* (1–100 %) gelten für alle Tasten. Mit STM32-Firmware V1 zeigen *Tastenfarben* und *Farbton* die dann erwarteten Farben (warm = Orange, kalt = Weiß) (siehe [Firmware-Update](docs/stm32-firmware-update.md)). *Werkstest 1/2* starten die eingebauten Testmuster der STM32-Firmware mit voller Helligkeit. *Alle aus* schaltet alle LEDs ab. Der Test ignoriert die eingestellte LED-Helligkeit.
-- Tasten mit langem Tastendruck (z. B. H1 in BT-Control und Sonos, H4 in VLC während der Wiedergabe) haben die gepunktete Verlängerung. Beim Halten wird der Strich weiß und wächst entlang der Punkte nach links und rechts bis in die Ecken; ist er dort angekommen (nach 0,6 Sekunden, in den Optionen einstellbar), ist der lange Tastendruck ausgelöst. Wer vorher loslässt, löst die normale Funktion aus.
-- Die Hintergrundbeleuchtung geht nach der in den Optionen gewählten Zeit ohne Bedienung aus (Standard: zehn Minuten); in der VLC-Ansicht nur, wenn VLC nicht spielt, in der Sonos-Ansicht nur ohne Wiedergabe. Vorher dimmt sie nach der eingestellten Dimmzeit (Standard: eine Minute); Wecken wie im VLC-Beispiel.
-- **Bildschirmschoner** „Weiß/Schwarz“: Gegen eingebrannte Symbole wechseln die Displays nach dem Abschalten 30 Sekunden lang vollflächig zwischen Weiß und Schwarz, bleiben dann schwarz und LVGL zeichnet nicht mehr, bis die Beleuchtung wieder angeht. „Ambient“ lässt stattdessen langsame Farbverläufe über alle Displays wandern, dazu klein die Uhrzeit; die LEDs atmen mit. „Tageszeit“ nimmt Farben von Morgenrot bis Nachtblau, „Wetter“ die Farben der aktuellen Wetterlage. Ambient läuft von 6 bis 23 Uhr, nachts geht das Display aus. Der erste Tastendruck oder Dreh beendet Ambient nur.
-- **Lautstärke**: Beim Drehen in VLC und Sonos zeigt ein Bogen am Displayrand kurz die Lautstärke, rot bei Stummschaltung.
-- **Müll-Erinnerung**: Ab 16 Uhr am Vortag bis 10 Uhr am Abholtag zeigt H4 im Hauptmenü die Tonnen aus dem Müll-Kalender des aktuellen Standorts in ihren Farben (Rest grau, Bio/Lebensmittelabfall braun, Papier blau, Gelber Sack/Wertstoffe gelb, Glas grün), die LED atmet. Winden nutzt die `waste_collection_schedule`-Kalender, Stenkulla `waste_stenkulla` (Västervik Miljö & Energi). Jeder Müllkalender wird nur beim Home Assistant seines Standorts abgefragt (`calendar::add(..., calendar::LISTED, STENKULLA, true)`) und erinnert nur dort. In Arbeit erscheinen beide Müllkalender an beiden Standorten (`calendar::add(..., true, true)`); Termine aus Stenkulla beginnen mit einer kleinen Schwedenfahne, Termine aus Winden haben keinen Zusatz. Die Fahne ist ein Bild-Zeichen (U+E000), das `media_menu::install_flag_glyph` beim Start in die Textschriften einhängt. Ein Druck auf H4 bestätigt (bis zum Neustart).
-- **Geburtstag**: Hat jemand laut `birthday_calendar` Geburtstag, regnet ab 7 Uhr einmal Konfetti über alle Displays und H1 zeigt eine Karte mit Torte und Namen. Ein Tastendruck beendet die Animation.
-- **Türklingel** (Winden): Klingelt es (`doorbell_sensor`), geht das Display an, alle LEDs blinken orange und H2/H3 zeigen das Bild von `doorbell_camera` (alle 3 Sekunden neu, über `ha_winden_url` mit dem Kamera-Token aus Home Assistant). Nach 30 Sekunden oder einem Tastendruck ist die Ansicht wieder weg.
-- **Waschmaschine** (Twättstuga Stenkulla): Home Assistant erkennt den Waschgang an der Leistung der Messsteckdose (`sensor.nous_a1t_stenkulla_002_power`). Eingeschaltet zieht die Maschine etwa 12 W, am Programmende schaltet sie sich selbst ab (0 W). Läuft sie, zeigt H3 in Zuhause sie automatisch: blaues Waschmaschinen-Symbol, darunter die Restzeit (Stunden:Minuten, „gleich“, wenn die gelernte Dauer überschritten ist) und den Fortschritt als Rand. Im Hauptmenü steht auf Zuhause oben links ein blaues Badge mit der Restzeit. Ist die Wäsche fertig, werden Badge und H3 grün, die LED von Zuhause (Hauptmenü) bzw. H3 atmet grün. Ein Druck auf H3 quittiert (Wäsche ausgeräumt). Die Restzeit rechnet die Tastatur selbst aus Startzeit und gelernter Dauer (`home::set_washer` im `on_boot`-Block). Home Assistant braucht dafür diese Helfer und zwei Automationen:
+#### VLC
 
-  | Helfer | Zweck |
-  |---|---|
-  | `timer.waschmaschine` | Restzeit in Home Assistant (Wiederherstellen nach Neustart an) |
-  | `input_number.waschmaschine_dauer` | gelernte Dauer in Minuten (20–300) |
-  | `input_datetime.waschmaschine_start` | Start (Datum und Uhrzeit) |
-  | `input_boolean.waschmaschine_lauft` | läuft |
-  | `input_boolean.waschmaschine_fertig` | fertig, bis quittiert |
+- Funktioniert wie im [VLC-Beispiel](#beispiel-vlc-per-http-steuern) und nutzt dieselben Secrets.
+- **H4** pausiert bzw. setzt fort. Das Symbol zeigt Pause während der Wiedergabe, sonst Play.
+- **H4 lang drücken** stoppt.
+- **Ausnahmen in der Playlist:**
+  - **H1** startet den ausgewählten Eintrag.
+  - Der Druck auf den Drehregler schließt die Playlist (zurück zur VLC-Ansicht).
+  - Zu lange Titel laufen beim ausgewählten Eintrag als Lauftext durch.
+- Der VLC-Status wird nur abgefragt, solange die VLC-Ansicht offen ist.
 
-  ```yaml
-  - id: waschmaschine_start
-    alias: Waschmaschine Start
-    triggers:
-      - trigger: numeric_state
-        entity_id: sensor.nous_a1t_stenkulla_002_power
-        above: 3
-        for: { seconds: 30 }
-    conditions:
-      - condition: state
-        entity_id: input_boolean.waschmaschine_lauft
-        state: "off"
-    actions:
-      - action: input_datetime.set_datetime
-        target: { entity_id: input_datetime.waschmaschine_start }
-        data: { timestamp: "{{ now().timestamp() - 30 }}" }
-      - action: input_boolean.turn_on
-        target: { entity_id: input_boolean.waschmaschine_lauft }
-      - action: input_boolean.turn_off
-        target: { entity_id: input_boolean.waschmaschine_fertig }
-      - action: timer.start
-        target: { entity_id: timer.waschmaschine }
-        data:
-          duration: "{{ (states('input_number.waschmaschine_dauer') | float(151) * 60 - 30) | int | timestamp_custom('%H:%M:%S', false) }}"
-  - id: waschmaschine_ende
-    alias: Waschmaschine fertig
-    triggers:
-      - trigger: numeric_state
-        entity_id: sensor.nous_a1t_stenkulla_002_power
-        below: 2
-        for: { minutes: 1 }
-    conditions:
-      - condition: state
-        entity_id: input_boolean.waschmaschine_lauft
-        state: "on"
-    actions:
-      - variables:
-          minutes: "{{ ((now().timestamp() - state_attr('input_datetime.waschmaschine_start', 'timestamp') | float(0)) / 60 - 1) | round(0) | int }}"
-      - action: input_boolean.turn_off
-        target: { entity_id: input_boolean.waschmaschine_lauft }
-      - action: timer.cancel
-        target: { entity_id: timer.waschmaschine }
-      - if: "{{ minutes >= 10 }}"
-        then:
-          - action: input_boolean.turn_on
-            target: { entity_id: input_boolean.waschmaschine_fertig }
-      # Gleitender Mittelwert der Dauer
-      - if: "{{ 20 <= minutes <= 300 }}"
-        then:
-          - action: input_number.set_value
-            target: { entity_id: input_number.waschmaschine_dauer }
-            data:
-              value: "{{ (states('input_number.waschmaschine_dauer') | float(minutes) * 0.6 + minutes * 0.4) | round(0) }}"
-  ```
-- **Auto**: Mit Erweiterungsmodul zeigt Zuhause E5 Akkustand (auch als Rand) und Ladezustand des Autos (`car_*`), ein Druck öffnet die Detailansicht: Akku und Reichweite, Laden an/aus mit Bestätigung (H2 zweimal), Ladestrom per Drehregler (wird nach 1,5 Sekunden ohne Drehen gesetzt), PV-Leistung und Netzbezug über Tibber in Winden (`pv_power`, `grid_power`). Die Daten des Autos kommen vom Home Assistant in Winden, in Stenkulla über den WireGuard-Tunnel. In Stenkulla lädt das Auto am Ladeziegel: Ladeleistung und H4 kommen dann von dessen Messsteckdose (`car_plug_stenkulla`), über 100 W gilt als „lädt“.
+#### BT-Control
 
-Einrichtung: `examples/media-menu/secrets.yaml` mit denselben Werten wie für das [VLC-Beispiel](#beispiel-vlc-per-http-steuern) anlegen, ergänzt um `api_encryption_key` (32 Byte Base64, z. B. `openssl rand -base64 32`), `wireguard_private_key` (siehe unten) `wifi_winden_ssid` und `wifi_winden_password` für das zweite WLAN (die Tastatur verbindet sich mit dem erreichbaren) sowie `iptvnator_base_url` und `iptv_xtream_url` für IPTV und `copilot_status_url` für die Copilot-Chats (siehe oben). Dann flashen:
+- Meldet sich per Bluetooth LE als Tastatur „T-Keyboard“ (HID over GATT, nur Medientasten).
+- Sendet die Tasten an den gekoppelten PC.
+- **Koppeln** (einmalig):
+  1. In den Bluetooth-Einstellungen des PCs „Gerät hinzufügen“ wählen.
+  2. „T-Keyboard“ koppeln (ohne PIN).
+  3. Danach verbindet sich der PC von selbst wieder.
+- **Smartphones (Android)** funktionieren ebenso, auch nach einem Neustart der Tastatur.
+  - Android leitet Play/Pause, Titelwechsel und Stummschalten nur an eine App weiter, die auf dem Handy selbst abspielt.
+  - Bei Wiedergabe auf einem anderen Gerät (z. B. Sonos, Spotify Connect) wirkt nur die Lautstärke.
+- **Anzeige:**
+  - H1 zeigt den Namen des verbundenen PCs oder „nicht verbunden“.
+  - Den Namen liest die Tastatur über die bestehende Verbindung beim PC aus.
+  - Die Tasten leuchten blau, solange ein PC verbunden ist.
+  - Ohne Verbindung blitzt die gedrückte Taste rot.
+- **Play/Pause-LED:** leuchtet hell weiß, solange die Wiedergabe vermutlich läuft.
+  - Der PC meldet über Bluetooth keinen Wiedergabestatus.
+  - Die Tastatur zählt deshalb nur ihre eigenen Play/Pause-Drücke mit.
+  - Nach dem Verbinden gilt „pausiert“.
+  - Wird am PC selbst pausiert, stimmt die Anzeige bis zum nächsten Druck nicht.
 
-```bash
-esphome run examples/media-menu/media-menu.yaml
-```
+#### Geräteauswahl
 
-Der Gerätename ist `t-keyboard-media`, OTA-Updates gehen daher an `t-keyboard-media.local`. Die Playlist-Auswertung bindet das Beispiel aus [`vlc_playlist.h`](examples/vlc-http/vlc_playlist.h) ein; beide Ordner müssen also nebeneinander liegen.
+Öffnen: H1 in BT-Control lang drücken.
 
-**Home Assistant**: In der ESPHome-Integration „Gerät hinzufügen“ wählen, die Adresse der Tastatur und den `api_encryption_key` eingeben und danach in den Optionen des Geräts „Allow the device to perform Home Assistant actions“ aktivieren (sonst kann die Tastatur keine Szenen und Lichter schalten). Mehrere Home-Assistant-Instanzen können sich gleichzeitig verbinden.
+- Die Liste zeigt „Alle Geräte“ und die gekoppelten PCs.
+  - `>` markiert die Wahl.
+  - Grün ist der verbundene PC.
+- **H1** wählt den Eintrag.
+  - Danach darf sich nur dieser PC verbinden, ein anderer wird getrennt.
+  - Bei „Alle Geräte“ darf sich jeder gekoppelte PC verbinden.
+- **H2** öffnet für 60 Sekunden die Kopplung eines neuen PCs.
+  - Ein verbundener PC wird dafür getrennt.
+  - Bereits gekoppelte PCs werden in dieser Zeit abgewiesen.
+- **H3** entfernt die Kopplung des ausgewählten PCs nach einem zweiten Druck.
+- Die Auswahl und die Gerätenamen bleiben nach einem Neustart erhalten.
+- **Einschränkung:** PCs mit wechselnder (privater) Bluetooth-Adresse lassen sich eventuell nicht einzeln wählen. Dann „Alle Geräte“ nutzen.
 
-**WireGuard** (optional): Die Tastatur baut einen Tunnel zu einem WireGuard-Server auf (Block `wireguard:`), damit eine Home-Assistant-Instanz an einem anderen Standort sie erreicht. Nur das Tunnelnetz (`peer_allowed_ips`) läuft durch den Tunnel, alles andere bleibt im lokalen WLAN. Schlüssel erzeugen: `wg genkey | tee private.key | wg pubkey`; der private Schlüssel kommt als `wireguard_private_key` in `secrets.yaml`, der öffentliche als `[Peer]` mit `AllowedIPs = <Tunnel-IP der Tastatur>/32` auf den Server. Der Server muss zwischen den Peers weiterleiten (IP-Forwarding), und das Netz der anderen Home-Assistant-Instanz braucht eine Route ins Tunnelnetz. Der Tunnel startet erst nach der Zeitsynchronisation (SNTP).
+#### Sonos
 
-**Bluetooth-Patch**: BT-Control meldet zwei HID-Reports (Medientasten und Tastatur), die beide die UUID `0x2A4D` haben. ESPHome 2026.12 ordnet das Anlegen einer Characteristic nur nach der UUID zu und stürzt damit beim Start ab. Das Beispiel lädt deshalb eine korrigierte Kopie von `esp32_ble_server` aus [`components/esp32_ble_server`](components/esp32_ble_server) (`external_components: components: [tkeyboard_s3_pro, esp32_ble_server]`). Nach dem Update auf zwei Reports muss der PC die Tastatur einmal entfernen und neu koppeln.
+- Steuert einen Sonos-Raum direkt über dessen UPnP-Schnittstelle (Port 1400) im LAN.
+- Braucht weder Konto noch Home Assistant.
+- **Raum wählen:**
+  - Beim ersten Öffnen sucht die Tastatur die Lautsprecher per SSDP und zeigt die Räume.
+  - **H1** wählt einen Raum. Die Wahl bleibt nach einem Neustart erhalten.
+  - Raumwechsel: H1 lang drücken.
+  - Ist der Raum nicht mehr erreichbar (z. B. neue IP-Adresse), sucht die Tastatur ihn erneut.
+- **Steuerung:**
+  - Befehle gehen an den Koordinator der Gruppe.
+  - Der Drehregler ändert die Gruppenlautstärke. Sie wird 2 Sekunden lang angezeigt.
+- **Anzeige auf H1:**
+  - Raum, Titel und Interpret.
+  - Bei Radio: den Song (falls der Sender ihn meldet), darunter den Sendernamen statt Stream-Adresse oder Dateiname.
+  - Hinter dem Text erscheint gedimmt das Senderlogo bzw. das Cover.
+- **Quellen** (Druck auf H1):
+  - Der gerade laufende Eintrag ist vorausgewählt.
+  - **H1** spielt den gewählten Eintrag.
+  - **H2/H3** blättern.
+  - Das Logo des markierten Eintrags erscheint im Hintergrund.
+  - Oben stehen die Radiosender aus der YAML (Deutschlandfunk, SWR3, 1LIVE, hr3, HIT RADIO FFH, sunshine live, Radio TEDDY), darunter die Sonos-Favoriten.
+- **Radiosender eintragen:**
+  - Im `on_boot`-Block als `sonos::add_station("Name", "http://…", "http://…/logo.png")`.
+  - Das Logo ist optional, PNG oder JPEG. Die Beispiele nutzen die TuneIn-Logos. Die Sonos-Favoriten bringen ihr Bild selbst mit.
+  - Jede direkte MP3/AAC-Stream-Adresse funktioniert, am zuverlässigsten mit `http://`.
+  - Sonos spielt sie ohne App und ohne Konto.
+- **Sonos-Favoriten:**
+  - Ausgeblendet werden Favoriten, die Sonos nur in der eigenen App öffnen kann. Das sind Verknüpfungen auf Ordner von Diensten wie den Sonos-Radio-Kategorien.
+  - Einzelne Sender, Playlists oder Alben, die in der Sonos-App als Favorit gespeichert sind (z. B. eine Spotify-Playlist oder ein TuneIn-Sender), spielt die Tastatur ab.
+  - In Spotify oder Sonos Radio blättern kann sie nicht. Diese Dienste sind nur über ihre Cloud-Anmeldung durchsuchbar.
+
+#### IPTV
+
+Nutzt die Fernbedienung von [IPTVnator](https://github.com/4gray/iptvnator).
+
+**Einrichtung**
+
+1. IPTVnator ab Version 0.26 verwenden.
+2. In IPTVnator **Einstellungen → Remote** aktivieren (Port 8765).
+3. Secret `iptvnator_base_url` setzen, z. B. `http://192.168.1.50:8765`.
+4. Secret `iptv_xtream_url` für Senderliste, Logos und EPG setzen:
+   - Format: `https://server/player_api.php?username=…&password=…&action=get_live_streams&category_id=…`
+   - Die Kategorie-ID der in IPTVnator genutzten Gruppe steht in der Antwort von `action=get_live_categories`.
+
+**Bedienung**
+
+- **H1** zeigt Senderlogo, Sendername, laufende Sendung und deren Uhrzeit.
+  - Der Fortschritt der Sendung läuft am Displayrand mit.
+  - Der Status wird alle 2 Sekunden abgefragt.
+  - Mit Logo (PNG, am besten hell auf transparentem Grund) ersetzt das Logo den Sendernamen. Die Sendung bekommt dann zwei Zeilen.
+  - Fehlt der Titel in IPTVnators Status, nimmt H1 Sendung, Uhrzeit und Fortschritt aus dem eigenen EPG.
+- **H2/H3** schalten einen Sender zurück/vor. Unter dem Pfeil steht der Name des Senders, auf den sie schalten.
+- **Drehregler und H4:** Meldet der Player keine eigene Lautstärkesteuerung (`supportsVolume: false`), steuern sie per Bluetooth Lautstärke und Stummschaltung des PCs. BT-Control muss dafür verbunden sein.
+- **H1 lang drücken** öffnet die Senderliste:
+  - Der laufende Sender ist grün.
+  - Der Drehregler wählt.
+  - H2/H3 blättern um fünf (Pfeile links/rechts).
+  - H1 schaltet um.
+  - Ein Druck auf den Drehregler oder 30 Sekunden ohne Bedienung schließen sie.
+- **Mit Erweiterungsmodul** zeigen E1–E5 die ersten fünf Sender bzw. die aktuelle Seite der Senderliste:
+  - Oben der Name, darunter die laufende Sendung und direkt darunter klein die nächste (je höchstens zwei Zeilen).
+  - Der Fortschritt der laufenden Sendung läuft am Displayrand mit.
+  - Unten erscheint gedimmt das Senderlogo (nicht bei Logos mit undurchsichtigem Hintergrund).
+  - Der laufende Sender ist grün, der markierte orange.
+
+**Daten vom Xtream-Anbieter**
+
+- **Senderliste:**
+  - Senderliste und Logos liefert die IPTVnator-API nicht. Die Tastatur fragt sie deshalb direkt beim Xtream-Anbieter ab, für eine Kategorie.
+  - Die Nummer `num` entspricht IPTVnators Kanalnummer.
+  - Abruf beim Öffnen der Ansicht, höchstens alle 6 Stunden.
+  - Zusätzlich auch ohne Öffnen der Ansicht: nach dem Start und alle 6 Stunden. Jeweils erst nach 10 Sekunden ohne Bedienung, weil die Senderliste noch im Hauptprogramm abgefragt wird.
+- **EPG:**
+  - Kommt pro Sender per `action=get_short_epg&limit=6` (die nächsten sechs Sendungen) vom selben Xtream-Anbieter.
+  - Liegt für alle Sender der Kategorie im PSRAM.
+  - Wird neu geholt nach 2 Stunden oder wenn keine nächste Sendung mehr bekannt ist.
+  - Nach einem Fehler erneut nach 30 Minuten (sichtbare Sender nach 2 Minuten).
+- **Logos:**
+  - Die Tastatur lädt alle Logos einmal, verkleinert sie auf höchstens 100×48 Pixel und behält sie im PSRAM.
+  - Ein Senderwechsel zeigt das Logo deshalb sofort.
+  - Fehlende Logos (404) fragt sie nach 6 Stunden erneut an.
+  - Bei anderen Fehlern nach 30 Minuten, beim Sender auf H1 nach einer Minute.
+- **Abfragen im Hintergrund:**
+  - Alle Abfragen laufen nacheinander in einer eigenen Task auf dem zweiten Prozessorkern.
+  - Sie nutzen eine offen gehaltene HTTPS-Verbindung (Keep-alive).
+  - Dort werden auch das JSON (nur Titel und Zeiten) und die PNGs dekodiert.
+  - Die Bedienung blockieren sie dadurch nicht.
+  - Reihenfolge: zuerst Logo und EPG des Senders auf H1, dann die Sender auf E1–E5, danach im Hintergrund alle anderen. Das gilt auch in anderen Ansichten, mit einer Abfrage pro Sekunde.
+  - Beim Blättern stehen die Sendungen so meist schon bereit.
+  - Die TLS-Puffer liegen per `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC` im PSRAM.
+
+### Spiele
+
+#### ABC, Zahlen und Farben
+
+- **H1** zieht einen Zufallswert.
+  - Gut eine Sekunde lang laufen zufällige Werte durch, die immer langsamer werden.
+  - Dann rastet das Ergebnis mit einem kurzen Zoom ein.
+  - H1 leuchtet währenddessen in wechselnden Farben.
+- **H2** zeigt die bisher gezogenen Werte und einen Zähler.
+- **H3** wechselt den Modus (startet eine neue Runde).
+- **H4** startet eine neue Runde.
+- Jedes Spiel behält seinen Verlauf, bis es neu gestartet wird.
+- **ABC:**
+  - Zieht Buchstaben ohne Wiederholung, z. B. für „Stadt, Land, Fluss“.
+  - Wahlweise ohne Q, X und Y.
+  - Sind alle gezogen, beginnt die nächste Runde automatisch.
+- **Zahlen:**
+  - Würfelt mit Wiederholung im Bereich 1–6, 1–10 oder 1–100.
+  - H2 zeigt die letzten Würfe, den neuesten zuerst.
+- **Farben:**
+  - Zieht eine von sechs Farben (Rot, Gelb, Grün, Blau, Orange, Lila).
+  - H1 füllt sich mit der Farbe und zeigt ihren Namen. Die LED von H1 leuchtet passend.
+  - Dieselbe Farbe kommt nie zweimal hintereinander.
+
+#### Mehr: Reaktion, Simon und Quiz
+
+- **Mehr** (H4 in Spiele, [`arcade.h`](examples/media-menu/arcade.h)) enthält drei Spiele für H1–H4.
+- Der Drehreglerknopf geht zurück.
+- H4 der Auswahl zeigt die Rekorde (nur bis zum nächsten Neustart).
+- **Reaktion:**
+  - Eine Taste drücken.
+  - Nach 1,5–4 Sekunden leuchtet eine zufällige Taste grün (Display und LED).
+  - Wer sie trifft, sieht seine Reaktionszeit in ms und den Rekord.
+  - Zu früh oder die falsche Taste: Das Display wird rot.
+- **Simon:**
+  - Farben: H1 rot, H2 gelb, H3 grün, H4 blau.
+  - Die Tastatur spielt eine Folge vor (Display und LED leuchten auf), man drückt sie nach.
+  - Jede Runde kommt eine Farbe dazu, und das Tempo zieht an.
+  - Ein Fehler beendet das Spiel mit Länge und Rekord. Jede Taste startet neu.
+- **Reaktion und Simon mit Erweiterungsmodul:**
+  - Beide spielen auf allen neun Tasten.
+  - Simon-Farben: E1 orange, E2 lila, E3 türkis, E4 pink, E5 weiß.
+  - Wird das Modul im Spiel an- oder abgesteckt, beginnt das Spiel neu.
+- **Quiz** für Kinder:
+  - H1 stellt die Frage, H2–H4 sind die Antworten.
+  - Richtig wird grün, falsch rot (die richtige grün).
+  - Nach gut einer Sekunde kommt die nächste Frage.
+  - Oben auf H1 steht der Punktestand.
+  - Der Drehregler wechselt die Kategorie:
+    - Rechnen bis 10, 20 oder 100 (Plus und Minus)
+    - Anlaut (Bild, welcher Anfangsbuchstabe?)
+    - Buchstabe (welches Bild beginnt mit dem Buchstaben?)
+    - Farben (welche Farbe ist das?)
+    - Uhrzeit (analoge Uhr, volle und halbe Stunden)
+  - Die Bilder stammen aus den Material Design Icons, z. B. Apfel, Hund, Katze, Fisch, Rakete oder Zug.
+  - Mit Erweiterungsmodul zeigen E1–E5 die letzten fünf Antworten (neueste auf E1):
+    - grün „Richtig“ bzw. rot „Falsch“ mit der Lösung (z. B. „7+3=10“, „15:30“)
+    - bei Anlaut und Buchstabe das Bild in Grün oder Rot mit dem Buchstaben
+    - die LEDs leuchten passend
+
+### Zuhause
+
+#### Standorte und Einträge
+
+- Zuhause schaltet Szenen, Lichter und Schalter in Home Assistant, und zwar die des aktuellen **Standorts** (Stenkulla oder Winden).
+- **Standortanzeige:**
+  - Oben auf H1.
+  - Im Hauptmenü als kleine Fahne oben rechts auf Zuhause: Schweden bzw. Deutschland.
+- **Standortwahl:**
+  - Automatisch nach dem WLAN-Namen (Substitutionen `site_stenkulla_ssids`, `site_winden_ssids`).
+  - In einem unbekannten WLAN bleibt der letzte.
+  - In den Optionen unter „Standort“ fest einstellbar (Auto, Stenkulla, Winden).
+- **Einträge** stehen im `on_boot`-Block:
+  - `home::add(home::STENKULLA|WINDEN, home::SCENE|LIGHT|SWITCH, "entity_id", "Name", favorit)`
+  - Als Szene gehen auch Skripte, als Schalter auch `input_boolean`.
+  - Bei Steckdosen mit Leistungsmessung kommt der Leistungssensor (in W) als letztes Argument dazu.
+- Zustand und Helligkeit kommen live aus Home Assistant.
+- **Zwei Home-Assistant-Instanzen:**
+  - Sind beide verbunden, gehen die Aktionen nur an die des Standorts.
+  - Stenkulla erkennt die Tastatur an der Adresse (`ha_stenkulla_peers`). Jede andere Verbindung zählt als Winden.
+  - Kennen beide dieselbe Entity-ID (z. B. eine veraltete, gespiegelte Kopie), überschreibt deren „unavailable“ keinen echten Zustand.
+- Ohne Home Assistant funktioniert alles andere. Zuhause zeigt dann unbekannte Zustände.
+
+#### Lichter und Schalter (H2, H3)
+
+- **Anzeige am Bildschirmrand** von H2 und H3 (links hoch, oben entlang, rechts runter):
+  - Helligkeit des Lichts bzw. Last der Steckdose (grün, bezogen auf 3,7 kW).
+  - Schalter ohne Messung haben im eingeschalteten Zustand eine volle Anzeige.
+- **Steckdosen mit Leistungsmessung:** H3 zeigt im eingeschalteten Zustand statt „an“ die Leistung, so wie Lichter ihre Helligkeit.
+  - Unter 1 kW in W, sonst in kW.
+- **Steckdosen (`switch.*`) schalten erst nach Bestätigung:**
+  1. Der erste Druck (H3 oder Favorit auf dem Erweiterungsmodul) zeigt „an?“ bzw. „aus?“.
+  2. Ein zweiter Druck innerhalb von 3 Sekunden schaltet.
+
+#### Wetter (H4)
+
+- Substitutionen: `weather_stenkulla`, `weather_winden`.
+- **Kachel:**
+  - Hintergrund mit Farbverlauf.
+  - Symbol aus mehreren farbigen Ebenen je nach Wetterlage (`home::weather_art`).
+  - Standort, Temperatur sowie Höchst-/Tiefstwert und Zustand des Tages.
+- **Jeder weitere Druck blättert weiter:**
+  1. Innen: Innentemperatur groß, darunter Außentemperatur und Wind. Die Innentemperatur kommt aus `indoor_stenkulla` bzw. `indoor_winden`.
+  2. Vorhersage für die nächsten fünf Tage, ein Tag pro Ansicht (Wochentag, Höchst- und Tiefstwert, Niederschlag).
+  3. Danach wieder die aktuelle Ansicht.
+- Nach 15 Sekunden ohne Druck geht es von selbst zurück.
+- **Vorhersage:**
+  - Die Tastatur holt sie alle 30 Minuten per `weather.get_forecasts` vom Home Assistant des Standorts.
+  - Nach einem Fehler nach 2 Minuten erneut.
+  - Braucht Home Assistant 2025.10 oder neuer.
+
+#### Auto (E5)
+
+- Mit Erweiterungsmodul zeigt Zuhause auf E5 Akkustand (auch als Rand) und Ladezustand des Autos (`car_*`).
+- Ein Druck öffnet die Detailansicht:
+  - Akku und Reichweite
+  - Laden an/aus mit Bestätigung (H2 zweimal)
+  - Ladestrom per Drehregler (wird nach 1,5 Sekunden ohne Drehen gesetzt)
+  - PV-Leistung und Netzbezug über Tibber in Winden (`pv_power`, `grid_power`)
+- Die Daten des Autos kommen vom Home Assistant in Winden, in Stenkulla über den WireGuard-Tunnel.
+- **In Stenkulla** lädt das Auto am Ladeziegel:
+  - Ladeleistung und H4 kommen dann von dessen Messsteckdose (`car_plug_stenkulla`).
+  - Über 100 W gilt als „lädt“.
+
+#### Waschmaschine
+
+Twättstuga Stenkulla.
+
+- **Erkennung:**
+  - Home Assistant erkennt den Waschgang an der Leistung der Messsteckdose (`sensor.nous_a1t_stenkulla_002_power`).
+  - Eingeschaltet zieht die Maschine etwa 12 W.
+  - Am Programmende schaltet sie sich selbst ab (0 W).
+- **Während des Waschgangs:**
+  - H3 in Zuhause zeigt die Maschine automatisch: blaues Waschmaschinen-Symbol, darunter die Restzeit und den Fortschritt als Rand.
+  - Die Restzeit steht als Stunden:Minuten da, oder „gleich“, wenn die gelernte Dauer überschritten ist.
+  - Im Hauptmenü steht auf Zuhause oben links ein blaues Badge mit der Restzeit.
+  - Die Restzeit rechnet die Tastatur selbst aus Startzeit und gelernter Dauer (`home::set_washer` im `on_boot`-Block).
+- **Wäsche fertig:**
+  - Badge und H3 werden grün.
+  - Die LED von Zuhause (Hauptmenü) bzw. H3 atmet grün.
+- **Quittieren:**
+  - Ein Druck auf H3 quittiert (Wäsche ausgeräumt).
+  - H3 zeigt dann 3 Sekunden lang „ausgeräumt“ (grün).
+  - In dieser Zeit ignoriert H3 weitere Drücke. So schaltet ein zweiter Druck nicht versehentlich die Steckdose der Waschmaschine.
+  - Das Quittieren schaltet die Steckdose nie.
+
+**Einrichtung in Home Assistant**
+
+1. Diese Helfer anlegen:
+
+   | Helfer | Zweck |
+   |---|---|
+   | `timer.waschmaschine` | Restzeit in Home Assistant (Wiederherstellen nach Neustart an) |
+   | `input_number.waschmaschine_dauer` | gelernte Dauer in Minuten (20–300) |
+   | `input_datetime.waschmaschine_start` | Start (Datum und Uhrzeit) |
+   | `input_boolean.waschmaschine_lauft` | läuft |
+   | `input_boolean.waschmaschine_fertig` | fertig, bis quittiert |
+
+2. Diese zwei Automationen anlegen:
+
+   ```yaml
+   - id: waschmaschine_start
+     alias: Waschmaschine Start
+     triggers:
+       - trigger: numeric_state
+         entity_id: sensor.nous_a1t_stenkulla_002_power
+         above: 3
+         for: { seconds: 30 }
+     conditions:
+       - condition: state
+         entity_id: input_boolean.waschmaschine_lauft
+         state: "off"
+     actions:
+       - action: input_datetime.set_datetime
+         target: { entity_id: input_datetime.waschmaschine_start }
+         data: { timestamp: "{{ now().timestamp() - 30 }}" }
+       - action: input_boolean.turn_on
+         target: { entity_id: input_boolean.waschmaschine_lauft }
+       - action: input_boolean.turn_off
+         target: { entity_id: input_boolean.waschmaschine_fertig }
+       - action: timer.start
+         target: { entity_id: timer.waschmaschine }
+         data:
+           duration: "{{ (states('input_number.waschmaschine_dauer') | float(151) * 60 - 30) | int | timestamp_custom('%H:%M:%S', false) }}"
+   - id: waschmaschine_ende
+     alias: Waschmaschine fertig
+     triggers:
+       - trigger: numeric_state
+         entity_id: sensor.nous_a1t_stenkulla_002_power
+         below: 2
+         for: { minutes: 1 }
+     conditions:
+       - condition: state
+         entity_id: input_boolean.waschmaschine_lauft
+         state: "on"
+     actions:
+       - variables:
+           minutes: "{{ ((now().timestamp() - state_attr('input_datetime.waschmaschine_start', 'timestamp') | float(0)) / 60 - 1) | round(0) | int }}"
+       - action: input_boolean.turn_off
+         target: { entity_id: input_boolean.waschmaschine_lauft }
+       - action: timer.cancel
+         target: { entity_id: timer.waschmaschine }
+       - if: "{{ minutes >= 10 }}"
+         then:
+           - action: input_boolean.turn_on
+             target: { entity_id: input_boolean.waschmaschine_fertig }
+       # Gleitender Mittelwert der Dauer
+       - if: "{{ 20 <= minutes <= 300 }}"
+         then:
+           - action: input_number.set_value
+             target: { entity_id: input_number.waschmaschine_dauer }
+             data:
+               value: "{{ (states('input_number.waschmaschine_dauer') | float(minutes) * 0.6 + minutes * 0.4) | round(0) }}"
+   ```
+
+### Erinnerungen und Meldungen
+
+#### Müll-Erinnerung
+
+- **Zeitraum:** ab 16 Uhr am Vortag bis 10 Uhr am Abholtag.
+- **Anzeige:** H4 im Hauptmenü zeigt die Tonnen aus dem Müll-Kalender des aktuellen Standorts in ihren Farben:
+  - Rest grau
+  - Bio/Lebensmittelabfall braun
+  - Papier blau
+  - Gelber Sack/Wertstoffe gelb
+  - Glas grün
+- Die LED atmet.
+- Ein Druck auf H4 bestätigt (bis zum Neustart).
+- **Kalender:**
+  - Winden nutzt die `waste_collection_schedule`-Kalender, Stenkulla `waste_stenkulla` (Västervik Miljö & Energi).
+  - Jeder Müllkalender wird nur beim Home Assistant seines Standorts abgefragt (`calendar::add(..., calendar::LISTED, STENKULLA, true)`) und erinnert nur dort.
+  - In Arbeit erscheinen beide Müllkalender an beiden Standorten (`calendar::add(..., true, true)`).
+  - Termine aus Stenkulla beginnen mit einer kleinen Schwedenfahne. Termine aus Winden haben keinen Zusatz.
+  - Die Fahne ist ein Bild-Zeichen (U+E000), das `media_menu::install_flag_glyph` beim Start in die Textschriften einhängt.
+
+#### Geburtstag
+
+- Hat jemand laut `birthday_calendar` Geburtstag, regnet ab 7 Uhr einmal Konfetti über alle Displays.
+- H1 zeigt eine Karte mit Torte und Namen.
+- Ein Tastendruck beendet die Animation.
+
+#### Türklingel (Winden)
+
+- Klingelt es (`doorbell_sensor`):
+  - Das Display geht an.
+  - Alle LEDs blinken orange.
+  - H2/H3 zeigen das Bild von `doorbell_camera`. Es wird alle 3 Sekunden neu geladen, über `ha_winden_url` mit dem Kamera-Token aus Home Assistant.
+- Nach 30 Sekunden oder einem Tastendruck ist die Ansicht wieder weg.
+
+### Arbeit
+
+#### Timer (H1)
+
+- Fortschrittsanzeige am Bildschirmrand.
+- Der Drehregler stellt die Dauer ein.
+- Farben: grün, in den letzten 2 Minuten rot, pausiert orange.
+- Ist er abgelaufen, blinken die beiden LEDs der Timer-Taste abwechselnd rot.
+
+#### Uhr und Termine (H2)
+
+- H2 zeigt die Uhrzeit und den nächsten Termin aus `work_calendar`.
+  - Heute mit Uhrzeit, sonst „morgen“, „übermorg.“, „in 3 T“.
+  - Ein Beginn um 00:00 gilt als ganztägig.
+- **Jeder Druck auf H2** blättert durch die nächsten 10 Termine aller Kalender aus `on_boot`.
+  - Kalender eintragen: `calendar::add(entity, Name, Farbe)`, z. B. Arbeit, Familie, Charlotte und die Müllabfuhr.
+  - Anzeige: Kalendername, Titel (zu lange Titel laufen durch), Tag und Uhrzeit.
+  - Der aktuelle Ansichtspunkt unten hat die Farbe des jeweiligen Kalenders.
+  - Mehrtägige laufende Einträge (z. B. Ferien) heißen „läuft“.
+  - Nach 15 s geht es zurück zur Uhr.
+- **Abruf der Termine:**
+  - Per `calendar.get_events`, 60 Tage voraus.
+  - Sobald sich ein Home Assistant verbindet, alle 15 Minuten und bei jeder Änderung des nächsten Termins.
+  - Von dem Home Assistant, der die Kalender kennt. Die Integration braucht dafür die Erlaubnis für Aktionen (siehe [Home Assistant verbinden](#home-assistant-verbinden)).
+  - Jede Antwort ersetzt nur die Termine der Kalender dieses Home Assistant.
+  - Die Termine liegen zusätzlich im Flash. So sind sie nach einem Neustart sofort da, auch wenn sich der Home Assistant in Winden erst nach einigen Sekunden über den Tunnel verbindet.
+
+#### Mikrofon (H3)
+
+- Schaltet das Mikrofon des PCs systemweit stumm und wieder an.
+- Läuft per Bluetooth. Der PC ist wie bei BT-Control gekoppelt.
+- Die Tastatur sendet F20. Linux versteht das als Mikrofon-Stumm-Taste (XF86AudioMicMute).
+- KDE Plasma (z. B. CachyOS) nutzt sie standardmäßig für alle Mikrofone.
+- Den Zustand kennt die Tastatur nicht.
+- Wer die Tastatur vor dieser Änderung gekoppelt hat, muss sie eventuell neu koppeln. Der PC speichert die alte Tastenbeschreibung (nur bis 0x65) zwischen.
+
+#### Zeiterfassung (H4)
+
+- H4 schaltet die Zeiterfassung (`work_time_tracking`, z. B. ein `input_boolean`).
+- Lang gedrückt öffnet H4 die Copilot-Ansicht (siehe [Copilot-Chats](#copilot-chats)).
+
+#### Copilot-Chats
+
+- **Dienst auf dem PC:** [`copilot-status/copilot_status.py`](examples/media-menu/copilot-status/copilot_status.py), nur Python-Standardbibliothek.
+  - Liest den Zustand der GitHub-Copilot-Sitzungen aus `~/.copilot/session-state/`.
+  - Erfasst Copilot CLI und das Agents-Fenster von VS Code, nicht das klassische Chat-Panel.
+  - Liefert unter `/api/sessions` nur Name, Repository, Zustand und Zeitpunkt, keine Inhalte.
+- **Zustände:**
+  - **wartet** (der Chat stellt eine Rückfrage): orange
+  - **arbeitet**: blau
+  - **fertig**: grün
+- **Abfrage:** alle 5 Sekunden (Secret `copilot_status_url`, z. B. `http://192.168.1.127:8766`). Ist der Dienst nicht erreichbar, seltener.
+- **Badge** auf der Arbeit-Kachel im Hauptmenü und auf der Zeiterfassung zeigt die Anzahl:
+  - orange, wenn ein Chat wartet
+  - sonst grün für neu fertige Chats
+  - sonst blau für laufende
+- **LED von H4:** pulsiert orange, wenn ein Chat wartet, und grün, wenn einer neu fertig ist.
+- **Ansicht** (**Arbeit → H4 lang drücken**):
+  - H1 fasst zusammen.
+  - H2–H4 (mit Erweiterungsmodul zusätzlich E1–E5) zeigen je einen Chat mit Zustand, Alter, Titel und Repository.
+  - Die LEDs leuchten in der Farbe des Zustands.
+  - Der Drehregler blättert, ein Druck darauf führt zurück.
+  - Das Öffnen quittiert die fertigen Chats.
+
+**Einrichtung als systemd-User-Dienst** (`--allow` lässt nur diese Adressen zu):
+
+1. Skript und Service-Datei installieren.
+2. Die IP der Tastatur in `ExecStart` (`--allow`) anpassen.
+3. Dienst neu laden und starten.
+
+   ```bash
+   install -Dm644 examples/media-menu/copilot-status/copilot_status.py ~/.local/share/copilot-status/copilot_status.py
+   install -Dm644 examples/media-menu/copilot-status/copilot-status.service ~/.config/systemd/user/copilot-status.service
+   # IP der Tastatur in ExecStart (--allow) anpassen, dann:
+   systemctl --user daemon-reload && systemctl --user enable --now copilot-status
+   ```
+
+4. Auf der Tastatur das Secret `copilot_status_url` setzen (siehe [Einrichtung](#einrichtung)).
+
+### Optionen
+
+Öffnen: H4 im Hauptmenü lang drücken.
+
+**Einstellungen**
+
+- **Displayhelligkeit:** 10–100 %
+- **Gedimmte Helligkeit:** wird beim Ändern 2 Sekunden lang angezeigt
+- **Dimmzeit:** 15 oder 30 Sekunden, 1, 2 oder 5 Minuten oder nie
+- **Abschaltzeit des Displays:** 1, 5, 10 oder 30 Minuten oder nie
+- **Nachtruhe:** aus, 22–6, 23–6, 0–6 oder 22–7 Uhr
+  - In diesem Zeitraum dimmt das Display schon nach 15 Sekunden.
+  - Es geht nach spätestens einer Minute aus, auch wenn die Abschaltzeit „nie“ ist.
+- **Bildschirmschoner:** Aus (das Display wird beim Abschalten nur schwarz), Weiß/Schwarz, Ambient Tageszeit, Ambient Wetter (siehe [unten](#display-dimmen-und-bildschirmschoner))
+- **Helligkeit der Tasten-LEDs:** 10–100 %
+- **Tasten-LEDs beim Dimmen:** unverändert, mitgedimmt oder aus
+  - In der Nachtruhe sind sie bei gedimmtem Display immer aus.
+- **LED-Test:** siehe [unten](#led-test)
+- **Zurück zum Hauptmenü:** aus oder nach 1, 5, 10 oder 30 Minuten ohne Bedienung
+  - Nicht, während VLC, Sonos oder IPTV in ihrer Ansicht abspielen.
+  - Nicht bei laufendem Arbeitszeit-Timer oder einer Klingel-/Erinnerungsanzeige.
+- **Dauer des langen Tastendrucks:** kurz 400 ms, normal 600 ms, lang 900 ms
+- **Standort:** Auto, Stenkulla, Winden (siehe [Zuhause](#standorte-und-einträge))
+- **Sonos-Raum vergessen:** Die Sonos-Ansicht sucht dann neu.
+- **Geräteinfo:** verteilt auf H2–H4. H4 blättert durch vier Seiten:
+  1. **Netzwerk:** WLAN-Name, Signalstärke als Balken mit Prozentangabe, dBm und Kanal, IP-Adresse mit Standort, Laufzeit mit dem Grund des letzten Starts.
+  2. **System:** freier RAM (Minimum seit dem Start, freies PSRAM, Belegung am Bildschirmrand), CPU-Last gesamt und je Kern (über die FreeRTOS-Laufzeitstatistik), Takt und Chiptemperatur sowie ESPHome-, STM32-Firmware-Version und Build-Zeit.
+  3. **Verbindungen:** die verbundenen Home Assistants, WireGuard-Tunnel samt letztem Handshake und Bluetooth-Host mit Zahl der gekoppelten Geräte.
+  4. **Sonstiges:** Erweiterungsmodul und seine Firmware, Alter des letzten Kalender- und Wetterabrufs sowie MAC-Adresse und größter freier RAM-Block.
+- **Neustart**
+
+**Hinweise**
+
+- „Sonos-Raum vergessen“ und „Neustart“ lösen erst beim zweiten Druck auf H4 innerhalb von 3 Sekunden aus.
+- H1 zeigt die Seite der Optionsliste als Punkte.
+- Das Optionen-Menü ist in Grün, Schwarz und Weiß gehalten.
+- Alle Einstellungen bleiben nach einem Neustart erhalten.
+- Sie lassen sich auch im Web-Interface unter `http://t-keyboard-media.local/` ändern.
+
+#### LED-Test
+
+Öffnen: Optionen → LED-Test, H4 startet.
+
+- **Bedienung:**
+  - H1 bzw. der Drehregler wählt den Test.
+  - H3/H4 ändern den Wert.
+  - Der Drehreglerknopf kehrt zur Optionsliste zurück.
+  - Der Test ignoriert die eingestellte LED-Helligkeit.
+- **Tests:**
+  - *Tastenfarben*: H1 rot, H2 grün, H3 blau, H4 weiß, Drehregler gelb.
+  - *Einzel-LED*: schaltet eine der 14 LEDs des Host-Moduls (0–13) direkt weiß. Das geschieht unabhängig von der Tastenzuordnung des Treibers (Taste n = LEDs 3(n−1) und 3(n−1)+1). Das Display zeigt die erwartete Taste.
+  - *Farbton* (in 30°-Schritten) und *Helligkeit* (1–100 %) gelten für alle Tasten.
+  - *Werkstest 1/2* starten die eingebauten Testmuster der STM32-Firmware mit voller Helligkeit.
+  - *Alle aus* schaltet alle LEDs ab.
+- **STM32-Firmware V1:** *Tastenfarben* und *Farbton* zeigen die dann erwarteten Farben (warm = Orange, kalt = Weiß), siehe [Firmware-Update](docs/stm32-firmware-update.md).
+
+### Display: Dimmen und Bildschirmschoner
+
+- **Dimmen:** nach der eingestellten Dimmzeit ohne Bedienung (Standard: eine Minute).
+- **Abschalten:** Die Hintergrundbeleuchtung geht nach der in den Optionen gewählten Zeit ohne Bedienung aus (Standard: zehn Minuten).
+  - In der VLC-Ansicht nur, wenn VLC nicht spielt.
+  - In der Sonos-Ansicht nur ohne Wiedergabe.
+- **Wecken** wie im [VLC-Beispiel](#beispiel-vlc-per-http-steuern).
+- **Bildschirmschoner „Weiß/Schwarz“:**
+  - Gegen eingebrannte Symbole wechseln die Displays nach dem Abschalten 30 Sekunden lang vollflächig zwischen Weiß und Schwarz.
+  - Danach bleiben sie schwarz, und LVGL zeichnet nicht mehr, bis die Beleuchtung wieder angeht.
+- **Bildschirmschoner „Ambient“:**
+  - Langsame Farbverläufe wandern über alle Displays, dazu klein die Uhrzeit.
+  - Die LEDs atmen mit.
+  - „Tageszeit“ nimmt Farben von Morgenrot bis Nachtblau.
+  - „Wetter“ nimmt die Farben der aktuellen Wetterlage.
+  - Ambient läuft von 6 bis 23 Uhr, nachts geht das Display aus.
+  - Der erste Tastendruck oder Dreh beendet Ambient nur.
+
+### Schriften
+
+- Zahlen und große Werte: [Outfit](https://fonts.google.com/specimen/Outfit)
+- Beschriftungen: [Barlow Semi Condensed](https://fonts.google.com/specimen/Barlow+Semi+Condensed)
+- Beide kommen von Google Fonts und werden beim Kompilieren geladen.
+- Symbole: Material Design Icons
+
+### Einrichtung
+
+1. `examples/media-menu/secrets.yaml` mit denselben Werten wie für das [VLC-Beispiel](#beispiel-vlc-per-http-steuern) anlegen.
+2. Die Datei ergänzen um:
+   - `api_encryption_key`: 32 Byte Base64, z. B. `openssl rand -base64 32`
+   - `wireguard_private_key`: siehe [WireGuard](#wireguard-optional)
+   - `wifi_winden_ssid` und `wifi_winden_password`: zweites WLAN (die Tastatur verbindet sich mit dem erreichbaren)
+   - `iptvnator_base_url` und `iptv_xtream_url`: für [IPTV](#iptv)
+   - `copilot_status_url`: für die [Copilot-Chats](#copilot-chats)
+3. Sicherstellen, dass `examples/media-menu/` und `examples/vlc-http/` nebeneinander liegen. Die Playlist-Auswertung bindet das Beispiel aus [`vlc_playlist.h`](examples/vlc-http/vlc_playlist.h) ein.
+4. Flashen:
+
+   ```bash
+   esphome run examples/media-menu/media-menu.yaml
+   ```
+
+5. Weitere Updates per OTA: Der Gerätename ist `t-keyboard-media`, OTA-Updates gehen daher an `t-keyboard-media.local`.
+
+#### ESPHome Builder (Wrapper)
+
+- Statt der großen YAML liegt im ESPHome Builder (Home-Assistant-Add-on) nur ein kleiner Wrapper: [`wrapper.yaml`](examples/media-menu/wrapper.yaml).
+- Der Wrapper holt `media-menu.yaml`, alle `*.h`-Dateien und die Komponenten per `packages:` von GitHub.
+- Die `includes` werden relativ zum Paket aufgelöst, die Secrets aus der `secrets.yaml` neben dem Wrapper.
+- Eigene Einstellungen stehen im Wrapper:
+  - jede Substitution von `media-menu.yaml` lässt sich überschreiben;
+  - jeder andere Schlüssel wird mit dem Paket zusammengeführt, z. B. `wifi: use_address: …` für OTA über WireGuard.
+- Mit `ref:` lässt sich eine Version (Commit oder Tag) festhalten. `refresh: 1d` holt Änderungen höchstens einmal am Tag.
+
+Einrichten:
+
+1. `wrapper.yaml` in den ESPHome-Ordner kopieren und umbenennen, z. B. `t-keyboard-media.yaml`.
+2. Die Einträge aus `secrets.yaml` (siehe oben) in die `secrets.yaml` des ESPHome Builders übernehmen.
+3. Abweichende Substitutionen im Wrapper eintragen.
+4. Im ESPHome Builder „Install“ wählen. Nach Änderungen im Repository vorher „Clean Build Files“ ausführen.
+
+Der Gerätename bleibt `t-keyboard-media`. So erkennt Home Assistant die Tastatur als dasselbe Gerät.
+
+#### Home Assistant verbinden
+
+1. In der ESPHome-Integration „Gerät hinzufügen“ wählen.
+2. Die Adresse der Tastatur und den `api_encryption_key` eingeben.
+3. In den Optionen des Geräts „Allow the device to perform Home Assistant actions“ aktivieren. Sonst kann die Tastatur keine Szenen und Lichter schalten und keine Termine abrufen.
+
+Mehrere Home-Assistant-Instanzen können sich gleichzeitig verbinden.
+
+#### WireGuard (optional)
+
+- Die Tastatur baut einen Tunnel zu einem WireGuard-Server auf (Block `wireguard:`). So erreicht sie eine Home-Assistant-Instanz an einem anderen Standort.
+- Nur das Tunnelnetz (`peer_allowed_ips`) läuft durch den Tunnel. Alles andere bleibt im lokalen WLAN.
+- Der Tunnel startet erst nach der Zeitsynchronisation (SNTP).
+
+Einrichten:
+
+1. Schlüssel erzeugen: `wg genkey | tee private.key | wg pubkey`
+2. Den privaten Schlüssel als `wireguard_private_key` in `secrets.yaml` eintragen.
+3. Den öffentlichen Schlüssel auf dem Server als `[Peer]` mit `AllowedIPs = <Tunnel-IP der Tastatur>/32` eintragen.
+4. Auf dem Server das Weiterleiten zwischen den Peers aktivieren (IP-Forwarding).
+5. Im Netz der anderen Home-Assistant-Instanz eine Route ins Tunnelnetz anlegen.
+
+#### Bluetooth-Patch
+
+- BT-Control meldet zwei HID-Reports (Medientasten und Tastatur). Beide haben die UUID `0x2A4D`.
+- ESPHome 2026.12 ordnet das Anlegen einer Characteristic nur nach der UUID zu und stürzt damit beim Start ab.
+- Das Beispiel lädt deshalb eine korrigierte Kopie von `esp32_ble_server` aus [`components/esp32_ble_server`](components/esp32_ble_server) (`external_components: components: [tkeyboard_s3_pro, esp32_ble_server]`).
+- Nach dem Update auf zwei Reports muss der PC die Tastatur einmal entfernen und neu koppeln.
 
 ### Mit Erweiterungsmodul (E1–E5)
 
-Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken: Ohne Modul bleibt alles wie oben beschrieben, beim Anstecken zeigen seine Displays sofort den Inhalt der aktuellen Ansicht. Die Bedienung über H1–H4 und den Drehregler ändert sich nicht; E1–E5 sind Abkürzungen und Zusatzfunktionen.
+- Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken.
+- Ohne Modul bleibt alles wie oben beschrieben.
+- Beim Anstecken zeigen seine Displays sofort den Inhalt der aktuellen Ansicht.
+- Die Bedienung über H1–H4 und den Drehregler ändert sich nicht. E1–E5 sind Abkürzungen und Zusatzfunktionen.
 
 | Ansicht | E1 | E2 | E3 | E4 | E5 |
 |---|---|---|---|---|---|
@@ -555,17 +1213,78 @@ Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken:
 | Quiz | letzte Antwort | davor | … | … | fünftletzte Antwort |
 | Spiele, Mehr (Auswahl), Optionen, Geräteauswahl | – | – | – | – | – |
 
-- **Hauptmenü**: E1/E2 schalten die ersten beiden Zuhause-Favoriten (`home::add(..., true)`), E3 pausiert Sonos, E4 startet den Timer (große Restzeit, darunter „läuft“, „Pause“ oder „fertig“), E5 öffnet Arbeit (große Uhrzeit, darunter klein „läuft“, „heute 14:30“ usw. und der Titel des nächsten Termins). Zu lange Beschriftungen unter Symbolen erscheinen in kleinerer Schrift und laufen durch, wenn auch die nicht reicht. In Medien öffnet ein Druck auf E1–E3 die jeweilige Ansicht.
-- **Was läuft**: Mit Erweiterungsmodul fragt die Ansicht Medien VLC und Sonos alle 2 Sekunden ab, solange sie antworten. Ist VLC nicht erreichbar, erscheint „nicht erreichbar“ und die Abfrage ruht, bis die VLC-Ansicht VLC wieder erreicht (ein nicht erreichbarer VLC blockiert die Tastatur jeweils für das HTTP-Timeout).
-- **Zustände**: Grüne Symbole und LEDs zeigen eingeschaltete Funktionen (Vollbild, Zufall, Wiederholen), rot ist eine stummgeschaltete Sonos-Gruppe. Grau bedeutet: Status unbekannt bzw. nicht verfügbar (z. B. Spulen bei Radiosendern, die Sonos nicht spulen kann).
-- **VLC Untertitel** schaltet per VLC-Hotkey zur nächsten Untertitelspur und nach der letzten wieder aus; bei nur einer Spur also an/aus. Neue Playlist-Einträge starten weiterhin ohne Untertitel.
-- **Blättern (VLC, IPTV)**: H3 lang drücken zeigt auf E1–E5 die nächsten fünf Einträge der Playlist bzw. Senderliste nach dem laufenden, H2 lang drücken die fünf davor; weiteres Halten blättert um fünf weiter. Wie bei anderen Tasten zeigen graue Punkte unten den langen Druck an, der Balken unten füllt sich beim Halten. Über H2 und H3 läuft ein Rahmen (H2 links und oben, H3 oben und rechts), der die Position in der Playlist zeigt: Er füllt sich weiß von unten links bis zum Ende der auf E1–E5 gezeigten Seite, ohne Blättern bis zum laufenden Eintrag (bei VLC erst, wenn die Playlist einmal geladen ist). Ein Druck auf E1–E5 spielt den Eintrag bzw. schaltet auf den Sender um (bei IPTV mit EPG), der laufende ist grün. Ein Druck auf den Drehregler oder 30 Sekunden ohne Bedienung kehren zur normalen Belegung zurück. Ein kurzer Druck auf H2/H3 bleibt vorheriger/nächster Titel bzw. Sender. VLC lädt dafür die Playlist beim ersten Blättern neu.
-- **Sonos spulen**: Sonos kann nur zu einer absoluten Position springen. Die Tastatur rechnet deshalb von der zuletzt abgefragten Position aus.
-- **BT-Control**: Ob Rücklauf, Vorlauf und Stopp wirken, entscheidet der PC bzw. die abspielende App; viele Player reagieren nur auf Play/Pause und Titelwechsel.
-- **Arbeit**: E1–E4 zeigen je einen Kalender (die Kalender mit gleichem Namen aus `calendar::add`, in der Reihenfolge des ersten Auftretens, z. B. alle Müllkalender zusammen) mit dem nächsten Termin: klein darunter „heute 14:30“, „läuft“ oder „in 17 T“, darunter der Titel über bis zu drei Zeilen. Termine eines Kalenders mit gleichem Beginn und Ende (z. B. Bioabfall, Gelber Sack und Papier am selben Tag) stehen zusammen auf einer Ansicht, ein Titel pro Zeile. Jeder Druck zeigt den nächsten Termin dieses Kalenders (Zähler im Kopf, z. B. „Müll 2/5“), ein langer Druck wieder den ersten (der Balken unten füllt sich wie bei den Host-Tasten). Unten zeigt ein Punkt pro Termin, wo man gerade ist; der aktuelle Punkt leuchtet in der Kalenderfarbe (bei mehr als 12 Terminen anteilig). Die LED leuchtet in der Kalenderfarbe, solange er Termine hat. E5 sperrt den per Bluetooth verbundenen PC: Meta+L (Standard unter Windows) und zusätzlich die Medientaste „Bildschirm sperren“ (Consumer 0x19E, unter Linux `KEY_SCREENLOCK`, die KDE Plasma/CachyOS auch dann sperrt, wenn KWin Meta+L nicht annimmt); ohne Verbindung ist das Symbol grau.
-- **Sonos**: E1 zeigt das Cover bzw. Senderlogo, E2 den Titel, E3 den Interpreten; die Kopfzeilen zeigen Zufall, Wiederholen und Stumm an. Diese Funktionen liegen auf dem langen Druck.
-- **Spiele**: E1 zeigt den Wert vor dem aktuellen auf H1, E5 den fünftletzten, jeweils mit seiner Nummer in der Runde. Bei Farben füllt sich das Display mit der Farbe und die LED leuchtet passend.
-- Die neun Displays liegen auf einer gemeinsamen LVGL-Fläche (128×1152, Host oben, Erweiterung darunter); LVGL zeichnet sie in einem Puffer im PSRAM, sodass jedes Display beim vollständigen Neuzeichnen nur einmal angewählt wird.
+**Hauptmenü und Medien**
+
+- E1/E2 schalten die ersten beiden Zuhause-Favoriten (`home::add(..., true)`).
+- E3 pausiert Sonos.
+- E4 startet den Timer: große Restzeit, darunter „läuft“, „Pause“ oder „fertig“.
+- E5 öffnet Arbeit: große Uhrzeit, darunter klein „läuft“, „heute 14:30“ usw. und der Titel des nächsten Termins.
+- Zu lange Beschriftungen unter Symbolen erscheinen in kleinerer Schrift. Reicht auch die nicht, laufen sie durch.
+- In Medien öffnet ein Druck auf E1–E3 die jeweilige Ansicht.
+- **Was läuft:**
+  - Mit Erweiterungsmodul fragt die Ansicht Medien VLC und Sonos alle 2 Sekunden ab, solange sie antworten.
+  - Ist VLC nicht erreichbar, erscheint „nicht erreichbar“. Die Abfrage ruht dann, bis die VLC-Ansicht VLC wieder erreicht.
+  - Grund: Ein nicht erreichbarer VLC blockiert die Tastatur jeweils für das HTTP-Timeout.
+
+**Zustandsfarben**
+
+- **Grün:** eingeschaltete Funktionen (Vollbild, Zufall, Wiederholen).
+- **Rot:** eine stummgeschaltete Sonos-Gruppe.
+- **Grau:** Status unbekannt bzw. nicht verfügbar (z. B. Spulen bei Radiosendern, die Sonos nicht spulen kann).
+
+**VLC und IPTV**
+
+- **VLC Untertitel (E4):**
+  - Schaltet per VLC-Hotkey zur nächsten Untertitelspur und nach der letzten wieder aus. Bei nur einer Spur also an/aus.
+  - Neue Playlist-Einträge starten weiterhin ohne Untertitel.
+- **Blättern:**
+  - H3 lang drücken zeigt auf E1–E5 die nächsten fünf Einträge der Playlist bzw. Senderliste nach dem laufenden.
+  - H2 lang drücken zeigt die fünf davor.
+  - Weiteres Halten blättert um fünf weiter.
+  - Wie bei anderen Tasten zeigen graue Punkte unten den langen Druck an. Der Balken unten füllt sich beim Halten.
+  - Ein Druck auf E1–E5 spielt den Eintrag bzw. schaltet auf den Sender um (bei IPTV mit EPG). Der laufende ist grün.
+  - Ein Druck auf den Drehregler oder 30 Sekunden ohne Bedienung kehren zur normalen Belegung zurück.
+  - Ein kurzer Druck auf H2/H3 bleibt vorheriger/nächster Titel bzw. Sender.
+  - VLC lädt dafür die Playlist beim ersten Blättern neu.
+- **Positionsrahmen:** Über H2 und H3 läuft ein Rahmen (H2 links und oben, H3 oben und rechts), der die Position in der Playlist zeigt.
+  - Er füllt sich weiß von unten links bis zum Ende der auf E1–E5 gezeigten Seite.
+  - Ohne Blättern füllt er sich bis zum laufenden Eintrag (bei VLC erst, wenn die Playlist einmal geladen ist).
+
+**Sonos**
+
+- E1 zeigt das Cover bzw. Senderlogo, E2 den Titel, E3 den Interpreten.
+- Die Kopfzeilen zeigen Zufall, Wiederholen und Stumm an. Diese Funktionen liegen auf dem langen Druck.
+- **Spulen:** Sonos kann nur zu einer absoluten Position springen. Die Tastatur rechnet deshalb von der zuletzt abgefragten Position aus.
+
+**BT-Control**
+
+- Ob Rücklauf, Vorlauf und Stopp wirken, entscheidet der PC bzw. die abspielende App.
+- Viele Player reagieren nur auf Play/Pause und Titelwechsel.
+
+**Arbeit**
+
+- **E1–E4** zeigen je einen Kalender mit dem nächsten Termin.
+  - Zusammengefasst werden die Kalender mit gleichem Namen aus `calendar::add`, in der Reihenfolge des ersten Auftretens (z. B. alle Müllkalender zusammen).
+  - Klein darunter steht „heute 14:30“, „läuft“ oder „in 17 T“, darunter der Titel über bis zu drei Zeilen.
+  - Termine eines Kalenders mit gleichem Beginn und Ende (z. B. Bioabfall, Gelber Sack und Papier am selben Tag) stehen zusammen auf einer Ansicht, ein Titel pro Zeile.
+  - Jeder Druck zeigt den nächsten Termin dieses Kalenders (Zähler im Kopf, z. B. „Müll 2/5“).
+  - Ein langer Druck zeigt wieder den ersten. Der Balken unten füllt sich wie bei den Host-Tasten.
+  - Unten zeigt ein Punkt pro Termin, wo man gerade ist. Der aktuelle Punkt leuchtet in der Kalenderfarbe (bei mehr als 12 Terminen anteilig).
+  - Die LED leuchtet in der Kalenderfarbe, solange der Kalender Termine hat.
+- **E5** sperrt den per Bluetooth verbundenen PC:
+  - Meta+L (Standard unter Windows).
+  - Zusätzlich die Medientaste „Bildschirm sperren“ (Consumer 0x19E, unter Linux `KEY_SCREENLOCK`). Damit sperrt KDE Plasma/CachyOS auch dann, wenn KWin Meta+L nicht annimmt.
+  - Ohne Verbindung ist das Symbol grau.
+
+**Spiele**
+
+- E1 zeigt den Wert vor dem aktuellen auf H1, E5 den fünftletzten, jeweils mit seiner Nummer in der Runde.
+- Bei Farben füllt sich das Display mit der Farbe, und die LED leuchtet passend.
+
+**Technik**
+
+- Die neun Displays liegen auf einer gemeinsamen LVGL-Fläche (128×1152, Host oben, Erweiterung darunter).
+- LVGL zeichnet sie in einem Puffer im PSRAM. So wird jedes Display beim vollständigen Neuzeichnen nur einmal angewählt.
 
 ## Beispiel: Arbeitsalltag (Menü mit Kategorien)
 
@@ -596,9 +1315,18 @@ Das Erweiterungsmodul ist optional und lässt sich im Betrieb an- und abstecken:
 
 **Benachrichtigungen per LED**
 
-Ist z. B. das E-Auto fertig geladen, **blinkt H1** (Home Assistant). Nach dem Druck auf H1 **blinkt E3** (E-Auto). Öffnest du die Funktion, ist die Meldung quittiert. Liegt die Funktion auf der zweiten HA-Seite, blinkt „Mehr ›“. Laufende Dinge pulsieren: der Timer, ein ladendes Auto. Eine aktive Zeiterfassung leuchtet grün. Der abgelaufene Timer blinkt rot.
-
-Benachrichtigungen kommen aus drei Quellen: aus HA-Entitäten im YAML (`ev_charged`, neue Mails), vom Timer oder aus beliebigen HA-Automationen über die Aktion `notify_key`:
+- **Ablauf am Beispiel E-Auto fertig geladen:**
+  1. **H1 blinkt** (Home Assistant).
+  2. Nach dem Druck auf H1 **blinkt E3** (E-Auto).
+  3. Öffnest du die Funktion, ist die Meldung quittiert.
+- Liegt die Funktion auf der zweiten HA-Seite, blinkt „Mehr ›“.
+- Laufende Dinge pulsieren: der Timer, ein ladendes Auto.
+- Eine aktive Zeiterfassung leuchtet grün.
+- Der abgelaufene Timer blinkt rot.
+- **Quellen der Benachrichtigungen:**
+  - HA-Entitäten im YAML (`ev_charged`, neue Mails)
+  - der Timer
+  - beliebige HA-Automationen über die Aktion `notify_key`:
 
 ```yaml
 # Home Assistant
@@ -675,11 +1403,20 @@ automation:
 
 ## Grenzen und offene Punkte
 
-- **Nicht auf Hardware getestet.** Besonders zu prüfen: `cs_delay`, `read_delay`, Farbreihenfolge und Offsets der Displays.
-- **Leistung:** Jeder CS-Wechsel kostet `cs_delay` (Standard 10 ms). Ein komplettes Neuzeichnen aller 9 Displays dauert dadurch mindestens etwa 0,1 s plus SPI-Übertragung. Sehr flüssige Animationen über mehrere Displays sind nicht realistisch.
-- Die **Display-`rotation`** von ESPHome bzw. LVGL wird nicht unterstützt (sie würde die ganze Fläche drehen). Nutze stattdessen `panel_rotation` und die Anordnung.
-- `lambda:` auf dem Display funktioniert, ist ohne Framebuffer aber langsam (Zeichnen Pixel für Pixel). Gedacht ist die Komponente für LVGL.
-- **USB-HID** ist kompiliert, aber nicht auf Hardware getestet, auch das deutsche Layout von `type_text` nicht.
+**Getestet und offen**
+
+- **Auf echter Hardware getestet:** Host- und Erweiterungsmodul, Displays, Tasten, LEDs und Hot-Plug laufen.
+- **Noch ungetestet: USB-HID.** Es ist kompiliert, aber nicht auf Hardware geprüft, auch das deutsche Layout von `type_text` nicht. Ebenso offen: ob serielle Logs neben HID ankommen (siehe [USB-HID](#usb-hid-makro-tastatur)).
+- **Je nach Gerät prüfen:** `cs_delay`, `read_delay`, Farbreihenfolge und Offsets der Displays (siehe [Erster Hardware-Test](#erster-hardware-test)).
+
+**Technische Grenzen**
+
+- **Leistung:**
+  - Jeder CS-Wechsel kostet `cs_delay` (Standard 10 ms).
+  - Ein komplettes Neuzeichnen aller 9 Displays dauert dadurch mindestens etwa 0,1 s plus SPI-Übertragung.
+  - Sehr flüssige Animationen über mehrere Displays sind nicht realistisch.
+- **Display-`rotation`** von ESPHome bzw. LVGL wird nicht unterstützt (sie würde die ganze Fläche drehen). Nutze stattdessen `panel_rotation` und die Anordnung.
+- **`lambda:` auf dem Display** funktioniert, ist ohne Framebuffer aber langsam (Zeichnen Pixel für Pixel). Gedacht ist die Komponente für LVGL.
 
 ## Credits und Lizenz
 
