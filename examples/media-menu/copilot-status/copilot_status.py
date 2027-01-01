@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Status of the open GitHub Copilot sessions (Agents window, Copilot CLI) for the T-Keyboard (Arbeit → H4 lang).
 
-Reads ~/.copilot/session-state/<id>/ (workspace.yaml, events.jsonl, inuse.<pid>.lock) and serves only metadata,
-no chat content:
+Reads ~/.copilot/session-state/<id>/ (workspace.yaml, events.jsonl, inuse.<pid>.lock):
 
   GET /api/sessions →
-  {"now": 1798720000, "sessions": [{"id": "cc1e74e9", "name": "...", "repo": "...", "state": "waiting",
-                                     "since": 1798719000}, ...]}
+  {"now": 1798720000, "sessions": [{"id": "cc1e74e9", "name": "...", "repo": "...", "branch": "main",
+                                     "state": "waiting", "since": 1798719000, "model": "Claude Opus 5.5",
+                                     "tools": 12, "text": "..."}, ...]}
 
 state: "waiting" (a question to you is open), "working" or "done"; since: start of that state (Unix seconds).
+tools: tool calls since your last message. text (shortened, plain text for the keyboard's extension module):
+the open question while waiting, the current activity and the latest progress message while working, the
+beginning of the last answer when done. --no-content leaves the text out (metadata only).
 Sorted: waiting, working, done; within each the most recent first.
 """
 
@@ -26,6 +29,11 @@ from pathlib import Path
 STATE_DIR = Path.home() / ".copilot" / "session-state"
 TAIL_BYTES = 512 * 1024
 MAX_SESSIONS = 8
+TEXT_CHARS = 400
+# Characters the keyboard's fonts (Google Fonts Latin Core) lack
+REPLACE = {"→": "->", "←": "<-", "↔": "<->", "✓": "ok", "✅": "ok", "❌": "x", "⚠": "!", "…": "...", "•": "-",
+           "\u00a0": " ", "\u202f": " "}
+INCLUDE_TEXT = True
 ORDER = {"waiting": 0, "working": 1, "done": 2}
 
 _cache = {}  # session dir → (events.jsonl mtime, size, entry)
@@ -52,7 +60,7 @@ def _workspace(session):
     try:
         for line in (session / "workspace.yaml").read_text(encoding="utf-8").splitlines():
             key, sep, value = line.partition(":")
-            if sep and key in ("name", "summary", "repository", "cwd"):
+            if sep and key in ("name", "summary", "repository", "cwd", "branch"):
                 value = value.strip()
                 if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
                     value = value[1:-1].replace("''", "'")
@@ -115,6 +123,63 @@ def _state(events):
     return "done", end
 
 
+def _plain(text):
+    """Markdown to one line of plain text in the keyboard's glyphs, shortened to TEXT_CHARS."""
+    text = re.sub(r"```.*?(```|$)", " ", text or "", flags=re.S)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^\s*(#+|[-*+]|\d+\.)\s+", "", text, flags=re.M)
+    text = re.sub(r"(\*\*|__|`|\*)", "", text)
+    for old, new in REPLACE.items():
+        text = text.replace(old, new)
+    text = "".join(c for c in text if ord(c) < 0x2500 or c in "„“”‚‘’–—")
+    text = " ".join(text.split())
+    if len(text) > TEXT_CHARS:
+        text = text[:TEXT_CHARS].rsplit(" ", 1)[0] + " ..."
+    return text
+
+
+def _details(events, state):
+    """Model, tool calls since the last message of the user and the text for the state."""
+    model = ""
+    tools = 0
+    question = answer = activity = ""
+    questions = {}
+    for event in events:
+        kind = event.get("type")
+        data = event.get("data") or {}
+        if kind == "user.message":
+            tools = 0
+            answer = activity = ""
+        elif kind == "session.usage_record":
+            usage = data.get("usage") or {}
+            model = usage.get("modelDisplayName") or usage.get("model") or model
+        elif kind == "assistant.message":
+            model = model or data.get("model") or ""
+            if data.get("content"):
+                answer = data["content"]
+            for request in data.get("toolRequests") or []:
+                activity = request.get("intentionSummary") or request.get("toolTitle") or activity
+        elif kind == "tool.execution_start":
+            tools += 1
+            if data.get("toolName") == "ask_user":
+                arguments = data.get("arguments") or {}
+                questions[data.get("toolCallId")] = arguments.get("message") or arguments.get("question") or ""
+        elif kind == "tool.execution_complete":
+            questions.pop(data.get("toolCallId"), None)
+    if questions:
+        question = list(questions.values())[-1]
+    if not INCLUDE_TEXT:
+        text = ""
+    elif state == "waiting":
+        text = _plain(question)
+    elif state == "working":
+        # The activity on its own line, then the latest progress message
+        text = "\n".join(t for t in (_plain(activity), _plain(answer)) if t)
+    else:
+        text = _plain(answer)
+    return {"model": model, "tools": tools, "text": text}
+
+
 def sessions():
     result = []
     if not STATE_DIR.is_dir():
@@ -130,16 +195,19 @@ def sessions():
         else:
             info = _workspace(session)
             try:
-                state, since = _state(_events(events_path))
+                events = _events(events_path)
             except OSError:
                 continue
+            state, since = _state(events)
             repo = info.get("repository", "").rsplit("/", 1)[-1] or Path(info.get("cwd", "")).name
             entry = {
                 "id": session.name[:8],
                 "name": info.get("name") or info.get("summary") or repo or session.name[:8],
                 "repo": repo,
+                "branch": info.get("branch", ""),
                 "state": state,
                 "since": since,
+                **_details(events, state),
                 "updated": int(stat.st_mtime),
             }
             _cache[session] = (stat.st_mtime_ns, stat.st_size, entry)
@@ -205,8 +273,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--no-content", action="store_true", help="no chat text (question, answer), metadata only")
     parser.add_argument("--allow", default="", help="comma-separated client addresses or host names, e.g. t-keyboard-media.local")
     args = parser.parse_args()
+    global INCLUDE_TEXT
+    INCLUDE_TEXT = not args.no_content
     Handler.allowed = Allowed({a.strip() for a in args.allow.split(",") if a.strip()})
     if not Handler.allowed:
         print("Hinweis: ohne --allow kann jedes Gerät im LAN die Sessionnamen abrufen.", flush=True)

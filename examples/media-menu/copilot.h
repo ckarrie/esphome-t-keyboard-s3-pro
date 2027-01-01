@@ -1,7 +1,8 @@
 // Copilot sessions (Arbeit → H4 lang in media-menu.yaml): the state of the open GitHub Copilot chats on the PC,
 // from copilot-status/copilot_status.py (GET /api/sessions):
-// {"now": 1798720000, "sessions": [{"id": "cc1e74e9", "name": "...", "repo": "...", "state": "waiting",
-//                                   "since": 1798719000}, ...]}
+// {"now": 1798720000, "sessions": [{"id": "cc1e74e9", "name": "...", "repo": "...", "branch": "main",
+//                                   "state": "waiting", "since": 1798719000, "model": "...", "tools": 12,
+//                                   "text": "..."}, ...]}
 #pragma once
 
 #include <algorithm>
@@ -21,8 +22,12 @@ struct Session {
   std::string id;
   std::string name;
   std::string repo;
+  std::string branch;
   Status status = DONE;
   int64_t since = 0;
+  std::string model;
+  int tools = 0;     // tool calls since the last message of the user
+  std::string text;  // open question, current activity or the beginning of the last answer
 };
 
 struct State {
@@ -34,7 +39,7 @@ struct State {
   uint32_t failures = 0;
   uint32_t changes = 0;
   int64_t acknowledged = -1;  // newest "done" already seen; -1: not yet (the first status sets it)
-  int offset = 0;             // first session on H2 (knob)
+  int offset = 0;             // first session on H2 (knob); the extension module shows its details
 };
 
 inline State &state() {
@@ -67,6 +72,10 @@ inline void parse(const std::string &body) {
       const std::string status = entry["state"] | "";
       session.status = status == "waiting" ? WAITING : status == "working" ? WORKING : DONE;
       session.since = entry["since"] | int64_t(0);
+      session.branch = entry["branch"] | "";
+      session.model = entry["model"] | "";
+      session.tools = entry["tools"] | 0;
+      session.text = entry["text"] | "";
       sessions.push_back(std::move(session));
     }
     return true;
@@ -78,7 +87,8 @@ inline void parse(const std::string &body) {
   bool changed = !s.known || !s.reachable || sessions.size() != s.sessions.size();
   for (size_t i = 0; !changed && i < sessions.size(); i++) {
     const auto &a = sessions[i], &b = s.sessions[i];
-    changed = a.id != b.id || a.name != b.name || a.status != b.status || a.since != b.since;
+    changed = a.id != b.id || a.name != b.name || a.status != b.status || a.since != b.since ||
+              a.branch != b.branch || a.model != b.model || a.tools != b.tools || a.text != b.text;
   }
   s.sessions = std::move(sessions);
   s.server_now = now;

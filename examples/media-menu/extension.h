@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <lvgl.h>
 
@@ -20,6 +21,7 @@ enum Kind : uint8_t {
   KIND_VALUE,  // drawn value of a game; colours fill the display
   KIND_TIME,   // large time (clock, timer) with a small note and optionally a title below
   KIND_EPG,    // TV channel: name as header, current programme, the next one in small
+  KIND_PROSE,  // part of a flowing text in small letters, continued on the next displays
 };
 
 struct Tile {
@@ -32,11 +34,13 @@ struct Tile {
   std::string note;           // appointment and time tiles: small line ("in 3 T", "läuft")
   std::string title;          // time tiles: appointment title below the note
   uint32_t time_color = 0xFFFFFF;
+  uint8_t part = 0;  // prose: which display of the text (0 = first) and on how many it is spread
+  uint8_t parts = 1;
 
   bool operator==(const Tile &other) const {
     return kind == other.kind && std::string(icon) == other.icon && color == other.color && text == other.text &&
            header == other.header && fill == other.fill && note == other.note && title == other.title &&
-           time_color == other.time_color;
+           time_color == other.time_color && part == other.part && parts == other.parts;
   }
 };
 
@@ -88,6 +92,78 @@ inline Tile epg(const std::string &header, uint32_t color, const std::string &no
   tile.text = now;
   tile.note = next;
   return tile;
+}
+
+// Part of a text spread word by word over several displays (description of an option, details of a chat)
+inline Tile prose(const std::string &text, int part, int parts, uint32_t color = 0xFFFFFF) {
+  Tile tile;
+  tile.kind = KIND_PROSE;
+  tile.text = text;
+  tile.color = color;
+  tile.part = uint8_t(part);
+  tile.parts = uint8_t(parts);
+  return tile;
+}
+
+inline int32_t text_width(const std::string &text, const lv_font_t *font) {
+  lv_point_t size;
+  lv_text_get_size(&size, text.c_str(), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  return size.x;
+}
+
+// Lines of the text at the given width, broken between words (within a word only if it is wider than a line);
+// line breaks in the text start a new line
+inline std::vector<std::string> wrap(const std::string &text, const lv_font_t *font, int32_t width) {
+  std::vector<std::string> lines;
+  auto width_of = [font](const std::string &s) { return text_width(s, font); };
+  size_t start = 0;
+  while (start <= text.size()) {
+    size_t end = text.find('\n', start);
+    if (end == std::string::npos)
+      end = text.size();
+    std::string line;
+    size_t pos = start;
+    while (pos < end) {
+      size_t word_end = text.find(' ', pos);
+      if (word_end == std::string::npos || word_end > end)
+        word_end = end;
+      std::string word = text.substr(pos, word_end - pos);
+      pos = word_end + 1;
+      if (word.empty())
+        continue;
+      const std::string joined = line.empty() ? word : line + " " + word;
+      if (width_of(joined) <= width) {
+        line = joined;
+        continue;
+      }
+      if (!line.empty())
+        lines.push_back(line);
+      line.clear();
+      // A word wider than the line: as many characters as fit (UTF-8 aware)
+      while (width_of(word) > width) {
+        size_t cut = 0, next = 0;
+        while (next < word.size()) {
+          size_t step = 1;
+          while (next + step < word.size() && (uint8_t(word[next + step]) & 0xC0) == 0x80)
+            step++;
+          if (width_of(word.substr(0, next + step)) > width)
+            break;
+          next += step;
+          cut = next;
+        }
+        if (cut == 0)
+          break;
+        lines.push_back(word.substr(0, cut));
+        word = word.substr(cut);
+      }
+      line = word;
+    }
+    lines.push_back(line);
+    start = end + 1;
+  }
+  while (!lines.empty() && lines.back().empty())
+    lines.pop_back();
+  return lines;
 }
 
 // The labels of one extension display (see the top_layer in media-menu.yaml)
@@ -173,6 +249,41 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
     lv_obj_set_y(w.time, timer ? 34 : 8);
   }
 
+  // Prose uses the wrapped text label in the small header font; the other tiles keep text_18
+  static const lv_font_t *text_font = lv_obj_get_style_text_font(w.text, LV_PART_MAIN);
+  const bool prose = tile.kind == KIND_PROSE;
+  const lv_font_t *wanted = prose ? lv_obj_get_style_text_font(w.header, LV_PART_MAIN) : text_font;
+  if (lv_obj_get_style_text_font(w.text, LV_PART_MAIN) != wanted)
+    lv_obj_set_style_text_font(w.text, wanted, LV_PART_MAIN);
+  set_color(w.text, prose ? tile.color : 0xFFFFFF);
+  if (prose) {
+    constexpr int32_t WIDTH = 116, HEIGHT = 120;
+    const int32_t line = lv_font_get_line_height(wanted);
+    const size_t per_tile = size_t(std::max<int32_t>(1, HEIGHT / line));
+    auto lines = wrap(tile.text, wanted, WIDTH);
+    const size_t first = tile.part * per_tile;
+    std::string part;
+    for (size_t i = first; i < lines.size() && i < first + per_tile; i++) {
+      std::string text = lines[i];
+      // The last display ends with an ellipsis when the text goes on
+      if (i + 1 == first + per_tile && tile.part + 1 == tile.parts && i + 1 < lines.size()) {
+        while (!text.empty() && text_width(text + "...", wanted) > WIDTH) {
+          // Drop the last character (with its UTF-8 continuation bytes)
+          while (!text.empty() && (uint8_t(text.back()) & 0xC0) == 0x80)
+            text.pop_back();
+          if (!text.empty())
+            text.pop_back();
+        }
+        text += "...";
+      }
+      part += (part.empty() ? "" : "\n") + text;
+    }
+    show(w.text, !part.empty());
+    set_text(w.text, part);
+    lv_obj_set_pos(w.text, 6, 4);
+    lv_obj_set_size(w.text, WIDTH + 4, HEIGHT);
+  }
+
   const bool epg = tile.kind == KIND_EPG;
   show(w.header, tile.kind == KIND_INFO || value || timer || epg);
   lv_obj_set_y(w.header, timer ? 12 : 6);
@@ -182,7 +293,8 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
   // Info text below the header; the colour name of a filled value tile in the middle
   const bool compact = tile.kind == KIND_INFO && !tile.note.empty();
   show(w.note, compact || ((time || epg) && !tile.note.empty()));
-  show(w.text, compact || (time && !tile.title.empty()) || epg);
+  if (!prose)
+    show(w.text, compact || (time && !tile.title.empty()) || epg);
   if (compact || time || epg) {
     set_text(w.note, tile.note);
     set_text(w.text, time ? tile.title : tile.text);
@@ -212,8 +324,14 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
       lv_obj_set_width(w.note, 120);
       lv_obj_set_y(w.note, !time ? 24 : timer ? 82 : 52);
       lv_obj_set_height(w.note, LV_SIZE_CONTENT);
-      lv_obj_set_y(w.text, time ? 70 : 42);
-      lv_obj_set_height(w.text, time ? 50 : 80);
+      int32_t text_y = time ? 70 : 42;
+      if (!time) {
+        // Below the note, however many lines it wraps to
+        lv_obj_update_layout(w.note);
+        text_y = std::max<int32_t>(text_y, 24 + lv_obj_get_height(w.note) + 2);
+      }
+      lv_obj_set_y(w.text, text_y);
+      lv_obj_set_height(w.text, time ? 50 : 124 - text_y);
     }
   }
   const bool body = (tile.kind == KIND_INFO && !compact) || filled;

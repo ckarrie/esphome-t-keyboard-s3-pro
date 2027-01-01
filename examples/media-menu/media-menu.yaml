@@ -7012,6 +7012,10 @@ script:
               break;
             }
           }
+          // Without extension module a short description below the value (with it E2–E4 describe the option)
+          if (!testing && option != OPTION_INFO && info[0].detail.find('\n') == std::string::npos &&
+              !id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT))
+            info[0].detail += (info[0].detail.empty() ? "" : "\n") + std::string(option_text(option).brief);
           lv_obj_t *labels[3][3] = {{id(option_title_2), id(option_value_2), id(option_detail_2)},
                                     {id(option_title_3), id(option_value_3), id(option_detail_3)},
                                     {id(option_title_4), id(option_value_4), id(option_detail_4)}};
@@ -7437,15 +7441,13 @@ script:
                 break;
               }
               case SCREEN_COPILOT: {
+                // The details of the chat on H2 in its state colour
                 const auto &c = copilot::state();
-                for (int slot = 0; slot < 5; slot++) {
-                  const int index = c.offset + 3 + slot;
-                  if (index >= (int) c.sessions.size())
-                    continue;
-                  const auto status = c.sessions[index].status;
+                if (c.offset < (int) c.sessions.size()) {
+                  const auto status = c.sessions[c.offset].status;
                   const uint16_t hue = status == copilot::WAITING ? 30 : status == copilot::WORKING ? 195 : 120;
-                  ext[slot] = status == copilot::WAITING ? Led{true, hue, 100, 40, false, LED_EFFECT_FADE, 1600}
-                                                         : Led{true, hue, 100, 12};
+                  for (int slot = 0; slot < 5; slot++)
+                    ext[slot] = Led{true, hue, 100, 12};
                 }
                 break;
               }
@@ -7660,19 +7662,47 @@ script:
               tiles[3] = extension::info("IPTV", 0x7C8CFF, tv_text);
               break;
             }
+            case SCREEN_OPTIONS: {
+              // The option marked in H1: name and value, the description over E2–E4, keys and default on E5
+              const bool testing = id(led_test_active);
+              const int option = testing ? int(OPTION_LED_TEST) : id(option_index);
+              const auto &text = option_text(option);
+              const std::string title = lv_label_get_text(id(option_title_2));
+              const std::string value = lv_label_get_text(id(option_value_2));
+              if (testing)
+                tiles[0] = extension::info("LED-Test", COLOR_WORK, value.empty() ? title : value);
+              else
+                tiles[0] = extension::info(option == OPTION_INFO ? "Geräteinfo" : title, COLOR_WORK,
+                                           value.empty() || option == OPTION_INFO ? text.brief : value);
+              for (int part = 0; part < 3; part++)
+                tiles[1 + part] = extension::prose(text.text, part, 3);
+              tiles[4] = extension::appointment("Bedienung", COLOR_WORK,
+                                                *text.standard ? std::string("Standard: ") + text.standard : "",
+                                                testing ? "Knopf: zurück" : text.keys);
+              break;
+            }
             case SCREEN_COPILOT: {
+              // Details of the chat on H2 (knob): name, repo and branch; question, activity or answer over E2–E4;
+              // model, age and tool calls
               const auto &c = copilot::state();
-              for (int slot = 0; slot < 5; slot++) {
-                const int index = c.offset + 3 + slot;
-                if (index >= (int) c.sessions.size())
-                  continue;
-                const auto &session = c.sessions[index];
-                std::string note = copilot::age(session);
-                if (!session.repo.empty())
-                  note += (note.empty() ? "" : " · ") + session.repo;
-                tiles[slot] = extension::appointment(copilot::label(session.status), copilot::color(session.status),
-                                                     note, session.name);
-              }
+              if (c.offset >= (int) c.sessions.size())
+                break;
+              const auto &session = c.sessions[c.offset];
+              const uint32_t color = copilot::color(session.status);
+              std::string where = session.repo;
+              if (!session.branch.empty())
+                where += (where.empty() ? "" : " · ") + session.branch;
+              tiles[0] = extension::appointment(copilot::label(session.status), color, where, session.name);
+              const char *heading = session.status == copilot::WAITING   ? "Frage: "
+                                    : session.status == copilot::WORKING ? "Jetzt: "
+                                                                         : "";
+              const std::string text = session.text.empty() ? "(kein Text)" : heading + session.text;
+              for (int part = 0; part < 3; part++)
+                tiles[1 + part] = extension::prose(text, part, 3);
+              std::string stats = copilot::age(session);
+              stats += (stats.empty() ? "" : "\n") + std::to_string(session.tools) +
+                       (session.tools == 1 ? " Schritt" : " Schritte");
+              tiles[4] = extension::appointment("Details", color, session.model, stats);
               break;
             }
             case SCREEN_IPTV: {
@@ -8176,7 +8206,7 @@ script:
       - http_request.get:
           url: "${copilot_status_url}/api/sessions"
           capture_response: true
-          max_response_buffer_size: 4kB
+          max_response_buffer_size: 8kB
           on_response:
             then:
               - lambda: |-

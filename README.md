@@ -1016,7 +1016,10 @@ Twättstuga Stenkulla.
 - **Dienst auf dem PC:** [`copilot-status/copilot_status.py`](examples/media-menu/copilot-status/copilot_status.py), nur Python-Standardbibliothek.
   - Liest den Zustand der GitHub-Copilot-Sitzungen aus `~/.copilot/session-state/`.
   - Erfasst Copilot CLI und das Agents-Fenster von VS Code, nicht das klassische Chat-Panel.
-  - Liefert unter `/api/sessions` nur Name, Repository, Zustand und Zeitpunkt, keine Inhalte.
+  - Liefert unter `/api/sessions` je Chat:
+    - Name, Repository, Branch, Zustand mit Zeitpunkt, Modell und die Zahl der Schritte (Werkzeugaufrufe seit deiner letzten Nachricht).
+    - Einen gekürzten Klartext (max. 400 Zeichen, ohne Markdown): die offene Rückfrage, die aktuelle Tätigkeit mit der letzten Zwischenmeldung oder den Anfang der letzten Antwort.
+  - `--no-content` lässt den Text weg, dann gehen nur Metadaten raus.
 - **Zustände:**
   - **wartet** (der Chat stellt eine Rückfrage): orange
   - **arbeitet**: blau
@@ -1029,9 +1032,13 @@ Twättstuga Stenkulla.
 - **LED von H4:** pulsiert orange, wenn ein Chat wartet, und grün, wenn einer neu fertig ist.
 - **Ansicht** (**Arbeit → H4 lang drücken**):
   - H1 fasst zusammen.
-  - H2–H4 (mit Erweiterungsmodul zusätzlich E1–E5) zeigen je einen Chat mit Zustand, Alter, Titel und Repository.
+  - H2–H4 zeigen je einen Chat mit Zustand, Alter, Titel und Repository.
   - Die LEDs leuchten in der Farbe des Zustands.
   - Der Drehregler blättert, ein Druck darauf führt zurück.
+  - **Mit Erweiterungsmodul** zeigen E1–E5 Details zum Chat auf H2:
+    - E1: Zustand, Repository · Branch und Titel.
+    - E2–E4: „Frage:“ (wartet), „Jetzt:“ (arbeitet) oder die letzte Antwort (fertig) als Fließtext über drei Kacheln.
+    - E5: Modell, Alter des Zustands und Zahl der Schritte.
   - Das Öffnen quittiert die fertigen Chats.
 
 **Einrichtung als systemd-User-Dienst** (`--allow` lässt nur diese Adressen zu):
@@ -1087,6 +1094,13 @@ Twättstuga Stenkulla.
 
 - „Sonos-Raum vergessen“ und „Neustart“ lösen erst beim zweiten Druck auf H4 innerhalb von 3 Sekunden aus.
 - H1 zeigt die Seite der Optionsliste als Punkte.
+- **Beschreibungen** der markierten Option:
+  - Ohne Erweiterungsmodul: eine grüne Kurzbeschreibung unter dem Wert auf H2.
+  - Mit Erweiterungsmodul:
+    - E1: Name und aktueller Wert.
+    - E2–E4: ausführliche Beschreibung als Fließtext, wortweise über die drei Kacheln umbrochen.
+    - E5: Bedienung und Standardwert.
+  - Die Texte stehen in `option_text()` in [`media_menu.h`](examples/media-menu/media_menu.h).
 - Das Optionen-Menü ist in Grün, Schwarz und Weiß gehalten.
 - Alle Einstellungen bleiben nach einem Neustart erhalten.
 - Sie lassen sich auch im Web-Interface unter `http://t-keyboard-media.local/` ändern.

@@ -68,6 +68,82 @@ enum Option : int {
   OPTION_COUNT,
 };
 
+// Descriptions of the options: short line in the H2 detail (host only), long text over E2–E4, the keys and the
+// default on E5
+struct OptionText {
+  const char *brief;
+  const char *text;
+  const char *keys;
+  const char *standard;
+};
+
+inline const OptionText &option_text(int option) {
+  static constexpr const char *LESS_MORE = "H3: weniger\nH4: mehr";
+  static constexpr const char *PREVIOUS_NEXT = "H3: vorige\nH4: nächste";
+  static const OptionText TEXTS[OPTION_COUNT] = {
+      {"Helligkeit bei Bedienung",
+       "Helligkeit aller Displays, solange das Keyboard bedient wird. Nach der Dimmzeit wechselt es auf die gedimmte "
+       "Helligkeit, nach der Abschaltzeit geht es aus oder zeigt den Bildschirmschoner.",
+       LESS_MORE, ""},
+      {"Helligkeit im Leerlauf",
+       "Helligkeit der Displays nach der Dimmzeit ohne Bedienung. Beim Ändern wird sie 2 Sekunden lang angezeigt. "
+       "Jeder Tastendruck und der Drehregler wecken das Display wieder auf die volle Helligkeit.",
+       LESS_MORE, "25 %"},
+      {"Leerlauf bis zum Dimmen",
+       "Zeit ohne Bedienung, nach der die Displays auf die gedimmte Helligkeit wechseln. Während der Nachtruhe dimmen "
+       "sie schon nach 15 Sekunden.",
+       PREVIOUS_NEXT, "1 min"},
+      {"Leerlauf bis zum Abschalten",
+       "Zeit ohne Bedienung, nach der die Displays ausgehen oder der Bildschirmschoner startet. In der Nachtruhe "
+       "gehen sie spätestens nach einer Minute aus, auch bei der Einstellung Nie.",
+       PREVIOUS_NEXT, "10 min"},
+      {"Nachts früher dimmen",
+       "Zeitraum, in dem die Displays schon nach 15 Sekunden dimmen und spätestens nach einer Minute ausgehen. Die "
+       "Tasten-LEDs sind bei gedimmtem Display dann immer aus.",
+       PREVIOUS_NEXT, "Aus"},
+      {"Statt schwarzem Display",
+       "Was beim Abschalten erscheint. Weiß/Schwarz wechselt die Displays gegen Nachbilder, Ambient zeigt ruhige "
+       "Farben nach Tageszeit oder Wetter. Bei Aus werden die Displays nur schwarz.",
+       PREVIOUS_NEXT, "Weiß/Schwarz"},
+      {"Helligkeit der Tasten-LEDs",
+       "Grundhelligkeit aller Tasten-LEDs am Host- und am Erweiterungsmodul. Die LEDs zeigen Bereichsfarben, "
+       "Zustände und Hinweise wie wartende Chats oder einen abgelaufenen Timer.",
+       LESS_MORE, "100 %"},
+      {"LEDs bei gedimmtem Display",
+       "Verhalten der Tasten-LEDs, solange die Displays gedimmt sind: unverändert, mitgedimmt oder aus. Während der "
+       "Nachtruhe sind sie dann immer aus.",
+       PREVIOUS_NEXT, "Unverändert"},
+      {"Farben und LEDs prüfen",
+       "Testmuster für die Tasten-LEDs: Tastenfarben, einzelne LEDs, Farbton, Helligkeit und die Werkstests der "
+       "STM32-Firmware. H1 oder der Drehregler wählt den Test, der Drehreglerknopf beendet ihn.",
+       "H4: Test starten", ""},
+      {"Leerlauf bis Hauptmenü",
+       "Kehrt nach dieser Zeit ohne Bedienung ins Hauptmenü zurück. Nicht, während VLC, Sonos oder IPTV in ihrer "
+       "Ansicht abspielen, ein Arbeitszeit-Timer läuft oder eine Klingel- oder Erinnerungsanzeige offen ist.",
+       PREVIOUS_NEXT, "Aus"},
+      {"Ab wann lang gedrückt",
+       "Wie lange eine Taste gehalten werden muss, damit der Druck als lang zählt: kurz 400 ms, normal 600 ms, lang "
+       "900 ms. Ein langer Druck öffnet zum Beispiel die Optionen oder Copilot.",
+       PREVIOUS_NEXT, "Normal"},
+      {"Home Assistant wählen",
+       "Welcher Home Assistant die Zuhause-Ansicht, Wetter und Kalender liefert. Auto wählt den Standort anhand des "
+       "WLAN-Namens, auch nach einem Wechsel zwischen den Standorten.",
+       PREVIOUS_NEXT, "Auto"},
+      {"Raum neu suchen",
+       "Vergisst den gemerkten Sonos-Raum. Die Sonos-Ansicht sucht beim nächsten Öffnen neu nach Lautsprechern. Zur "
+       "Sicherheit löst erst ein zweiter Druck innerhalb von 3 Sekunden aus.",
+       "H4 zweimal: vergessen", ""},
+      {"Netzwerk, System und mehr", "Zustand des Keyboards auf vier Seiten: Netzwerk, System, Verbindungen und Sonstiges wie Erweiterungsmodul, "
+           "Kalender- und Wetterabruf.",
+       "H4: nächste Seite", ""},
+      {"Keyboard neu starten",
+       "Startet das Keyboard neu, alle Einstellungen bleiben erhalten. Zur Sicherheit löst erst ein zweiter Druck "
+       "innerhalb von 3 Sekunden aus.",
+       "H4 zweimal: Neustart", ""},
+  };
+  return TEXTS[option >= 0 && option < OPTION_COUNT ? option : 0];
+}
+
 // Tests in the LED test of the options
 enum LedTest : int {
   LED_TEST_KEYS = 0,   // A different colour per key
