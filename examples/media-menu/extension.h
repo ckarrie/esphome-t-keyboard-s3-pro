@@ -22,6 +22,7 @@ enum Kind : uint8_t {
   KIND_TIME,   // large time (clock, timer) with a small note and optionally a title below
   KIND_EPG,    // TV channel: name as header, current programme, the next one in small
   KIND_PROSE,  // part of a flowing text in small letters, continued on the next displays
+  KIND_PAIRS,  // two values, each below a small label (sums)
 };
 
 struct Tile {
@@ -29,17 +30,18 @@ struct Tile {
   const char *icon = "";
   uint32_t color = 0xFFFFFF;  // icon, header or value colour
   std::string text;           // caption, info text or value
-  std::string header;         // info and value tiles
+  std::string header;         // info, value and headed icon tiles
+  uint32_t header_color = 0;  // headed icon tiles
   uint32_t fill = 0;          // value tiles: background colour, 0 = none
   std::string note;           // appointment and time tiles: small line ("in 3 T", "läuft")
   std::string title;          // time tiles: appointment title below the note
-  uint32_t time_color = 0xFFFFFF;
+  uint32_t time_color = 0xFFFFFF;  // time tiles; the caption of headed icon tiles
   uint8_t part = 0;  // prose: which display of the text (0 = first) and on how many it is spread
   uint8_t parts = 1;
 
   bool operator==(const Tile &other) const {
     return kind == other.kind && std::string(icon) == other.icon && color == other.color && text == other.text &&
-           header == other.header && fill == other.fill && note == other.note && title == other.title &&
+           header == other.header && header_color == other.header_color && fill == other.fill && note == other.note && title == other.title &&
            time_color == other.time_color && part == other.part && parts == other.parts;
   }
 };
@@ -50,6 +52,16 @@ inline Tile icon(const char *icon, uint32_t color, const std::string &caption) {
   tile.icon = icon;
   tile.color = color;
   tile.text = caption;
+  return tile;
+}
+
+// Icon below a small coloured header, with a small caption (Zeiterfassung: start/stop and hours)
+inline Tile icon(const std::string &header, uint32_t header_color, const char *icon, uint32_t color,
+                 const std::string &caption, uint32_t caption_color) {
+  Tile tile = extension::icon(icon, color, caption);
+  tile.header = header;
+  tile.header_color = header_color;
+  tile.time_color = caption_color;
   return tile;
 }
 
@@ -102,6 +114,19 @@ inline Tile prose(const std::string &text, int part, int parts, uint32_t color =
   tile.color = color;
   tile.part = uint8_t(part);
   tile.parts = uint8_t(parts);
+  return tile;
+}
+
+// Two values, each below a small label ("Heute" / "Woche")
+inline Tile pairs(const std::string &label, const std::string &value, const std::string &second_label,
+                  const std::string &second_value) {
+  Tile tile;
+  tile.kind = KIND_PAIRS;
+  tile.color = 0xABC4D2;
+  tile.header = label;
+  tile.text = value;
+  tile.note = second_label;
+  tile.title = second_value;
   return tile;
 }
 
@@ -231,12 +256,40 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
   if (filled)
     style::bg_color(w.tile, lv_color_hex(tile.fill), LV_PART_MAIN);
 
+  const bool pairs = tile.kind == KIND_PAIRS;
   show(w.icon, tile.kind == KIND_ICON);
-  show(w.caption, tile.kind == KIND_ICON);
+  show(w.caption, tile.kind == KIND_ICON || pairs);
+  // text_18 (prose switches the text label to the header font)
+  static const lv_font_t *text_font = lv_obj_get_style_text_font(w.text, LV_PART_MAIN);
+  const bool headed = tile.kind == KIND_ICON && !tile.header.empty();
   if (tile.kind == KIND_ICON) {
     set_text(w.icon, tile.icon);
     set_color(w.icon, tile.color);
-    fit_caption(w, tile.text);
+    lv_obj_set_y(w.icon, headed ? 24 : 14);
+    lv_obj_set_y(w.caption, headed ? -16 : -8);
+    if (headed) {
+      lv_label_set_long_mode(w.caption, LV_LABEL_LONG_MODE_DOTS);
+      lv_obj_set_width(w.caption, 124);
+      lv_obj_set_style_text_font(w.caption, text_font, LV_PART_MAIN);
+      set_text(w.caption, tile.text);
+      set_color(w.caption, tile.time_color);
+    } else {
+      fit_caption(w, tile.text);
+      set_color(w.caption, 0xFFFFFF);
+    }
+  }
+  // Pairs: the second value at the bottom, in the size of the first (body)
+  static const lv_font_t *note_font = lv_obj_get_style_text_font(w.note, LV_PART_MAIN);
+  const lv_font_t *wanted_note = pairs ? lv_obj_get_style_text_font(w.header, LV_PART_MAIN) : note_font;
+  if (lv_obj_get_style_text_font(w.note, LV_PART_MAIN) != wanted_note)
+    lv_obj_set_style_text_font(w.note, wanted_note, LV_PART_MAIN);
+  if (pairs) {
+    lv_label_set_long_mode(w.caption, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(w.caption, 124);
+    lv_obj_set_y(w.caption, -8);
+    lv_obj_set_style_text_font(w.caption, lv_obj_get_style_text_font(w.body, LV_PART_MAIN), LV_PART_MAIN);
+    set_text(w.caption, tile.title);
+    set_color(w.caption, 0xFFFFFF);
   }
 
   const bool time = tile.kind == KIND_TIME;
@@ -250,7 +303,6 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
   }
 
   // Prose uses the wrapped text label in the small header font; the other tiles keep text_18
-  static const lv_font_t *text_font = lv_obj_get_style_text_font(w.text, LV_PART_MAIN);
   const bool prose = tile.kind == KIND_PROSE;
   const lv_font_t *wanted = prose ? lv_obj_get_style_text_font(w.header, LV_PART_MAIN) : text_font;
   if (lv_obj_get_style_text_font(w.text, LV_PART_MAIN) != wanted)
@@ -285,14 +337,24 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
   }
 
   const bool epg = tile.kind == KIND_EPG;
-  show(w.header, tile.kind == KIND_INFO || value || timer || epg);
+  show(w.header, tile.kind == KIND_INFO || value || timer || epg || pairs || headed);
   lv_obj_set_y(w.header, timer ? 12 : 6);
   set_text(w.header, tile.header);
-  set_color(w.header, value ? (filled ? tile.color : 0xABC4D2) : tile.color);
+  set_color(w.header, value ? (filled ? tile.color : 0xABC4D2) : headed ? tile.header_color : tile.color);
 
   // Info text below the header; the colour name of a filled value tile in the middle
   const bool compact = tile.kind == KIND_INFO && !tile.note.empty();
-  show(w.note, compact || ((time || epg) && !tile.note.empty()));
+  show(w.note, compact || ((time || epg) && !tile.note.empty()) || pairs);
+  if (pairs) {
+    set_text(w.note, tile.note);
+    set_color(w.note, tile.color);
+    lv_obj_set_x(w.note, 4);
+    lv_obj_set_width(w.note, 120);
+    lv_obj_set_y(w.note, 64);
+    lv_obj_set_height(w.note, LV_SIZE_CONTENT);
+  } else {
+    set_color(w.note, 0xABC4D2);
+  }
   if (!prose)
     show(w.text, compact || (time && !tile.title.empty()) || epg);
   if (compact || time || epg) {
@@ -334,12 +396,12 @@ inline void apply(int slot, const Widgets &w, const Tile &tile) {
       lv_obj_set_height(w.text, time ? 50 : 124 - text_y);
     }
   }
-  const bool body = (tile.kind == KIND_INFO && !compact) || filled;
+  const bool body = (tile.kind == KIND_INFO && !compact) || filled || pairs;
   show(w.body, body);
   if (body) {
     set_text(w.body, tile.text);
     set_color(w.body, filled ? tile.color : 0xFFFFFF);
-    lv_obj_set_y(w.body, filled ? 50 : 28);
+    lv_obj_set_y(w.body, filled ? 50 : pairs ? 26 : 28);
   }
 
   const bool digits = value && !filled;

@@ -24,8 +24,9 @@
 #   Arbeit:         H1 timer (press: start/pause, knob: duration, hold: reset), H2 clock and next appointment
 #                   (each press: the next 10 appointments of the calendars in on_boot one by one, then back),
 #                   H3 microphone mute for the whole system (F20 = XF86AudioMicMute in Linux/KDE, over Bluetooth,
-#                   PC paired as in BT-Control), H4 time
-#                   tracking (${work_time_tracking}).
+#                   PC paired as in BT-Control), H4 Zeiterfassung (hold: Copilot chats).
+#   Zeiterfassung:  H1 list of the activities (knob or H1 moves the cursor), H2 start/switch to/stop the
+#                   cursor's activity, H3/H4 +/-0.5 h on it; Home Assistant Winden books (see substitutions).
 #   Spiele:         H1 ABC (letters without repetition), H2 numbers (1-6, 1-10 or 1-100, like a die),
 #                   H3 colours (six colours). In a game H1 draws (animated reveal), H2 shows the drawn values,
 #                   H3 changes the mode (ABC: without Q X Y, numbers: range), H4 starts a new round.
@@ -45,7 +46,12 @@
 #   Zuhause:        E1–E5 the favourites (home::add(..., true)): scenes, lights and switches
 #   Arbeit:         E1–E4 one calendar each (press: its next appointment, hold: the first again),
 #                   E5 lock the PC (Meta+L)
+#   Zeiterfassung:  E1–E4 one activity each (press: start, switch to it or stop it), E5 hours today and this week
 #   Games:          E1–E5 show the five values drawn before the current one (E1 the latest)
+#
+# Banner (text entity "Banner", e.g. from Home Assistant or
+# curl -X POST -d "" "http://<device>/text/Banner/set?value=COMPILING"): big letters over all displays, longer
+# texts scroll; any key closes it.
 #
 # Home Assistant: add the device in the ESPHome integration and enable "Allow the device to perform Home Assistant
 # actions" in its options. Without Home Assistant everything else works; Zuhause then shows unknown states.
@@ -74,7 +80,14 @@ substitutions:
   indoor_winden: sensor.taster_wohnkuche_temperatur
   # Home Assistant entities of Arbeit (the Zuhause entries are added in on_boot)
   work_calendar: calendar.termine_christian_karrie # attribute "message": next appointment
+  # Zeiterfassung (Home Assistant Winden, automation "Zeiterfassung" books): on/off, activity (options as in
+  # time_tracking.h), start, the correction script (fields "stunden" and "taetigkeit") and the sensors <prefix>_<activity>_heute,
+  # <prefix>_heute and <prefix>_woche (utility meters)
   work_time_tracking: input_boolean.zeiterfassung
+  time_tracking_activity: input_select.zeiterfassung_tatigkeit
+  time_tracking_start: input_datetime.zeiterfassung_start
+  time_tracking_correction: script.zeiterfassung_korrektur
+  time_tracking_sensors: sensor.zeiterfassung
   # Confetti and a card on the day of a birthday in this calendar
   birthday_calendar: calendar.geburtstagegoogle
   # Doorbell (Winden): all LEDs blink and H2/H3 show the camera picture. The picture comes from Home Assistant's
@@ -115,6 +128,7 @@ esphome:
     - extras.h
     - iptv.h
     - copilot.h
+    - time_tracking.h
   on_boot:
     priority: -100
     then:
@@ -125,7 +139,7 @@ esphome:
                                  id(page_bt_devices)->obj, id(page_sonos)->obj, id(page_games)->obj, id(page_draw)->obj,
                                  id(page_home)->obj, id(page_work)->obj, id(page_options)->obj, id(page_car)->obj,
                                  id(page_arcade)->obj, id(page_play)->obj, id(page_iptv)->obj,
-                                 id(page_copilot)->obj,
+                                 id(page_copilot)->obj, id(page_time)->obj,
                                  lv_layer_top()})
             media_menu::disable_scrolling(page);
           // Press marks at the bottom: a dash in the middle for a short press, dots up into the corners for a long one
@@ -700,10 +714,7 @@ globals:
   - id: vlc_fullscreen
     type: bool
     initial_value: 'false'
-  # Arbeit: time tracking in Home Assistant (-1 unknown, 0 off, 1 on) and the next appointment
-  - id: work_tracking
-    type: int
-    initial_value: '-1'
+  # Arbeit: the next appointment
   - id: work_next_text
     type: std::string
   # The media control view only asks VLC while it answers, since an unreachable VLC blocks for the HTTP timeout
@@ -815,7 +826,8 @@ font:
     id: draw_104
     size: 104
     bpp: 4
-    glyphs: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789?"
+    # and for the banner (text entity "Banner")
+    glyphs: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789?ÄÖÜ!.,:+-=#*/"
   - file: "gfonts://Outfit@700"
     id: draw_80
     size: 80
@@ -826,12 +838,12 @@ font:
     size: 56
     bpp: 4
     glyphs: "0123456789"
-  # Timer and clock (Arbeit)
+  # Timer and clock (Arbeit), hours of the Zeiterfassung ("1,5 h")
   - file: "gfonts://Outfit@600"
     id: time_36
     size: 36
     bpp: 4
-    glyphs: "0123456789:-–% +=?A"
+    glyphs: "0123456789:-–% +=?A,h"
   # Weather and indoor temperature, ring values
   - file: "gfonts://Outfit@600"
     id: value_44
@@ -851,7 +863,7 @@ font:
     # volume-plus,
     # areas: home, briefcase, creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off,
     # microphone-off, video-off, hand-back-right, monitor-lock, target, coffee, briefcase-clock, pause,
-    # timer-outline, calendar-clock, cake-variant (birthday)
+    # timer-outline, calendar-clock, cake-variant (birthday), timer-sand, swap-horizontal (Zeiterfassung)
     glyphs: ["\U000F075A", "\U000F057C", "\U000F00AF", "\U000F00B1", "\U000F01B4", "\U000F04C3", "\U000F0297",
              "\U000F100D", "\U000F099B", "\U000F0B34", "\U000F03A0", "\U000F03D8", "\U000F0493", "\U000F0374",
              "\U000F0415", "\U000F0709", "\U000F040A",
@@ -862,7 +874,7 @@ font:
              "\U000F0F9B", "\U000F0826",
              "\U000F036D", "\U000F0568", "\U000F0E47", "\U000F0DDB", "\U000F04FE", "\U000F0176",
              "\U000F10D0", "\U000F03E4", "\U000F051B", "\U000F00F0",
-             "\U000F00EB",
+             "\U000F00EB", "\U000F06AD", "\U000F04E1",
              # more games: dots-horizontal, lightning-bolt, gesture-tap-button, head-question, trophy; quiz pictures
              "\U000F01D8", "\U000F140B", "\U000F12A8", "\U000F134A", "\U000F0538", "\U000F0035", "\U000F0031",
              "\U000F1046", "\U000F0A43", "\U000F0907", "\U000F02D1", "\U000F0BA4", "\U000F08EA", "\U000F011B",
@@ -883,11 +895,13 @@ font:
     # creation, lightbulb-on, lightbulb-outline, power-plug, power-plug-off, microphone-off, briefcase-clock,
     # weather (home::weather_art): cloud, sunny, night, fog, windy, alert-circle-outline, help-circle-outline,
     # trash-can (waste reminder), car-electric, ev-station, solar-power, battery-charging, bell-ring, check-bold,
-    # washing-machine, home-export-outline, home-account (Abwesenheit)
+    # washing-machine, home-export-outline, home-account (Abwesenheit), play, plus, minus, stop, timer-sand,
+    # swap-horizontal (Zeiterfassung)
     glyphs: ["\U000F0674", "\U000F06E8", "\U000F0336", "\U000F06A5", "\U000F06A6", "\U000F036D", "\U000F10D0",
              "\U000F015F", "\U000F0599", "\U000F0594", "\U000F0591", "\U000F059D", "\U000F05D6", "\U000F0625",
              "\U000F0A79", "\U000F0B6C", "\U000F05F1", "\U000F0A72", "\U000F0084", "\U000F009E",
-             "\U000F0E1E", "\U000F072A", "\U000F0F9B", "\U000F0826"]
+             "\U000F0E1E", "\U000F072A", "\U000F0F9B", "\U000F0826",
+             "\U000F040A", "\U000F0415", "\U000F0374", "\U000F04DB", "\U000F06AD", "\U000F04E1"]
   # Small parts of the weather icons: water (drop), snowflake, flash, star; washing-machine (badge)
   - file: *mdi_font
     id: mdi_24
@@ -911,8 +925,8 @@ font:
     id: mdi_32
     size: 32
     bpp: 4
-    # wifi-strength-outline, -1, -2, -3, -4
-    glyphs: ["\U000F092F", "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928"]
+    # wifi-strength-outline, -1, -2, -3, -4, briefcase-clock (Arbeit H4)
+    glyphs: ["\U000F092F", "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928", "\U000F10D0"]
 
 # Pages in the order of media_menu::Screen; each 128x128 tile is one key display (H1 y=0 ... H4 y=384).
 # The extension displays (E1 y=512 ... E5 y=1024) live on the top layer and are filled by the script ext_render.
@@ -1612,6 +1626,17 @@ lvgl:
           width: 128
           height: 1152
           styles: tile
+      # Banner: one large letter per display (extras::show_banner)
+      - obj:
+          id: banner_layer
+          hidden: true
+          x: 0
+          y: 0
+          width: 128
+          height: 1152
+          styles: tile
+          bg_color: 0x000000
+          bg_opa: COVER
       - obj:
           id: saver_layer
           hidden: true
@@ -3283,7 +3308,7 @@ lvgl:
                     flex_align_main: center
                     flex_align_cross: center
                     flex_align_track: center
-                    pad_row: 6
+                    pad_row: 3
                   widgets:
                   - label:
                       id: work_tracking_header
@@ -3297,7 +3322,7 @@ lvgl:
                       id: work_tracking_icon
                       width: 120
                       long_mode: wrap
-                      text_font: mdi_52
+                      text_font: mdi_32
                       text_color: 0xFFFFFF
                       text_align: center
                       text: "\U000F10D0"
@@ -3309,6 +3334,14 @@ lvgl:
                       text_color: 0xFFFFFF
                       text_align: center
                       text: "?"
+                  # Holding the key opens the Copilot chats
+                  - label:
+                      width: 120
+                      long_mode: dot
+                      text_font: text_12
+                      text_color: 0x7C8CFF
+                      text_align: center
+                      text: "lang: Copilot"
               # Copilot chats (copilot.h): orange waiting, green newly done, blue working
               - obj:
                   id: work_copilot_badge
@@ -4323,6 +4356,246 @@ lvgl:
                   text_align: center
                   text: ""
 
+    # Arbeit → Zeiterfassung (H4): H1 activity (knob), H2 start/stop with the running time, H3/H4 ±0.5 h on the
+    # selected activity. Home Assistant Winden books (time_tracking.h).
+    - id: page_time
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: time_row_0
+                  x: 2
+                  y: 4
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: time_hours_0
+                  x: 2
+                  y: 4
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: time_row_1
+                  x: 2
+                  y: 28
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: time_hours_1
+                  x: 2
+                  y: 28
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: time_row_2
+                  x: 2
+                  y: 52
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: time_hours_2
+                  x: 2
+                  y: 52
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: time_row_3
+                  x: 2
+                  y: 76
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: time_hours_3
+                  x: 2
+                  y: 76
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: time_row_4
+                  x: 2
+                  y: 100
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: time_hours_4
+                  x: 2
+                  y: 100
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: time_activity
+                  x: 4
+                  y: 6
+                  width: 120
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0x2ECC71
+                  text_align: center
+                  text: "Zeiterfassung"
+              - label:
+                  id: time_icon
+                  align: center
+                  y: -2
+                  text_font: mdi_52
+                  text_color: 0x50606A
+                  text: "\U000F040A" # mdi:play
+              - label:
+                  id: time_state
+                  x: 4
+                  y: 96
+                  width: 120
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0xABC4D2
+                  text_align: center
+                  text: "?"
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            pad_top: 8
+            pad_bottom: 10
+            layout:
+              type: flex
+              flex_flow: column
+              flex_align_main: center
+              flex_align_cross: center
+              flex_align_track: center
+              pad_row: 4
+            widgets:
+              - label:
+                  id: time_fix_header_3
+                  width: 120
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0x2ECC71
+                  text_align: center
+                  text: "Korrektur"
+              - label:
+                  id: time_fix_icon_3
+                  text_font: mdi_52
+                  text_color: 0xFFFFFF
+                  text: "\U000F0415" # mdi:plus
+              - label:
+                  id: time_fix_text_3
+                  text_font: text_22
+                  text_color: 0xFFFFFF
+                  text: "+0,5 h"
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            pad_top: 8
+            pad_bottom: 10
+            layout:
+              type: flex
+              flex_flow: column
+              flex_align_main: center
+              flex_align_cross: center
+              flex_align_track: center
+              pad_row: 4
+            widgets:
+              - label:
+                  id: time_fix_header_4
+                  width: 120
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0x2ECC71
+                  text_align: center
+                  text: "Korrektur"
+              - label:
+                  id: time_fix_icon_4
+                  text_font: mdi_52
+                  text_color: 0xFFFFFF
+                  text: "\U000F0374" # mdi:minus
+              - label:
+                  id: time_fix_text_4
+                  text_font: text_22
+                  text_color: 0xFFFFFF
+                  text: "–0,5 h"
+
 interval:
   # Knob marks: the knob icon in the top right corner of the tile the knob controls, or at the end of the
   # selected list row; a grey one on a tile it controls once the list closes
@@ -4344,6 +4617,8 @@ interval:
           static lv_obj_t *const option_rows[5] = {id(option_row_0), id(option_row_1), id(option_row_2),
                                                    id(option_row_3), id(option_row_4)};
           static lv_obj_t *const bt_rows[5] = {id(bt_row_0), id(bt_row_1), id(bt_row_2), id(bt_row_3), id(bt_row_4)};
+          static lv_obj_t *const time_rows[5] = {id(time_row_0), id(time_row_1), id(time_row_2), id(time_row_3),
+                                                 id(time_row_4)};
           switch (id(current_screen)) {
             case SCREEN_VLC:
               if (id(picker_active))
@@ -4374,6 +4649,9 @@ interval:
             case SCREEN_WORK:
             case SCREEN_COPILOT:
               key = 0;
+              break;
+            case SCREEN_TIME:
+              key = 0, row = time_tracking::state().cursor, rows = time_rows;
               break;
             case SCREEN_CAR:
               key = 2;
@@ -4693,6 +4971,13 @@ interval:
           extras::ambient_frame(id(ambient_layer), id(saver_mode).active_index().value_or(0));
           auto now = id(sntp_time).now();
           extras::ambient_clock(id(ambient_layer), now.is_valid() ? now.strftime("%H:%M") : "");
+  # Banner: scrolls a text longer than the displays, follows plugging the extension module
+  - interval: 150ms
+    then:
+      - lambda: |-
+          if (extras::banner_active())
+            extras::show_banner(id(banner_layer), id(draw_104)->get_lv_font(),
+                                id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT) ? 9 : 4);
   # Short-press marks of H1–H4
   - interval: 200ms
     then:
@@ -4720,6 +5005,7 @@ interval:
                   - script.execute: display_activity
             - script.execute: refresh_leds
       - script.execute: work_render
+      - script.execute: time_render
 
 script:
   # Menu navigation; the screen number is also the LVGL page index.
@@ -4773,6 +5059,12 @@ script:
             arcade::changed();
           if (target == media_menu::SCREEN_WORK)
             id(work_render).execute();
+          if (target == media_menu::SCREEN_TIME) {
+            auto &t = time_tracking::state();
+            if (t.selected >= 0)
+              t.cursor = t.selected, t.cursor_moved = false;
+            id(time_render).execute();
+          }
           extras::car().armed = false;
           id(option_armed) = false;
           id(led_test_active) = false;
@@ -4893,6 +5185,14 @@ script:
                       }
                       id(work_render).execute();
                       break;
+                    case SCREEN_TIME:
+                      // E1–E4: start that activity (or stop it while it runs)
+                      if (slot < time_tracking::COUNT) {
+                        id(navigation_feedback).execute(key);
+                        if (!time_tracking::waiting(millis()))
+                          id(time_toggle).execute(slot);
+                      }
+                      break;
                     case SCREEN_MEDIA:
                       if (slot < 4) {
                         static const int TARGETS[] = {SCREEN_VLC, SCREEN_BT, SCREEN_SONOS, SCREEN_IPTV};
@@ -4990,7 +5290,7 @@ script:
                     id(show_screen).execute(SCREEN_ARCADE);
                   else if (screen == SCREEN_CAR)
                     id(show_screen).execute(SCREEN_HOME);
-                  else if (screen == SCREEN_COPILOT)
+                  else if (screen == SCREEN_COPILOT || screen == SCREEN_TIME)
                     id(show_screen).execute(SCREEN_WORK);
                   return;
                 }
@@ -5086,12 +5386,25 @@ script:
                       // F20: Linux maps it to XF86AudioMicMute, which KDE Plasma uses to mute all microphones
                       id(bt_shortcut).execute(0, HID_F20);
                     } else if (key == 4) {
-                      id(navigation_feedback).execute(key);
-                      id(work_tracking) = id(work_tracking) == 1 ? 0 : 1;
-                      id(ha_call).execute("homeassistant.toggle", "${work_time_tracking}");
-                      id(work_render).execute();
+                      id(show_screen).execute(SCREEN_TIME);
                     }
                     break;
+                  case SCREEN_TIME: {
+                    // H1 next activity (like the knob), H2 start/switch/stop it, H3/H4 ±0.5 h on it
+                    id(navigation_feedback).execute(key);
+                    auto &t = time_tracking::state();
+                    if (key == 1) {
+                      time_tracking::move_cursor(1);
+                    } else if (key == 2) {
+                      if (!time_tracking::waiting(millis()))
+                        id(time_toggle).execute(t.cursor);
+                    } else {
+                      home::call(home::WINDEN, "${time_tracking_correction}",
+                                 {{"stunden", key == 3 ? "0.5" : "-0.5"}, {"taetigkeit", time_tracking::NAMES[t.cursor]}});
+                    }
+                    id(time_render).execute();
+                    break;
+                  }
                   case SCREEN_OPTIONS:
                     if (id(led_test_active)) {
                       if (key == 1)
@@ -5337,6 +5650,10 @@ script:
                   case SCREEN_WORK:
                     home::change_timer(delta);
                     id(work_render).execute();
+                    break;
+                  case SCREEN_TIME:
+                    time_tracking::move_cursor(delta > 0 ? 1 : -1);
+                    id(time_render).execute();
                     break;
                   case SCREEN_COPILOT: {
                     auto &c = copilot::state();
@@ -5731,6 +6048,7 @@ script:
               break;
             }
             case SCREEN_WORK:
+            case SCREEN_TIME:
               pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
               break;
             case SCREEN_CAR:
@@ -6095,10 +6413,107 @@ script:
           const bool bt = id(bt_connected);
           set_color(id(work_mic_icon), bt ? 0xFFFFFF : 0x50606A);
           set_text(id(work_mic_state), bt ? "an/aus" : "kein BT");
-          const int tracking = id(work_tracking);
-          set_color(id(work_tracking_icon), tracking == 1 ? media_menu::COLOR_WORK : tracking == 0 ? 0xFFFFFF : 0x50606A);
-          set_text(id(work_tracking_state), tracking == 1 ? "läuft" : tracking == 0 ? "aus" : "?");
+          {
+            // Running: the activity and its running time, otherwise "aus"
+            const int tracking = time_tracking::state().running;
+            auto now = id(sntp_time).now();
+            set_color(id(work_tracking_icon), tracking == 1 ? media_menu::COLOR_WORK : tracking == 0 ? 0xFFFFFF : 0x50606A);
+            set_color(id(work_tracking_state), tracking == 1 ? media_menu::COLOR_WORK : 0xFFFFFF);
+            set_text(id(work_tracking_state),
+                     tracking == 1 ? std::string(time_tracking::selected_name()) + " " +
+                                         (now.is_valid() ? time_tracking::runtime_text(now.timestamp) : "")
+                     : tracking == 0 ? "aus"
+                                     : "?");
+          }
           id(refresh_leds).execute();
+  # Zeiterfassung: activity list (H1), start/stop with the running time (H2)
+  - id: time_render
+    then:
+      - lambda: |-
+          using namespace time_tracking;
+          if (id(current_screen) != media_menu::SCREEN_TIME)
+            return;
+          auto set_text = [](lv_obj_t *label, const std::string &text) {
+            if (text != lv_label_get_text(label))
+              lv_label_set_text(label, text.c_str());
+          };
+          const auto &s = state();
+          auto clock = id(sntp_time).now();
+          const double now = clock.is_valid() ? double(clock.timestamp) : 0;
+          lv_obj_t *rows[5] = {id(time_row_0), id(time_row_1), id(time_row_2), id(time_row_3), id(time_row_4)};
+          lv_obj_t *hours[5] = {id(time_hours_0), id(time_hours_1), id(time_hours_2), id(time_hours_3),
+                                id(time_hours_4)};
+          // The knob's row filled, the booking activity green; the last row the sum of today
+          for (int i = 0; i < 5; i++) {
+            const bool activity = i < COUNT;
+            const bool cursor = activity && i == s.cursor;
+            const uint32_t color = cursor                            ? 0x000000
+                                   : activity && i == s.selected ? media_menu::COLOR_WORK
+                                   : activity                    ? 0xFFFFFF
+                                                                 : 0xABC4D2;
+            set_text(rows[i], activity ? NAMES[i] : "Heute");
+            set_text(hours[i], hours_text(activity ? today(i, now) : day(now)));
+            for (lv_obj_t *label : {rows[i], hours[i]})
+              style::text_color(label, lv_color_hex(color), LV_PART_MAIN);
+            style::bg_color(rows[i], lv_color_hex(media_menu::COLOR_WORK), LV_PART_MAIN);
+            style::bg_opa(rows[i], cursor ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+          }
+          // H2: the cursor's activity; start (green), stop (red) or switch to it while another one runs,
+          // grey while waiting for Home Assistant
+          const bool wait = waiting(millis());
+          const bool on = running();
+          const bool change = on && s.cursor != s.selected;
+          const uint32_t GREY = 0x50606A, RED = 0xFF806D, NOTE = 0xABC4D2;
+          auto color = [](lv_obj_t *label, uint32_t rgb) { style::text_color(label, lv_color_hex(rgb), LV_PART_MAIN); };
+          set_text(id(time_activity), NAMES[s.cursor]);
+          color(id(time_activity), wait ? GREY : on && !change ? media_menu::COLOR_WORK : 0xFFFFFF);
+          const char *icon = wait ? "\U000F06AD"                    // mdi:timer-sand
+                             : change ? "\U000F04E1"                // mdi:swap-horizontal
+                             : on ? "\U000F04DB"                    // mdi:stop
+                                  : "\U000F040A";                   // mdi:play
+          set_text(id(time_icon), icon);
+          color(id(time_icon), wait || s.running < 0 ? GREY : change ? 0xFFFFFF : on ? RED : media_menu::COLOR_WORK);
+          const std::string runtime = runtime_text(now);
+          set_text(id(time_state), wait             ? "warte auf HA ..."
+                                   : s.running < 0  ? "HA unbekannt"
+                                   : change         ? std::string("statt ") + selected_name() + " " + runtime
+                                   : on             ? "Stopp · " + runtime
+                                                    : "Start");
+          color(id(time_state), wait || s.running < 0 ? GREY : on && !change ? media_menu::COLOR_WORK : NOTE);
+          // H3/H4 correct the cursor's activity
+          for (lv_obj_t *label : {id(time_fix_header_3), id(time_fix_header_4)}) {
+            set_text(label, NAMES[s.cursor]);
+            color(label, wait ? GREY : media_menu::COLOR_WORK);
+          }
+          for (lv_obj_t *label : {id(time_fix_icon_3), id(time_fix_icon_4), id(time_fix_text_3), id(time_fix_text_4)})
+            color(label, wait ? GREY : 0xFFFFFF);
+  # Zeiterfassung: starts the activity, switches to it while another one runs, or stops it while it runs
+  # (Home Assistant books the time on each change)
+  - id: time_toggle
+    parameters:
+      slot: int
+    then:
+      - lambda: |-
+          using namespace time_tracking;
+          auto &t = state();
+          if (slot < 0 || slot >= COUNT)
+            return;
+          t.cursor = slot;
+          t.cursor_moved = false;
+          const bool on = running();
+          if (on && t.selected == slot) {
+            home::call(home::WINDEN, "input_boolean.turn_off", {{"entity_id", "${work_time_tracking}"}});
+            expect(0, slot, millis());
+          } else {
+            if (slot != t.selected)
+              home::call(home::WINDEN, "input_select.select_option",
+                         {{"entity_id", "${time_tracking_activity}"}, {"option", NAMES[slot]}});
+            if (!on)
+              home::call(home::WINDEN, "input_boolean.turn_on", {{"entity_id", "${work_time_tracking}"}});
+            expect(1, slot, millis());
+          }
+      - script.execute: time_render
+      - script.execute: refresh_leds
   # Home Assistant action on an entity, e.g. homeassistant.toggle (needs the permission in the integration options)
   - id: ha_call
     mode: queued
@@ -6288,8 +6703,28 @@ script:
       - lambda: |-
           extras::doorbell().rang_at = 0;
           lv_obj_add_flag(id(doorbell_layer), LV_OBJ_FLAG_HIDDEN);
+          if (extras::banner_active())
+            id(banner_text).make_call().set_value("").perform();
       - script.execute: display_activity
       - script.execute: refresh_leds
+  # Banner: shows or hides the large letters (text entity "Banner"); a key press closes it (interrupt_end)
+  - id: banner_show
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: 'return extras::banner_active();'
+          then:
+            - light.turn_on: backlight
+            - script.execute: display_activity
+            - lambda: |-
+                lv_obj_move_foreground(id(banner_layer));
+                lv_obj_remove_flag(id(banner_layer), LV_OBJ_FLAG_HIDDEN);
+                extras::show_banner(id(banner_layer), id(draw_104)->get_lv_font(),
+                                    id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT) ? 9 : 4);
+          else:
+            - lambda: 'lv_obj_add_flag(id(banner_layer), LV_OBJ_FLAG_HIDDEN);'
+      - script.execute: sleep_check
   # Birthday: confetti over all displays and a card on H1, once a day (extras.h)
   - id: birthday_show
     mode: single
@@ -6366,7 +6801,7 @@ script:
               const int screen = id(current_screen);
               const bool playing = (screen == media_menu::SCREEN_VLC && id(playback_state) == "playing") ||
                                    (screen == media_menu::SCREEN_SONOS && sonos::playing());
-              return id(backlight).remote_values.is_on() && !playing &&
+              return id(backlight).remote_values.is_on() && !playing && !extras::banner_active() &&
                      (std::string(id(sleep_timeout).current_option()) != "Nie" ||
                       extras::night_active(id(night_mode).active_index().value_or(0)));
           then:
@@ -7266,8 +7701,21 @@ script:
               }
               leds[2] = {id(bt_connected) || flash(3), uint16_t(id(bt_connected) ? 215 : 0), 100,
                          uint8_t(flash(3) ? 45 : 12)};
-              leds[3] = {id(work_tracking) >= 0 || flash(4), HUE_WORK, uint8_t(id(work_tracking) == 1 ? 100 : 0),
-                         uint8_t(flash(4) ? 45 : id(work_tracking) == 1 ? 30 : 12)};
+              {
+                const int tracking = time_tracking::state().running;
+                leds[3] = {tracking >= 0 || flash(4), HUE_WORK, uint8_t(tracking == 1 ? 100 : 0),
+                           uint8_t(flash(4) ? 45 : tracking == 1 ? 30 : 12)};
+              }
+              break;
+            }
+            case SCREEN_TIME: {
+              // H2 green while running; H3/H4 the corrections
+              const int tracking = time_tracking::state().running;
+              leds[0] = {true, HUE_WORK, 100, uint8_t(flash(1) ? 45 : 12)};
+              leds[1] = {tracking >= 0 || flash(2), HUE_WORK, uint8_t(tracking == 1 ? 100 : 0),
+                         uint8_t(flash(2) ? 45 : tracking == 1 ? 30 : 12)};
+              leds[2] = {true, HUE_WORK, 100, uint8_t(flash(3) ? 45 : 12)};
+              leds[3] = {true, 0, 100, uint8_t(flash(4) ? 45 : 12)};
               break;
             }
             case SCREEN_OPTIONS: {
@@ -7480,6 +7928,13 @@ script:
                   for (int slot = 0; slot < 5; slot++)
                     ext[slot] = Led{true, hue, 100, 12};
                 }
+                break;
+              }
+              case SCREEN_TIME: {
+                // The running activity green
+                const auto &t = time_tracking::state();
+                for (int slot = 0; slot < time_tracking::COUNT; slot++)
+                  toggle(slot, t.running >= 0, time_tracking::running() && t.selected == slot);
                 break;
               }
               case SCREEN_WORK: {
@@ -7712,6 +8167,28 @@ script:
                                                 testing ? "Knopf: zurück" : text.keys);
               break;
             }
+            case SCREEN_TIME: {
+              // E1–E4: per activity start (play), stop (while it runs) or switch to it (while another one runs),
+              // today's hours below; E5: today and this week
+              using namespace time_tracking;
+              const auto &t = state();
+              auto clock = id(sntp_time).now();
+              const double now = clock.is_valid() ? double(clock.timestamp) : 0;
+              const bool wait = waiting(millis());
+              for (int slot = 0; slot < COUNT; slot++) {
+                const bool on = running() && t.selected == slot;
+                const bool pending = wait && t.expect_selected == slot;
+                const char *icon = pending ? "\U000F06AD"       // mdi:timer-sand
+                                   : on ? "\U000F04DB"          // mdi:stop
+                                   : running() ? "\U000F04E1"   // mdi:swap-horizontal
+                                               : "\U000F040A";  // mdi:play
+                const uint32_t color = pending || t.running < 0 ? GREY : on ? RED : running() ? WHITE : GREEN;
+                tiles[slot] = extension::icon(NAMES[slot], on ? GREEN : COLOR_WORK, icon, color,
+                                              clock_text(today(slot, now)), pending ? GREY : on ? GREEN : WHITE);
+              }
+              tiles[4] = extension::pairs("Heute", hours_text(day(now)), "Woche", hours_text(week(now)));
+              break;
+            }
             case SCREEN_COPILOT: {
               // Details of the chat on H2 (knob): name, repo and branch; question, activity or answer over E2–E4;
               // model, age and tool calls
@@ -7922,6 +8399,7 @@ script:
                 pressable[4] = id(bt_connected);
                 break;
               case SCREEN_MEDIA:
+              case SCREEN_TIME:
                 pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
                 break;
               case SCREEN_IPTV:
@@ -8648,7 +9126,38 @@ script:
                   tag: vlc_remote
                   format: "Cannot reach VLC: check Wi-Fi, the laptop address and the VLC web interface"
 
+# Banner: a text in large letters over all displays, one letter per display (H1–H4, E1–E5), e.g. "COMPILING"
+# from a build script (POST http://<keyboard>/text/Banner/set?value=COMPILING) or typed in Home Assistant.
+# A key press closes it and empties the text.
+text:
+  - platform: template
+    id: banner_text
+    name: "Banner"
+    icon: mdi:format-letter-case-upper
+    mode: text
+    max_length: 64
+    optimistic: true
+    initial_value: ""
+    on_value:
+      - lambda: 'extras::set_banner(x);'
+      - script.execute: banner_show
+
 text_sensor:
+  - platform: homeassistant
+    id: time_tracking_activity
+    entity_id: ${time_tracking_activity}
+    internal: true
+    on_value:
+      - lambda: 'time_tracking::set_selected(x);'
+      - script.execute: time_render
+  - platform: homeassistant
+    id: time_tracking_start
+    entity_id: ${time_tracking_start}
+    attribute: timestamp
+    internal: true
+    on_value:
+      - lambda: 'time_tracking::set_start(x);'
+      - script.execute: time_render
   - platform: homeassistant
     id: work_appointment_message
     entity_id: ${work_calendar}
@@ -8678,6 +9187,49 @@ text_sensor:
       - script.execute: car_render
 
 sensor:
+  # Zeiterfassung (Winden): booked today per activity (same order as time_tracking::NAMES), today and this week
+  - platform: homeassistant
+    id: time_tracking_boels
+    entity_id: ${time_tracking_sensors}_boels_heute
+    internal: true
+    on_value:
+      - lambda: 'time_tracking::state().today[0] = x;'
+      - script.execute: time_render
+  - platform: homeassistant
+    id: time_tracking_griep
+    entity_id: ${time_tracking_sensors}_griep_heute
+    internal: true
+    on_value:
+      - lambda: 'time_tracking::state().today[1] = x;'
+      - script.execute: time_render
+  - platform: homeassistant
+    id: time_tracking_b_l
+    entity_id: ${time_tracking_sensors}_b_l_heute
+    internal: true
+    on_value:
+      - lambda: 'time_tracking::state().today[2] = x;'
+      - script.execute: time_render
+  - platform: homeassistant
+    id: time_tracking_buro
+    entity_id: ${time_tracking_sensors}_buro_heute
+    internal: true
+    on_value:
+      - lambda: 'time_tracking::state().today[3] = x;'
+      - script.execute: time_render
+  - platform: homeassistant
+    id: time_tracking_day
+    entity_id: ${time_tracking_sensors}_heute
+    internal: true
+    on_value:
+      - lambda: 'time_tracking::state().day = x;'
+      - script.execute: time_render
+  - platform: homeassistant
+    id: time_tracking_week
+    entity_id: ${time_tracking_sensors}_woche
+    internal: true
+    on_value:
+      - lambda: 'time_tracking::state().week = x;'
+      - script.execute: time_render
   # Car and PV (Winden)
   - platform: homeassistant
     id: car_battery_level
@@ -8764,6 +9316,7 @@ binary_sensor:
     id: car_charging_on
     entity_id: ${car_charging}
     internal: true
+    trigger_on_initial_state: true
     on_state:
       - lambda: 'extras::car().charging = x ? 1 : 0;'
       - script.execute: car_render
@@ -8771,9 +9324,12 @@ binary_sensor:
     id: work_tracking_on
     entity_id: ${work_time_tracking}
     internal: true
+    # Otherwise on_state skips the first state after a reboot and the state stays unknown
+    trigger_on_initial_state: true
     on_state:
-      - lambda: 'id(work_tracking) = x ? 1 : 0;'
+      - lambda: 'time_tracking::state().running = x ? 1 : 0;'
       - script.execute: work_render
+      - script.execute: time_render
   - platform: tkeyboard_s3_pro
     id: key_h1
     device: host

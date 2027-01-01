@@ -566,7 +566,8 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 | 2 Sonos | Titel; öffnet die Quellen; lang drücken: Raumauswahl | vorheriger Titel | nächster Titel | Play/Pause | Lautstärke |
 | 2 IPTV | Senderlogo, Sender und Sendung; lang drücken: Senderliste | vorheriger Sender (mit Namen) | nächster Sender (mit Namen) | Stummschalten | Lautstärke |
 | 1 Zuhause | Szenen (Liste; H1 aktiviert) | Licht an/aus; lang drücken: Licht wählen | Schalter an/aus; lang drücken: Schalter wählen; Waschmaschine fertig: quittieren | Wetter; Druck: Details | Helligkeit des Lichts |
-| 1 Arbeit | Timer starten/pausieren; lang drücken: zurücksetzen | Uhr und nächster Termin; jeder Druck: nächste 10 Termine einzeln | Mikrofon stumm/an (systemweit, F20) | Zeiterfassung an/aus; lang drücken: Copilot-Chats | Timer-Dauer |
+| 1 Arbeit | Timer starten/pausieren; lang drücken: zurücksetzen | Uhr und nächster Termin; jeder Druck: nächste 10 Termine einzeln | Mikrofon stumm/an (systemweit, F20) | Zeiterfassung (Tätigkeit und Laufzeit); lang drücken: Copilot-Chats | Timer-Dauer |
+| 2 Zeiterfassung | Tätigkeiten mit den Stunden von heute; nächste Tätigkeit | Start / Wechseln / Stopp der gewählten Tätigkeit | +0,5 h | −0,5 h | Tätigkeit wählen |
 | 1 Optionen | Liste (der ausgewählte Eintrag läuft als Lauftext, wenn er zu lang ist); nächste Einstellung | Wert der Einstellung | weniger / aus | mehr / an; Aktion (zweimal drücken) | Einstellung wählen |
 | 1 Spiele | ABC | Zahlen | Farben | Mehr | – |
 | 2 Mehr | Reaktion | Simon | Quiz | Rekorde | – |
@@ -970,6 +971,18 @@ Twättstuga Stenkulla.
   - H2/H3 zeigen das Bild von `doorbell_camera`. Es wird alle 3 Sekunden neu geladen, über `ha_winden_url` mit dem Kamera-Token aus Home Assistant.
 - Nach 30 Sekunden oder einem Tastendruck ist die Ansicht wieder weg.
 
+#### Banner
+
+- Text-Entity **Banner** (erscheint automatisch in Home Assistant): zeigt den Text in Großbuchstaben, ein Buchstabe pro Display (H1–H4, mit Erweiterungsmodul H1–E5).
+  - Längere Texte laufen durch. Umlaute bleiben, ß wird zu SS.
+  - Ein Tastendruck schließt das Banner und leert den Text. Solange es steht, schaltet das Display nicht ab.
+- Auch per REST-API des Geräts setzbar, z. B. während eines Builds:
+
+  ```bash
+  curl -X POST -d "" "http://<gerät>/text/Banner/set?value=COMPILING"
+  curl -X POST -d "" "http://<gerät>/text/Banner/set?value="   # ausblenden
+  ```
+
 ### Arbeit
 
 #### Timer (H1)
@@ -1008,8 +1021,26 @@ Twättstuga Stenkulla.
 
 #### Zeiterfassung (H4)
 
-- H4 schaltet die Zeiterfassung (`work_time_tracking`, z. B. ein `input_boolean`).
-- Lang gedrückt öffnet H4 die Copilot-Ansicht (siehe [Copilot-Chats](#copilot-chats)).
+- **Arbeit H4:** zeigt die laufende Tätigkeit mit Laufzeit („Boels 1:23“) oder „aus“.
+  - Kurz drücken öffnet die Zeiterfassung, lang drücken die Copilot-Ansicht (siehe [Copilot-Chats](#copilot-chats)).
+- **Ansicht Zeiterfassung:**
+  - **H1:** Liste der Tätigkeiten (Boels, Griep, B+L, Büro) mit den Stunden von heute und der Summe. Drehregler oder H1 bewegen den Cursor, es wird dabei nichts gesendet.
+  - **H2:** bezieht sich auf die Tätigkeit am Cursor:
+    - ▶ grün: starten
+    - ⏹ rot: stoppen, wenn sie läuft (darunter die Laufzeit)
+    - ⇄ weiß: wechseln, wenn eine andere läuft (bucht die bisherige)
+    - ⌛ grau: wartet auf Home Assistant (höchstens 5 s); „HA unbekannt“, solange kein Zustand da ist
+  - **H3 / H4:** +0,5 h / −0,5 h auf die Tätigkeit am Cursor (heute nicht unter 0).
+  - **E1–E4:** je eine Tätigkeit mit Icon (▶/⏹/⇄/⌛) und den Stunden von heute als HH:MM:SS. Ein Druck startet, wechselt oder stoppt sie.
+  - **E5:** Stunden heute und diese Woche.
+  - Drehreglerknopf: zurück zu Arbeit.
+- **Home Assistant (Winden)** bucht, die Tastatur zeigt nur an (Entities in den Substitutions `time_tracking_*`, Label `t_keyboard`):
+  - `input_boolean.zeiterfassung` (an/aus), `input_select.zeiterfassung_tatigkeit` (Optionen wie in `time_tracking.h`), `input_datetime.zeiterfassung_start`
+  - `input_number.zeiterfassung_<tätigkeit>_gesamt` (Stunden gesamt) und je ein Template-Sensor `sensor.zeiterfassung_<tätigkeit>` plus `sensor.zeiterfassung_summe`, weil Utility Meter einen Sensor als Quelle brauchen.
+  - Utility Meter: `sensor.zeiterfassung_<tätigkeit>_heute`, `sensor.zeiterfassung_heute` (täglich) und `sensor.zeiterfassung_woche` (wöchentlich).
+  - Skript `zeiterfassung_buchen` (Feld `taetigkeit`): bucht die Zeit seit dem Start auf die Tätigkeit und setzt den Start neu.
+  - Skript `zeiterfassung_korrektur` (Felder `stunden`, optional `taetigkeit`; ohne die gewählte): bucht zuerst die laufende Zeit, dann die Korrektur.
+  - Automation `zeiterfassung`: an → Start merken; aus → buchen; Tätigkeit wechselt, während sie läuft → auf die bisherige buchen.
 
 #### Copilot-Chats
 
@@ -1235,6 +1266,7 @@ Einrichten:
 | Sonos | Cover; lang drücken: Zufall an/aus | Titel; lang drücken: Wiederholen (aus / alle / Titel) | Interpret; lang drücken: Stumm an/aus | −15 s | +15 s |
 | Zuhause | Favorit 1 | Favorit 2 | Favorit 3 | Favorit 4 | Auto (sonst Favorit 5) |
 | Arbeit | Kalender 1 (z. B. Arbeit) | Kalender 2 (Familie) | Kalender 3 (Charlotte) | Kalender 4 (Müll) | PC sperren (Meta+L, Screen Lock) |
+| Zeiterfassung | Boels: Start / Wechseln / Stopp, heute als HH:MM:SS | Griep | B+L | Büro | Stunden heute und diese Woche |
 | ABC / Zahlen / Farben | vorheriger Wert | davor | … | … | fünftletzter Wert |
 | Reaktion / Simon | Spielfeld | Spielfeld | Spielfeld | Spielfeld | Spielfeld |
 | Quiz | letzte Antwort | davor | … | … | fünftletzte Antwort |

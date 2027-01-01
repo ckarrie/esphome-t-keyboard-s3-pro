@@ -468,8 +468,84 @@ inline bool doorbell_active() {
   return doorbell().rang_at != 0 && esphome::millis() - doorbell().rang_at < DOORBELL_SHOW_MS;
 }
 
-// Ambient or the doorbell take the next key press (it only ends them)
-inline bool interrupting() { return ambient_on() || doorbell_active(); }
+// ---- Banner: a text in large letters, one per display (text entity "Banner", e.g. COMPILING) ----
+
+constexpr uint32_t BANNER_STEP_MS = 450;  // scrolling text longer than the displays
+
+struct Banner {
+  std::vector<std::string> letters;  // upper case, one UTF-8 character each
+  uint32_t shown_at = 0;
+  lv_obj_t *labels[9]{};
+};
+
+inline Banner &banner() {
+  static Banner b;
+  return b;
+}
+
+inline bool banner_active() { return !banner().letters.empty(); }
+
+// Upper case (also ä ö ü), ß as SS
+inline void set_banner(const std::string &text) {
+  auto &b = banner();
+  b.letters.clear();
+  for (size_t i = 0; i < text.size();) {
+    const uint8_t c = uint8_t(text[i]);
+    const size_t length = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+    std::string letter = text.substr(i, length);
+    i += length;
+    if (letter.size() == 1)
+      letter[0] = char(std::toupper(uint8_t(letter[0])));
+    else if (letter == "ä")
+      letter = "Ä";
+    else if (letter == "ö")
+      letter = "Ö";
+    else if (letter == "ü")
+      letter = "Ü";
+    if (letter == "ß") {
+      b.letters.push_back("S");
+      letter = "S";
+    }
+    b.letters.push_back(letter);
+  }
+  while (!b.letters.empty() && b.letters.back() == " ")
+    b.letters.pop_back();
+  b.shown_at = esphome::millis();
+}
+
+// One letter per display (128×128 each, H1 on top, E5 at the bottom); a longer text runs through with a gap
+inline void show_banner(lv_obj_t *layer, const lv_font_t *font, int displays) {
+  auto &b = banner();
+  if (b.labels[0] == nullptr) {
+    for (int i = 0; i < 9; i++) {
+      lv_obj_t *cell = lv_obj_create(layer);
+      lv_obj_remove_style_all(cell);
+      lv_obj_set_pos(cell, 0, i * 128);
+      lv_obj_set_size(cell, 128, 128);
+      lv_obj_remove_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_remove_flag(cell, LV_OBJ_FLAG_CLICKABLE);
+      b.labels[i] = lv_label_create(cell);
+      lv_obj_set_style_text_font(b.labels[i], font, LV_PART_MAIN);
+      lv_obj_set_style_text_color(b.labels[i], lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+      lv_obj_center(b.labels[i]);
+    }
+  }
+  const int count = int(b.letters.size());
+  const bool scroll = count > displays;
+  const int period = count + 2;  // two empty displays between the end and the start
+  const int offset = scroll ? int((esphome::millis() - b.shown_at) / BANNER_STEP_MS) % period : 0;
+  for (int i = 0; i < 9; i++) {
+    const int index = (offset + i) % (scroll ? period : std::max(count, 1));
+    const char *text = i < displays && (scroll || i < count) && index < count ? b.letters[index].c_str() : "";
+    if (std::string(text) != lv_label_get_text(b.labels[i])) {
+      lv_label_set_text(b.labels[i], text);
+      lv_obj_center(b.labels[i]);
+    }
+  }
+}
+
+// Ambient, the doorbell or a banner take the next key press (it only ends them)
+inline bool interrupting() { return ambient_on() || doorbell_active() || banner_active(); }
 
 // The picture spans H2 and H3 (one image object per display, each showing its half), centred
 inline void doorbell_layout(lv_obj_t *left, lv_obj_t *right, int width) {
