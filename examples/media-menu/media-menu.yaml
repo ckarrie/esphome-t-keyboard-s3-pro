@@ -105,6 +105,7 @@ esphome:
     - media_menu.h
     - ../vlc-http/vlc_playlist.h
     - bt_devices.h
+    - http_body.h
     - sonos.h
     - games.h
     - arcade.h
@@ -240,6 +241,12 @@ esp32:
       # about 75 kB free, two connections at once ran it out
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y
       CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC: n
+      # malloc/new (std::string, vectors, JSON) above 4 kB go to the PSRAM, smaller ones stay internal for speed;
+      # 32 kB internal RAM stay reserved for DMA and drivers. ESPHome itself only enables caps_alloc.
+      CONFIG_SPIRAM_USE_CAPS_ALLOC: n
+      CONFIG_SPIRAM_USE_MALLOC: y
+      CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "4096"
+      CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL: "32768"
       # CPU load in the device info (media_menu::cpu_load)
       CONFIG_FREERTOS_USE_TRACE_FACILITY: y
       CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: y
@@ -6424,11 +6431,14 @@ script:
             SOAPACTION: !lambda 'return sonos::current().action.c_str();'
           body: !lambda 'return sonos::current().body;'
           timeout: !lambda 'return sonos::current().timeout_ms;'
-          capture_response: true
-          max_response_buffer_size: 64kB
+          # Read by http_body (one string, in the PSRAM when large) instead of capture_response
+          capture_response: false
           on_response:
             then:
-              - lambda: 'sonos::handle_response(response->status_code, body);'
+              - lambda: |-
+                  std::string data;
+                  const bool complete = http_body::read(response.get(), data, 64 * 1024);
+                  sonos::handle_response(complete ? response->status_code : 0, data);
           on_error:
             then:
               - lambda: 'sonos::handle_error();'

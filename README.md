@@ -1313,6 +1313,19 @@ Einrichten:
 - Die neun Displays liegen auf einer gemeinsamen LVGL-Fläche (128×1152, Host oben, Erweiterung darunter).
 - LVGL zeichnet sie in einem Puffer im PSRAM. So wird jedes Display beim vollständigen Neuzeichnen nur einmal angewählt.
 
+**Speicher**
+
+- Der interne RAM ist der Engpass, nicht der PSRAM (8 MB).
+- `CONFIG_SPIRAM_USE_MALLOC` mit Schwelle 4 kB:
+  - Anforderungen über 4 kB landen automatisch im PSRAM, etwa große Strings, Listen und JSON.
+  - Kleine Anforderungen bleiben im schnellen internen RAM.
+  - 32 kB interner RAM bleiben für DMA und Treiber reserviert.
+- Die Display-Puffer der Komponente legt diese ausdrücklich intern an, damit DMA schnell bleibt.
+- **Sonos:** Die Antworten werden ohne `capture_response` über [`http_body.h`](examples/media-menu/http_body.h) in einen einzigen String gelesen, ohne vorab reservierten 64-kB-Puffer und ohne zweite Kopie.
+- **Gemessen** auf der Seite „System“ nach Sonos und IPTV:
+  - Frei: 65 → 86 kB.
+  - Minimum: 36 → 39 kB.
+
 ## Beispiel: Arbeitsalltag (Menü mit Kategorien)
 
 [`examples/daily-work/`](examples/daily-work/) ist ein vollständiges Bedienpult für Host + Erweiterungsmodul:
