@@ -7,7 +7,9 @@
 # Each area has its colour (icons, key LEDs): media blue, Zuhause yellow-orange, games purple, Arbeit green.
 #
 #   Main menu:      H1 Medien, H2 Zuhause, H3 Spiele, H4 Arbeit (hold: options)
-#   Medien:         H1 VLC, H2 BT-Control, H3 Sonos
+#   Medien:         page 1: H1 VLC, H2 BT-Control, H3 Sonos, H4 IPTV; page 2 (knob): H1 WSB
+#   WSB:            H1 matches (knob selects), H2/H3 rounds of team A/B (+1, hold: -1; only without HLTV ID),
+#                   H4 next map
 #   VLC:            as examples/vlc-http: knob volume, H2/H3 previous/next, H4 pause/resume (hold: stop),
 #                   H1 opens the playlist; there the knob selects, H1 starts the entry, the knob press goes back
 #   BT-Control:     Bluetooth LE keyboard for media keys: H1 previous, H2 play/pause, H3 next, H4 mute,
@@ -37,7 +39,8 @@
 # Optional extension module (E1–E5, can be plugged in and out at any time); without it everything stays as above:
 #   Main menu:      E1/E2 the first two Zuhause favourites, E3 Sonos play/pause, E4 timer (start/pause),
 #                   E5 clock and next appointment (opens Arbeit)
-#   Medien:         E1 VLC, E2 BT-Control, E3 Sonos with what is playing; a press opens the view
+#   Medien:         E1 VLC, E2 BT-Control, E3 Sonos, E4 IPTV with what is playing, E5 WSB score; a press opens the view
+#   WSB:            E1/E5 rounds of team A/B, E2/E4 +1 (hold: -1), E3 map and series (next map)
 #   VLC:            E1 -10 s, E2 +10 s, E3 fullscreen, E4 next subtitle track (or off), E5 random order
 #   VLC, IPTV:      holding H3/H2 shows the next/previous five playlist entries or channels on E1–E5 (a press
 #                   plays it; the knob or 30 s return); a frame over H2/H3 shows the position in the playlist
@@ -68,6 +71,10 @@ substitutions:
   iptv_xtream_url: !secret iptv_xtream_url
   # Copilot-Status (Arbeit → H4 lang): copilot-status/copilot_status.py on the PC, e.g. http://192.168.1.50:8766
   copilot_status_url: !secret copilot_status_url
+  # WSB (Medien → Seite 2): API of wannspieltbig.de (https://wannspieltbig.de/api) and the Authorization header of
+  # a staff user for score changes ("Basic " + base64 of user:password)
+  # (secret wsb_authorization, used in the script wsb_score)
+  wsb_api_url: !secret wsb_api_url
   # Sites: Wi-Fi names (comma separated) for the automatic site and the address of Stenkulla's Home Assistant
   site_stenkulla_ssids: "Stenkulla"
   site_winden_ssids: "Karrie,Karrie.IoT"
@@ -130,6 +137,7 @@ esphome:
     - iptv.h
     - copilot.h
     - time_tracking.h
+    - wsb.h
   on_boot:
     priority: -100
     then:
@@ -140,7 +148,7 @@ esphome:
                                  id(page_bt_devices)->obj, id(page_sonos)->obj, id(page_games)->obj, id(page_draw)->obj,
                                  id(page_home)->obj, id(page_work)->obj, id(page_options)->obj, id(page_car)->obj,
                                  id(page_arcade)->obj, id(page_play)->obj, id(page_iptv)->obj,
-                                 id(page_copilot)->obj, id(page_time)->obj,
+                                 id(page_copilot)->obj, id(page_time)->obj, id(page_wsb)->obj,
                                  lv_layer_top()})
             media_menu::disable_scrolling(page);
           // Press marks at the bottom: a dash in the middle for a short press, dots up into the corners for a long one
@@ -148,7 +156,8 @@ esphome:
             media_menu::set_dash(mark, media_menu::MARK_GREY);
           for (lv_obj_t *hint : {id(main_hold_hint), id(vlc_hold_hint), id(bt_hold_hint), id(sonos_hold_hint),
                                  id(home_light_hint), id(home_switch_hint), id(work_timer_hint),
-                                 id(iptv_hold_hint), id(work_copilot_hint), id(pager_hint_2), id(pager_hint_3)})
+                                 id(iptv_hold_hint), id(work_copilot_hint), id(pager_hint_2), id(pager_hint_3),
+                                 id(wsb_hold_hint_2), id(wsb_hold_hint_3)})
             media_menu::set_hold_hint(hint);
           // Long appointment titles scroll (vertically once they need more lines than fit)
           media_menu::set_row_scrolling(id(work_event_title), true);
@@ -622,6 +631,10 @@ light:
           sonos::close_list();
 
 globals:
+  # Medien: page of the menu (knob), 0 VLC/BT-Control/Sonos/IPTV, 1 WSB
+  - id: media_page
+    type: int
+    initial_value: '0'
   # Option "Standort" (home::SiteMode): 0 automatic by Wi-Fi name, 1 Stenkulla, 2 Winden
   - id: site_mode
     type: int
@@ -806,6 +819,40 @@ image:
     on_error:
       - lambda: 'lv_label_set_text(id(doorbell_loading), "Kein Bild");'
 
+  # WSB: logos of the two teams of the selected match (script wsb_logos); without one (or SVG) the initials show
+  - platform: online_image
+    id: wsb_logo_a
+    url: http://127.0.0.1/logo.png
+    format: AUTO
+    type: RGB565
+    transparency: alpha_channel
+    resize: 56x56
+    buffer_size: 16384
+    on_download_finished:
+      - lambda: |-
+          lv_image_set_src(id(wsb_logo_image_a), id(wsb_logo_a)->get_lv_image_dsc());
+          wsb::logo_done(0, true);
+      - script.execute: wsb_render
+    on_error:
+      - lambda: 'wsb::logo_done(0, false);'
+      - script.execute: wsb_render
+  - platform: online_image
+    id: wsb_logo_b
+    url: http://127.0.0.1/logo.png
+    format: AUTO
+    type: RGB565
+    transparency: alpha_channel
+    resize: 56x56
+    buffer_size: 16384
+    on_download_finished:
+      - lambda: |-
+          lv_image_set_src(id(wsb_logo_image_b), id(wsb_logo_b)->get_lv_image_dsc());
+          wsb::logo_done(1, true);
+      - script.execute: wsb_render
+    on_error:
+      - lambda: 'wsb::logo_done(1, false);'
+      - script.execute: wsb_render
+
 # Outfit (geometric, for values, states and numbers) and Barlow Semi Condensed (narrow, more text per line, for
 # names, headers and lists), both with Latin glyphs (umlauts, accents) for titles and playlist entries.
 # Icons come from Material Design Icons in their final size; scaled labels would be transformed in software.
@@ -897,7 +944,9 @@ font:
              "\U000F0508", "\U000F0771", "\U000F009A", "\U000F02A0", "\U000F060F", "\U000F0954", "\U000F07C5",
              "\U000F0892", "\U000F01AA", "\U000F18FB", "\U000F081A", "\U000F05BC", "\U000F03F2", "\U000F1096",
              "\U000F1985", "\U000F18B4", "\U000F06B5", "\U000F082D", "\U000F0409", "\U000F0EC0", "\U000F07DF",
-             "\U000F03DA", "\U000F04B9"]
+             "\U000F03DA", "\U000F04B9",
+             # scoreboard (WSB)
+             "\U000F127E"]
   # Zuhause and Arbeit: header, icon and state in one tile, with room between them
   - file: *mdi_font
     id: mdi_52
@@ -1876,12 +1925,14 @@ lvgl:
             styles: tile
             widgets:
               - label:
+                  id: media_icon_1
                   align: top_mid
                   y: 14
                   text_font: mdi_64
                   text_color: 0xFF8800
                   text: "\U000F057C" # mdi:vlc
               - label:
+                  id: media_text_1
                   align: bottom_mid
                   y: -8
                   width: 124
@@ -1896,12 +1947,14 @@ lvgl:
             styles: tile
             widgets:
               - label:
+                  id: media_icon_2
                   align: top_mid
                   y: 14
                   text_font: mdi_64
                   text_color: 0x3D8BFF
                   text: "\U000F00AF" # mdi:bluetooth
               - label:
+                  id: media_text_2
                   align: bottom_mid
                   y: -8
                   width: 124
@@ -1916,12 +1969,14 @@ lvgl:
             styles: tile
             widgets:
               - label:
+                  id: media_icon_3
                   align: top_mid
                   y: 14
                   text_font: mdi_64
                   text_color: 0xE8E8E8
                   text: "\U000F04C3" # mdi:speaker
               - label:
+                  id: media_text_3
                   align: bottom_mid
                   y: -8
                   width: 124
@@ -1936,12 +1991,14 @@ lvgl:
             styles: tile
             widgets:
               - label:
+                  id: media_icon_4
                   align: top_mid
                   y: 14
                   text_font: mdi_64
                   text_color: 0x7C8CFF
                   text: "\U000F0502" # mdi:television
               - label:
+                  id: media_text_4
                   align: bottom_mid
                   y: -8
                   width: 124
@@ -4609,6 +4666,312 @@ lvgl:
                   text_color: 0xFFFFFF
                   text: "–0,5 h"
 
+    # WSB (Medien → Seite 2 → H1): H1 today's and upcoming matches (knob), H2/H3 the rounds of team A/B on the
+    # map of H4 (press: next map)
+    - id: page_wsb
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: wsb_row_0
+                  x: 2
+                  y: 4
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: wsb_when_0
+                  x: 2
+                  y: 4
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: wsb_row_1
+                  x: 2
+                  y: 28
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: wsb_when_1
+                  x: 2
+                  y: 28
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: wsb_row_2
+                  x: 2
+                  y: 52
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: wsb_when_2
+                  x: 2
+                  y: 52
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: wsb_row_3
+                  x: 2
+                  y: 76
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: wsb_when_3
+                  x: 2
+                  y: 76
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: wsb_row_4
+                  x: 2
+                  y: 100
+                  width: 124
+                  height: 22
+                  pad_left: 4
+                  pad_right: 4
+                  pad_top: 2
+                  radius: 4
+                  long_mode: dot
+                  text_font: text_14
+                  text: ""
+              - label:
+                  id: wsb_when_4
+                  x: 2
+                  y: 100
+                  width: 124
+                  height: 22
+                  pad_right: 22
+                  pad_top: 2
+                  long_mode: clip
+                  text_font: text_14
+                  text_align: right
+                  text: ""
+              - label:
+                  id: wsb_list_state
+                  align: center
+                  width: 120
+                  text_font: text_14
+                  text_color: 0xABC4D2
+                  text_align: center
+                  text: "lade ..."
+        # Team A: short press +1 round on the map of H4, long press -1
+        - obj:
+            x: 0
+            y: 128
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: wsb_team_a
+                  x: 4
+                  y: 6
+                  width: 120
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0xFFC233
+                  text_align: center
+                  text: ""
+              - image:
+                  id: wsb_logo_image_a
+                  src: wsb_logo_a
+                  x: 4
+                  y: 30
+                  hidden: true
+              - label:
+                  id: wsb_initials_a
+                  x: 2
+                  y: 46
+                  width: 60
+                  long_mode: clip
+                  text_font: text_22
+                  text_align: center
+                  text: ""
+              - label:
+                  id: wsb_score_a
+                  x: 62
+                  y: 32
+                  width: 64
+                  text_font: value_44
+                  text_align: center
+                  text: ""
+              - label:
+                  id: wsb_hint_a
+                  x: 4
+                  y: 94
+                  width: 120
+                  text_font: text_12
+                  text_color: 0xABC4D2
+                  text_align: center
+                  text: ""
+              - obj:
+                  id: wsb_hold_hint_2
+                  x: 0
+                  y: 92
+                  width: 128
+                  height: 36
+                  styles: tile
+                  hidden: true
+        # Team B: short press +1 round on the map of H4, long press -1
+        - obj:
+            x: 0
+            y: 256
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: wsb_team_b
+                  x: 4
+                  y: 6
+                  width: 120
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0xFFC233
+                  text_align: center
+                  text: ""
+              - image:
+                  id: wsb_logo_image_b
+                  src: wsb_logo_b
+                  x: 4
+                  y: 30
+                  hidden: true
+              - label:
+                  id: wsb_initials_b
+                  x: 2
+                  y: 46
+                  width: 60
+                  long_mode: clip
+                  text_font: text_22
+                  text_align: center
+                  text: ""
+              - label:
+                  id: wsb_score_b
+                  x: 62
+                  y: 32
+                  width: 64
+                  text_font: value_44
+                  text_align: center
+                  text: ""
+              - label:
+                  id: wsb_hint_b
+                  x: 4
+                  y: 94
+                  width: 120
+                  text_font: text_12
+                  text_color: 0xABC4D2
+                  text_align: center
+                  text: ""
+              - obj:
+                  id: wsb_hold_hint_3
+                  x: 0
+                  y: 92
+                  width: 128
+                  height: 36
+                  styles: tile
+                  hidden: true
+        - obj:
+            x: 0
+            y: 384
+            width: 128
+            height: 128
+            styles: tile
+            widgets:
+              - label:
+                  id: wsb_map_title
+                  x: 4
+                  y: 6
+                  width: 120
+                  long_mode: dot
+                  text_font: text_14
+                  text_color: 0xFFC233
+                  text_align: center
+                  text: "Map"
+              - label:
+                  id: wsb_map_name
+                  x: 4
+                  y: 28
+                  width: 120
+                  long_mode: dot
+                  text_font: text_22
+                  text_align: center
+                  text: ""
+              - label:
+                  id: wsb_map_score
+                  x: 4
+                  y: 56
+                  width: 120
+                  text_font: time_36
+                  text_align: center
+                  text: ""
+              - label:
+                  id: wsb_map_state
+                  x: 4
+                  y: 98
+                  width: 120
+                  long_mode: dot
+                  text_font: text_12
+                  text_color: 0xABC4D2
+                  text_align: center
+                  text: ""
+
 interval:
   # Knob marks: the knob icon in the top right corner of the tile the knob controls, or at the end of the
   # selected list row; a grey one on a tile it controls once the list closes
@@ -4632,6 +4995,8 @@ interval:
           static lv_obj_t *const bt_rows[5] = {id(bt_row_0), id(bt_row_1), id(bt_row_2), id(bt_row_3), id(bt_row_4)};
           static lv_obj_t *const time_rows[5] = {id(time_row_0), id(time_row_1), id(time_row_2), id(time_row_3),
                                                  id(time_row_4)};
+          static lv_obj_t *const wsb_rows[5] = {id(wsb_row_0), id(wsb_row_1), id(wsb_row_2), id(wsb_row_3),
+                                                id(wsb_row_4)};
           switch (id(current_screen)) {
             case SCREEN_VLC:
               if (id(picker_active))
@@ -4665,6 +5030,10 @@ interval:
               break;
             case SCREEN_TIME:
               key = 0, row = time_tracking::state().cursor, rows = time_rows;
+              break;
+            case SCREEN_WSB:
+              if (!wsb::state().matches.empty())
+                key = 0, row = wsb::state().cursor % 5, rows = wsb_rows;
               break;
             case SCREEN_CAR:
               key = 2;
@@ -4790,6 +5159,22 @@ interval:
                   return true;
           then:
             - script.execute: copilot_status
+  # WSB: the matches every 10 s while the WSB view (or Medien with the extension module) shows them; the override
+  # of a changed score runs out in between, so the display follows the server again
+  - interval: 10s
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              - light.is_on: backlight
+              - lambda: |-
+                  const int screen = id(current_screen);
+                  return screen == media_menu::SCREEN_WSB ||
+                         (screen == media_menu::SCREEN_MEDIA &&
+                          id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT));
+          then:
+            - script.execute: wsb_fetch
   # EPG: takes over finished requests and starts the next one (iptv_epg_fetch, cheap without a result)
   - interval: 250ms
     then:
@@ -5034,6 +5419,9 @@ script:
           games::state().revealing = false;
           media_menu::pager().screen = -1;
           id(pager_timeout).stop();
+          // Medien opens on its first page from the main menu (back from WSB it stays on the second)
+          if (target == media_menu::SCREEN_MEDIA && id(current_screen) == media_menu::SCREEN_MAIN)
+            id(media_page) = 0;
           id(current_screen) = target;
           id(nav_flash_count) = {};
           id(bt_remove_armed) = false;
@@ -5085,6 +5473,19 @@ script:
             id(options_render).execute();
           id(lvgl_ui)->show_page(target, LV_SCREEN_LOAD_ANIM_NONE, 0);
       - script.execute: car_render
+      - if:
+          condition:
+            lambda: 'return target == media_menu::SCREEN_MEDIA;'
+          then:
+            - script.execute: media_render
+      - if:
+          condition:
+            lambda: |-
+              const bool ext = id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT);
+              return target == media_menu::SCREEN_WSB || (target == media_menu::SCREEN_MEDIA && ext);
+          then:
+            - script.execute: wsb_render
+            - script.execute: wsb_fetch
       - if:
           condition:
             lambda: |-
@@ -5210,6 +5611,19 @@ script:
                       if (slot < 4) {
                         static const int TARGETS[] = {SCREEN_VLC, SCREEN_BT, SCREEN_SONOS, SCREEN_IPTV};
                         id(show_screen).execute(TARGETS[slot]);
+                      } else {
+                        id(show_screen).execute(SCREEN_WSB);
+                      }
+                      break;
+                    case SCREEN_WSB:
+                      // E2/E4: +1 round for team A/B (long: -1), E3: next map
+                      if ((slot == 1 || slot == 3) && wsb::editable()) {
+                        id(navigation_feedback).execute(key);
+                        id(wsb_change).execute(slot == 1 ? 0 : 1, 1);
+                      } else if (slot == 2) {
+                        id(navigation_feedback).execute(key);
+                        wsb::next_map();
+                        id(wsb_render).execute();
                       }
                       break;
                     case SCREEN_IPTV: {
@@ -5305,6 +5719,8 @@ script:
                     id(show_screen).execute(SCREEN_HOME);
                   else if (screen == SCREEN_COPILOT || screen == SCREEN_TIME)
                     id(show_screen).execute(SCREEN_WORK);
+                  else if (screen == SCREEN_WSB)
+                    id(show_screen).execute(SCREEN_MEDIA);
                   return;
                 }
                 switch (screen) {
@@ -5402,6 +5818,24 @@ script:
                       id(show_screen).execute(SCREEN_TIME);
                     }
                     break;
+                  case SCREEN_WSB:
+                    // H1 next match (like the knob), H2/H3 +1 round for team A/B (long: -1), H4 next map
+                    if (key == 1) {
+                      id(navigation_feedback).execute(key);
+                      const auto &w = wsb::state();
+                      if (!w.matches.empty())
+                        wsb::select((w.cursor + 1) % int(w.matches.size()));
+                    } else if (key == 2 || key == 3) {
+                      if (wsb::editable()) {
+                        id(navigation_feedback).execute(key);
+                        id(wsb_change).execute(key - 2, 1);
+                      }
+                    } else if (key == 4) {
+                      id(navigation_feedback).execute(key);
+                      wsb::next_map();
+                    }
+                    id(wsb_render).execute();
+                    break;
                   case SCREEN_TIME: {
                     // H1 next activity (like the knob), H2 start/switch/stop it, H3/H4 ±0.5 h on it
                     id(navigation_feedback).execute(key);
@@ -5469,7 +5903,10 @@ script:
                     id(draw_render).execute();
                     break;
                   case SCREEN_MEDIA:
-                    if (key == 1)
+                    if (id(media_page) == 1) {
+                      if (key == 1)
+                        id(show_screen).execute(SCREEN_WSB);
+                    } else if (key == 1)
                       id(show_screen).execute(SCREEN_VLC);
                     else if (key == 2)
                       id(show_screen).execute(SCREEN_BT);
@@ -5668,6 +6105,22 @@ script:
                     time_tracking::move_cursor(delta > 0 ? 1 : -1);
                     id(time_render).execute();
                     break;
+                  case SCREEN_MEDIA: {
+                    const int page = std::clamp(id(media_page) + (delta > 0 ? 1 : -1), 0, 1);
+                    if (page != id(media_page)) {
+                      id(media_page) = page;
+                      id(media_render).execute();
+                    }
+                    break;
+                  }
+                  case SCREEN_WSB: {
+                    const auto &w = wsb::state();
+                    if (!w.matches.empty()) {
+                      wsb::select(std::clamp(w.cursor + (delta > 0 ? 1 : -1), 0, int(w.matches.size()) - 1));
+                      id(wsb_render).execute();
+                    }
+                    break;
+                  }
                   case SCREEN_COPILOT: {
                     auto &c = copilot::state();
                     const int last = std::max(0, int(c.sessions.size()) - 1);
@@ -5971,6 +6424,10 @@ script:
             case SCREEN_BT:
               id(show_screen).execute(SCREEN_BT_DEVICES);
               break;
+            case SCREEN_WSB:
+              // H2/H3, E2/E4: -1 round for team A/B
+              id(wsb_change).execute(key == 2 || key == 7 ? 0 : 1, -1);
+              break;
             case SCREEN_IPTV:
               pager().screen = -1;
               id(pager_timeout).stop();
@@ -6035,7 +6492,13 @@ script:
               pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
               break;
             case SCREEN_MEDIA:
-              pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
+              pressable[0] = true;
+              pressable[1] = pressable[2] = pressable[3] = id(media_page) == 0;
+              break;
+            case SCREEN_WSB:
+              pressable[0] = !wsb::state().matches.empty();
+              pressable[1] = pressable[2] = wsb::editable();
+              pressable[3] = wsb::selected_map() != nullptr;
               break;
             case SCREEN_ARCADE:
             case SCREEN_BT_DEVICES:
@@ -6099,6 +6562,15 @@ script:
           };
           Steps steps[4];
           switch (screen) {
+            case SCREEN_MEDIA:
+              // Pages of the menu (knob)
+              steps[0] = {2, id(media_page), COLOR_MEDIA};
+              break;
+            case SCREEN_WSB:
+              // Maps of the match, the one shown coloured
+              if (const auto *match = wsb::selected())
+                steps[3] = {int(match->maps.size()), wsb::state().map_index, wsb::COLOR};
+              break;
             case SCREEN_HOME: {
               const auto &s = home::state();
               steps[3] = {2 + int(s.weather[s.site].days.size()), s.weather_view, COLOR_HOME};
@@ -7677,11 +8149,24 @@ script:
               leds[3] = home::timer().done ? TIMER_DONE : Led{true, HUE_WORK, 100, 12};
               break;
             case SCREEN_MEDIA:
+              if (id(media_page) == 1) {
+                leds[0] = {true, wsb::HUE, 100, 12};
+                break;
+              }
               leds[0] = {true, 28, 100, 12};
               leds[1] = {true, 215, 100, 12};
               leds[2] = {true, 0, 0, 12};
               leds[3] = {true, 232, 55, 12};
               break;
+            case SCREEN_WSB: {
+              // H2/H3 only while the score may be changed (no HLTV match)
+              const bool editable = wsb::editable();
+              leds[0] = {!wsb::state().matches.empty(), wsb::HUE, 100, uint8_t(flash(1) ? 45 : 12)};
+              leds[1] = {editable, wsb::HUE, 100, uint8_t(flash(2) ? 45 : 12)};
+              leds[2] = {editable, wsb::HUE, 100, uint8_t(flash(3) ? 45 : 12)};
+              leds[3] = {wsb::selected_map() != nullptr, wsb::HUE, 100, uint8_t(flash(4) ? 45 : 12)};
+              break;
+            }
             case SCREEN_IPTV: {
               // Green while a live channel list is open, H4 red while muted
               const auto &tv = iptv::state();
@@ -7970,7 +8455,17 @@ script:
                 ext[1] = {true, 215, 100, 12};
                 ext[2] = {true, 0, 0, 12};
                 ext[3] = {true, 232, 55, 12};
+                ext[4] = {true, wsb::HUE, 100, 12};
                 break;
+              case SCREEN_WSB: {
+                const bool editable = wsb::editable();
+                ext[0] = {wsb::selected() != nullptr, wsb::HUE, 100, 12};
+                step(1, editable, wsb::HUE);
+                step(2, wsb::selected_map() != nullptr, wsb::HUE);
+                step(3, editable, wsb::HUE);
+                ext[4] = {wsb::selected() != nullptr, wsb::HUE, 100, 12};
+                break;
+              }
               case SCREEN_IPTV:
                 for (int slot = 0; slot < 5; slot++)
                   toggle(slot, iptv::state().live && iptv::ext_channel(slot) > 0,
@@ -8060,6 +8555,17 @@ script:
             if (home::is_armed(index))
               return extension::icon(icon, 0xFFB347, on ? "Ausschalten?" : "Einschalten?");
             return extension::icon(icon, color, entry.name);
+          };
+          // WSB: the score of the selected match (the first live one) on its current map
+          auto wsb_live = [&]() {
+            const auto *match = wsb::selected();
+            const auto *map = wsb::selected_map();
+            const auto &w = wsb::state();
+            if (match == nullptr || map == nullptr)
+              return extension::icon("\U000F127E", w.reachable ? wsb::COLOR : GREY,  // mdi:scoreboard
+                                     !w.known && w.failures >= wsb::FAILURES_UNREACHABLE ? "nicht erreichbar" : "WSB");
+            return extension::time(wsb::live(*match) ? "WSB – live" : "WSB", wsb::COLOR, wsb::score_text(map->a, map->b),
+                                   WHITE, match->team_a + " – " + match->team_b + "\n" + wsb::map_name(*map));
           };
           Tile tiles[5];
           switch (id(current_screen)) {
@@ -8167,6 +8673,38 @@ script:
                                           : !tv.live    ? "Kein Live-TV"
                                                         : tv.channel;
               tiles[3] = extension::info("IPTV", 0x7C8CFF, tv_text);
+              tiles[4] = wsb_live();
+              break;
+            }
+            case SCREEN_WSB: {
+              // E1/E5 the rounds of team A/B on the map of H4, E2/E4 change them (no HLTV match), E3 the map
+              const auto *match = wsb::selected();
+              const auto *map = wsb::selected_map();
+              if (match == nullptr || map == nullptr) {
+                tiles[2] = wsb_live();
+                break;
+              }
+              const bool editable = wsb::editable();
+              for (int side = 0; side < 2; side++) {
+                const std::string &team = side == 0 ? match->team_a : match->team_b;
+                Tile value;
+                value.kind = extension::KIND_VALUE;
+                value.header = team;
+                value.text = std::to_string(side == 0 ? map->a : map->b);
+                value.color = WHITE;
+                tiles[side == 0 ? 0 : 4] = value;
+                tiles[side == 0 ? 1 : 3] =
+                    editable ? extension::icon(team, wsb::COLOR, "\U000F0415", WHITE, "lang: –1", 0xABC4D2)  // mdi:plus
+                             : extension::icon(team, GREY, "\U000F0415", GREY, "HLTV: Anzeige", GREY);
+              }
+              const int index = std::min<int>(wsb::state().map_index, match->maps.size() - 1);
+              const auto series = wsb::series(*match);
+              const auto &w = wsb::state();
+              const std::string note = wsb::map_name(*map) + "\n" +
+                                       (!w.error.empty() ? w.error
+                                        : "Serie " + std::to_string(series.first) + ":" + std::to_string(series.second));
+              tiles[2] = extension::time(wsb::map_title(*match, index), wsb::COLOR, wsb::score_text(map->a, map->b),
+                                         wsb::map_played(*map) ? 0xABC4D2 : WHITE, note);
               break;
             }
             case SCREEN_OPTIONS: {
@@ -8420,8 +8958,14 @@ script:
                 pressable[4] = id(bt_connected);
                 break;
               case SCREEN_MEDIA:
+                pressable[0] = pressable[1] = pressable[2] = pressable[3] = pressable[4] = true;
+                break;
               case SCREEN_TIME:
                 pressable[0] = pressable[1] = pressable[2] = pressable[3] = true;
+                break;
+              case SCREEN_WSB:
+                pressable[1] = pressable[3] = wsb::editable();
+                pressable[2] = wsb::selected_map() != nullptr;
                 break;
               case SCREEN_IPTV:
                 for (int slot = 0; slot < 5; slot++)
@@ -8837,6 +9381,207 @@ script:
             lambda: 'return id(current_screen) == media_menu::SCREEN_COPILOT;'
           then:
             - script.execute: ext_render
+  # Medien: the icons of the page (knob): VLC, BT-Control, Sonos, IPTV; WSB
+  - id: media_render
+    then:
+      - lambda: |-
+          struct Entry {
+            const char *icon;
+            uint32_t color;
+            const char *text;
+          };
+          static const Entry PAGES[2][4] = {
+              {{"\U000F057C", 0xFF8800, "VLC"},           // mdi:vlc
+               {"\U000F00AF", 0x3D8BFF, "BT-Control"},    // mdi:bluetooth
+               {"\U000F04C3", 0xE8E8E8, "Sonos"},         // mdi:speaker
+               {"\U000F0502", 0x7C8CFF, "IPTV"}},         // mdi:television
+              {{"\U000F127E", wsb::COLOR, "WSB"},         // mdi:scoreboard
+               {"", 0, ""}, {"", 0, ""}, {"", 0, ""}}};
+          lv_obj_t *icons[4] = {id(media_icon_1), id(media_icon_2), id(media_icon_3), id(media_icon_4)};
+          lv_obj_t *texts[4] = {id(media_text_1), id(media_text_2), id(media_text_3), id(media_text_4)};
+          const int page = std::clamp(id(media_page), 0, 1);
+          for (int i = 0; i < 4; i++) {
+            const Entry &entry = PAGES[page][i];
+            lv_label_set_text(icons[i], entry.icon);
+            style::text_color(icons[i], lv_color_hex(entry.color), LV_PART_MAIN);
+            lv_label_set_text(texts[i], entry.text);
+          }
+      - script.execute: key_marks
+      - script.execute: refresh_leds
+  # WSB: today's and upcoming matches with their maps (every 10 s while shown, see interval)
+  - id: wsb_fetch
+    mode: single
+    then:
+      - http_request.get:
+          url: "${wsb_api_url}/match_upcoming/?game=cs&limit=10"
+          timeout: 5s
+          # Read by http_body (one string, in the PSRAM) instead of capture_response
+          capture_response: false
+          on_response:
+            then:
+              - lambda: |-
+                  std::string body;
+                  if (response->status_code != 200) {
+                    ESP_LOGW("wsb", "Matches returned HTTP %d", response->status_code);
+                    wsb::unreachable();
+                  } else if (!http_body::read(response.get(), body, 96 * 1024) || !wsb::parse(body)) {
+                    ESP_LOGW("wsb", "Matches did not parse (%u bytes)", (unsigned) body.size());
+                  }
+          on_error:
+            then:
+              - lambda: 'wsb::unreachable();'
+      - script.execute: wsb_render
+  # WSB: sets the rounds of a map (absolute, so queued changes arrive in order)
+  - id: wsb_score
+    mode: queued
+    max_runs: 16
+    parameters:
+      map_id: int
+      payload: string
+    then:
+      - http_request.send:
+          method: PATCH
+          url: !lambda 'return "${wsb_api_url}/matchmap_update/" + std::to_string(map_id) + "/";'
+          request_headers:
+            Content-Type: application/json
+            Authorization: !secret wsb_authorization
+          body: !lambda 'return payload;'
+          timeout: 5s
+          capture_response: false
+          on_response:
+            then:
+              - lambda: |-
+                  const int status = response->status_code;
+                  if (status != 200)
+                    ESP_LOGW("wsb", "Map %d returned HTTP %d", map_id, status);
+                  wsb::sent(status == 200, status, map_id);
+          on_error:
+            then:
+              - lambda: 'wsb::sent(false, 0, map_id);'
+      - script.execute: wsb_render
+  # WSB: H2/H3 and E2/E4 change the rounds of team 0 (A) or 1 (B) on the map of H4
+  - id: wsb_change
+    parameters:
+      team: int
+      delta: int
+    then:
+      - lambda: |-
+          wsb::Change change;
+          if (!wsb::change(team, delta, change))
+            return;
+          ESP_LOGI("wsb", "Map %d: %d-%d", change.map_id, change.a, change.b);
+          id(wsb_score).execute(change.map_id, wsb::body(change));
+      - script.execute: wsb_render
+  # WSB: host keys, logos and the extension module (Medien shows the live score on E5)
+  - id: wsb_render
+    then:
+      - lambda: |-
+          using namespace media_menu;
+          const int screen = id(current_screen);
+          const bool ext = id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT);
+          if (screen == SCREEN_MEDIA && ext) {
+            id(ext_render).execute();
+            return;
+          }
+          if (screen != SCREEN_WSB)
+            return;
+          for (int side = 0; side < 2; side++) {
+            const std::string url = wsb::logo_next(side);
+            if (url.empty())
+              continue;
+            auto *image = side == 0 ? id(wsb_logo_a) : id(wsb_logo_b);
+            image->set_url(url);
+            image->update();
+          }
+          static uint32_t shown = UINT32_MAX;
+          const auto &s = wsb::state();
+          if (shown == s.changes)
+            return;
+          shown = s.changes;
+          id(refresh_leds).execute();
+          auto set_text = [](lv_obj_t *label, const std::string &text) {
+            if (text != lv_label_get_text(label))
+              lv_label_set_text(label, text.c_str());
+          };
+          auto color = [](lv_obj_t *label, uint32_t rgb) { style::text_color(label, lv_color_hex(rgb), LV_PART_MAIN); };
+          constexpr uint32_t WHITE = 0xFFFFFF, NOTE = 0xABC4D2, RED = 0xFF806D, GREY = 0x50606A;
+          // H1: the matches, five per page; the selected one filled, the series of live ones red on the right
+          lv_obj_t *rows[5] = {id(wsb_row_0), id(wsb_row_1), id(wsb_row_2), id(wsb_row_3), id(wsb_row_4)};
+          lv_obj_t *whens[5] = {id(wsb_when_0), id(wsb_when_1), id(wsb_when_2), id(wsb_when_3), id(wsb_when_4)};
+          const int first = s.cursor / 5 * 5;
+          for (int i = 0; i < 5; i++) {
+            const int index = first + i;
+            const bool used = index < int(s.matches.size());
+            const bool cursor = used && index == s.cursor;
+            std::string name, when;
+            bool live = false;
+            if (used) {
+              const auto &match = s.matches[index];
+              name = match.team_a + " – " + match.team_b;
+              when = wsb::when_text(match);
+              live = wsb::live(match);
+            }
+            set_text(rows[i], name);
+            set_text(whens[i], when);
+            color(rows[i], cursor ? 0x000000 : WHITE);
+            color(whens[i], cursor ? 0x000000 : live ? RED : NOTE);
+            style::bg_color(rows[i], lv_color_hex(wsb::COLOR), LV_PART_MAIN);
+            style::bg_opa(rows[i], cursor ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+          }
+          const char *list_state = !s.known ? (s.failures >= wsb::FAILURES_UNREACHABLE ? "nicht erreichbar" : "lade ...")
+                                   : s.matches.empty() ? "Keine Matches" : "";
+          set_text(id(wsb_list_state), list_state);
+          lv_obj_set_hidden(id(wsb_list_state), *list_state == 0);
+          // H2/H3: logo (or initials), name and rounds on the map of H4
+          const wsb::Match *match = wsb::selected();
+          const wsb::Map *map = wsb::selected_map();
+          lv_obj_t *teams[2] = {id(wsb_team_a), id(wsb_team_b)};
+          lv_obj_t *images[2] = {id(wsb_logo_image_a), id(wsb_logo_image_b)};
+          lv_obj_t *initials[2] = {id(wsb_initials_a), id(wsb_initials_b)};
+          lv_obj_t *scores[2] = {id(wsb_score_a), id(wsb_score_b)};
+          lv_obj_t *hints[2] = {id(wsb_hint_a), id(wsb_hint_b)};
+          lv_obj_t *hold_hints[2] = {id(wsb_hold_hint_2), id(wsb_hold_hint_3)};
+          for (int side = 0; side < 2; side++) {
+            const std::string team = match == nullptr ? "" : side == 0 ? match->team_a : match->team_b;
+            set_text(teams[side], team);
+            const bool logo = match != nullptr && wsb::logo_ready(side);
+            lv_obj_set_hidden(images[side], !logo);
+            if (logo) {
+              // Centred in the 60 px left of the score
+              lv_obj_update_layout(images[side]);
+              lv_obj_set_pos(images[side], 2 + (60 - lv_obj_get_width(images[side])) / 2,
+                             30 + (56 - lv_obj_get_height(images[side])) / 2);
+            }
+            set_text(initials[side], match == nullptr || logo ? "" : wsb::initials(team));
+            // Only matches without HLTV can be changed; the others show the score of the WSB_Proxy
+            set_text(hints[side], match == nullptr ? "" : wsb::editable() ? "+1 · lang –1" : "HLTV: nur Anzeige");
+            lv_obj_set_hidden(hold_hints[side], !wsb::editable());
+            set_text(scores[side], map == nullptr ? "" : std::to_string(side == 0 ? map->a : map->b));
+            color(scores[side], map == nullptr ? GREY : WHITE);
+          }
+          // H4: the map (press: next one), its score and the series, or the last error
+          if (match != nullptr && map != nullptr) {
+            const int index = std::min<int>(s.map_index, match->maps.size() - 1);
+            set_text(id(wsb_map_title), wsb::map_title(*match, index) + (wsb::map_played(*map) ? " · Ende" : ""));
+            set_text(id(wsb_map_name), wsb::map_name(*map));
+            set_text(id(wsb_map_score), wsb::score_text(map->a, map->b));
+            const auto series = wsb::series(*match);
+            set_text(id(wsb_map_state), !s.error.empty() ? s.error
+                                        : !s.reachable   ? std::string("nicht erreichbar")
+                                                         : "Serie " + std::to_string(series.first) + ":" +
+                                                               std::to_string(series.second) + " · Bo" +
+                                                               std::to_string(match->bestof));
+          } else {
+            set_text(id(wsb_map_title), "Map");
+            set_text(id(wsb_map_name), "");
+            set_text(id(wsb_map_score), "");
+            set_text(id(wsb_map_state), s.error);
+          }
+          color(id(wsb_map_state), !s.error.empty() || !s.reachable ? RED : NOTE);
+          color(id(wsb_map_name), map != nullptr && map->name.empty() ? NOTE : WHITE);
+          if (ext)
+            id(ext_render).execute();
+          id(key_marks).execute();
   # Channel list of the Xtream provider (names, numbers, logos), on entering the IPTV view at most every 6 hours
   - id: iptv_channels
     mode: single
@@ -9393,7 +10138,8 @@ binary_sensor:
               pager.hold = awake && pager.ready;
               return pager.hold || (id(current_screen) == media_menu::SCREEN_HOME &&
                                     home::state().list == home::LIST_NONE &&
-                                    home::of_kind(home::LIGHT).size() > 1 && awake);
+                                    home::of_kind(home::LIGHT).size() > 1 && awake) ||
+                     (id(current_screen) == media_menu::SCREEN_WSB && wsb::editable() && awake);
           then:
             - script.execute: {id: key_hold, key: 2}
           else:
@@ -9419,7 +10165,8 @@ binary_sensor:
               pager.hold = awake && pager.ready;
               return pager.hold || (id(current_screen) == media_menu::SCREEN_HOME &&
                                     home::state().list == home::LIST_NONE &&
-                                    home::of_kind(home::SWITCH).size() > 1 && awake);
+                                    home::of_kind(home::SWITCH).size() > 1 && awake) ||
+                     (id(current_screen) == media_menu::SCREEN_WSB && wsb::editable() && awake);
           then:
             - script.execute: {id: key_hold, key: 3}
           else:
@@ -9510,7 +10257,8 @@ binary_sensor:
             lambda: |-
               const int screen = id(current_screen);
               return ((screen == media_menu::SCREEN_WORK && calendar::group_view_moved(1)) ||
-                      (screen == media_menu::SCREEN_SONOS && sonos::has_room())) &&
+                      (screen == media_menu::SCREEN_SONOS && sonos::has_room()) ||
+                      (screen == media_menu::SCREEN_WSB && wsb::editable())) &&
                      id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 7}
@@ -9555,7 +10303,11 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return id(current_screen) == media_menu::SCREEN_WORK && calendar::group_view_moved(3) && id(backlight).remote_values.is_on() && !extras::interrupting();'
+            lambda: |-
+              const int screen = id(current_screen);
+              return ((screen == media_menu::SCREEN_WORK && calendar::group_view_moved(3)) ||
+                      (screen == media_menu::SCREEN_WSB && wsb::editable())) &&
+                     id(backlight).remote_values.is_on() && !extras::interrupting();
           then:
             - script.execute: {id: key_hold, key: 9}
           else:

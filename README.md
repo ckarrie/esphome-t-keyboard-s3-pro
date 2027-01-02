@@ -103,7 +103,7 @@ Vollständige, in CI kompilierte Konfigurationen:
 - [`example-hid.yaml`](example-hid.yaml): USB-Makro-Tastatur mit Medientasten, Shortcuts, F13/F14, Textbaustein und Lautstärke per Drehgeber
 - [`examples/hardware-test/`](examples/hardware-test/): **Erster Test auf echter Hardware**, ohne USB-HID (USB bleibt frei für Flashen und Logs), siehe [unten](#erster-hardware-test)
 - [`examples/vlc-http/vlc-http.yaml`](examples/vlc-http/vlc-http.yaml): VLC-Lautstärke und Playlist per HTTP, ohne USB-HID (siehe [Einrichtung](#beispiel-vlc-per-http-steuern))
-- [`examples/media-menu/media-menu.yaml`](examples/media-menu/media-menu.yaml): Bedienpanel für das Host-Modul, optional mit Erweiterungsmodul: Medien → VLC (per HTTP), BT-Control (Medientasten als Bluetooth-Tastatur), Sonos (per UPnP im LAN) oder IPTV (IPTVnator-Fernbedienung), Zuhause (Home Assistant), Spiele → ABC, Zahlen und Farben, Arbeit (Timer, Termine, Teams) sowie Optionen, siehe [unten](#beispiel-bedienpanel-mit-medien-zuhause-spielen-und-arbeit)
+- [`examples/media-menu/media-menu.yaml`](examples/media-menu/media-menu.yaml): Bedienpanel für das Host-Modul, optional mit Erweiterungsmodul: Medien → VLC (per HTTP), BT-Control (Medientasten als Bluetooth-Tastatur), Sonos (per UPnP im LAN), IPTV (IPTVnator-Fernbedienung) oder WSB (Mapscore auf wannspieltbig.de), Zuhause (Home Assistant), Spiele → ABC, Zahlen und Farben, Arbeit (Timer, Termine, Teams) sowie Optionen, siehe [unten](#beispiel-bedienpanel-mit-medien-zuhause-spielen-und-arbeit)
 - [`examples/daily-work/`](examples/daily-work/): Bedienpult für den Arbeitsalltag mit Kategorien (Home Assistant, Tools, Work), Unteransichten (E-Auto, Timer, Rechner), Werte per Drehgeber und Benachrichtigungen per LED, siehe [unten](#beispiel-arbeitsalltag-menü-mit-kategorien)
 
 Das Minimum:
@@ -560,11 +560,13 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 | Ebene | H1 | H2 | H3 | H4 | Drehregler drehen |
 |---|---|---|---|---|---|
 | 0 Hauptmenü | Medien | Zuhause (Badge: Waschmaschine) | Spiele | Arbeit; lang drücken: Optionen; bei Müll-Erinnerung: bestätigen | – |
-| 1 Medien | VLC | BT-Control | Sonos | IPTV | – |
+| 1 Medien (Seite 1) | VLC | BT-Control | Sonos | IPTV | Seite wechseln |
+| 1 Medien (Seite 2) | WSB | – | – | – | Seite wechseln |
 | 2 VLC | Titel; öffnet die Playlist | vorheriger Titel | nächster Titel | Play/Pause; lang drücken: Stopp | Lautstärke |
 | 2 BT-Control | vorheriger Titel; lang drücken: Geräteauswahl | Play/Pause | nächster Titel | Stummschalten | Lautstärke |
 | 2 Sonos | Titel; öffnet die Quellen; lang drücken: Raumauswahl | vorheriger Titel | nächster Titel | Play/Pause | Lautstärke |
 | 2 IPTV | Senderlogo, Sender und Sendung; lang drücken: Senderliste | vorheriger Sender (mit Namen) | nächster Sender (mit Namen) | Stummschalten | Lautstärke |
+| 2 WSB | laufende und kommende Matches; nächstes Match | Team A: Logo und Maprunden; +1, lang drücken: −1 | Team B: wie H2 | Map (Nummer, Name, Score); nächste Map | Match wählen |
 | 1 Zuhause | Szenen (Liste; H1 aktiviert) | Licht an/aus; lang drücken: Licht wählen | Schalter an/aus; lang drücken: Schalter wählen; Waschmaschine fertig: quittieren | Wetter; Druck: Details | Helligkeit des Lichts |
 | 1 Arbeit | Timer starten/pausieren; lang drücken: zurücksetzen | Uhr und nächster Termin; jeder Druck: nächste 10 Termine einzeln | Mikrofon stumm/an (systemweit, F20) | Zeiterfassung (Tätigkeit und Laufzeit); lang drücken: Copilot-Chats | Timer-Dauer |
 | 2 Zeiterfassung | Tätigkeiten mit den Stunden von heute; nächste Tätigkeit | Start / Wechseln / Stopp der gewählten Tätigkeit | +0,5 h | −0,5 h | Tätigkeit wählen |
@@ -720,6 +722,27 @@ Nutzt die Fernbedienung von [IPTVnator](https://github.com/4gray/iptvnator).
   - Reihenfolge: zuerst Logo und EPG des Senders auf H1, dann die Sender auf E1–E5, danach im Hintergrund alle anderen. Das gilt auch in anderen Ansichten, mit einer Abfrage pro Sekunde.
   - Beim Blättern stehen die Sendungen so meist schon bereit.
   - Die TLS-Puffer liegen per `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC` im PSRAM.
+
+#### WSB
+
+Zeigt und setzt den Mapscore der Matches auf [wannspieltbig.de](https://wannspieltbig.de) (BIG-Matchticker).
+
+- **Einstieg:** Medien → Drehregler auf Seite 2 → H1. Mit Erweiterungsmodul auch E5 auf der Medienseite.
+- **Abfrage:** `GET /api/match_upcoming/?game=cs` alle 10 s, solange die Ansicht (oder Medien mit Erweiterungsmodul) zu sehen ist.
+  - Beendete und abgesagte Matches fallen weg, höchstens 10, nach Startzeit sortiert.
+  - Voreingestellt ist das erste laufende Match und seine aktuelle Map.
+- **Anzeige:**
+  - H1: Liste mit Teams und Startzeit (laufend: Serienstand).
+  - H2/H3: Teamlogo (PNG/JPEG; sonst Initialen) und Runden auf der gewählten Map.
+  - H4: Map n/N, Mapname, Score und Status.
+- **Score ändern:** nur bei Matches **ohne HLTV-ID**.
+  - Mit HLTV-ID setzt der WSB_Proxy den Score, die Tastatur zeigt ihn dann nur an („HLTV: nur Anzeige“).
+  - H2/H3 (E2/E4) kurz: +1, lang: −1. Gesendet wird `PATCH /api/matchmap_update/<id>/` mit Basic Auth eines Staff-Users.
+  - Die Änderung erscheint sofort und wird 20 s lang gegen ältere Serverdaten gehalten. Bei einem Fehler zeigt H4 „Fehler HTTP n“.
+  - Achtung: Score-Änderungen können auf dem Server Tweets auslösen.
+- **Einrichtung:** in `secrets.yaml`
+  - `wsb_api_url`: `https://wannspieltbig.de/api`
+  - `wsb_authorization`: `Basic <base64 von user:passwort>`, z. B. `echo -n 'user:passwort' | base64`
 
 ### Spiele
 
@@ -1195,6 +1218,7 @@ Twättstuga Stenkulla.
    - `wifi_winden_ssid` und `wifi_winden_password`: zweites WLAN (die Tastatur verbindet sich mit dem erreichbaren)
    - `iptvnator_base_url` und `iptv_xtream_url`: für [IPTV](#iptv)
    - `copilot_status_url`: für die [Copilot-Chats](#copilot-chats)
+   - `wsb_api_url` und `wsb_authorization`: für [WSB](#wsb)
 3. Sicherstellen, dass `examples/media-menu/` und `examples/vlc-http/` nebeneinander liegen. Die Playlist-Auswertung bindet das Beispiel aus [`vlc_playlist.h`](examples/vlc-http/vlc_playlist.h) ein.
 4. Flashen:
 
@@ -1262,7 +1286,8 @@ Einrichten:
 | Ansicht | E1 | E2 | E3 | E4 | E5 |
 |---|---|---|---|---|---|
 | Hauptmenü | Zuhause-Favorit 1 | Zuhause-Favorit 2 | Sonos Play/Pause | Timer starten/pausieren | Uhr und nächster Termin (öffnet Arbeit) |
-| Medien | VLC: was läuft | BT-Control: Verbindung | Sonos: was läuft | IPTV: laufender Sender | – |
+| Medien | VLC: was läuft | BT-Control: Verbindung | Sonos: was läuft | IPTV: laufender Sender | WSB: Score des laufenden Matches (öffnet WSB) |
+| WSB | Team A: Runden | Team A: +1, lang drücken: −1 | Map, Score und Serie; nächste Map | Team B: +1, lang drücken: −1 | Team B: Runden |
 | VLC | −10 s | +10 s | Vollbild an/aus | Untertitel wechseln | Zufall an/aus (H2/H3 lang drücken: Playlist blättern, siehe unten) |
 | BT-Control | Rücklauf | Vorlauf | Stopp | leiser | lauter |
 | IPTV | Sender 1 (Name, Sendung, nächste Sendung) | Sender 2 | Sender 3 | Sender 4 | Sender 5 (bei offener Senderliste oder beim Blättern: die aktuelle Seite) |
