@@ -87,6 +87,8 @@ ESP32-S3 ───────────────┬───────�
 - LVGL zeichnet ein Objekt auch dann neu, wenn ein Style auf den gleichen Wert gesetzt wird.
   - Periodische Render-Lambdas sollten Farben daher nur bei Änderung setzen (siehe `examples/media-menu/style.h`).
   - Sonst erzeugt jede Sekunde ein Display-Wechsel, und Laufschriften stocken.
+- Ändern sich in einem Frame mehr als 32 Bereiche, zeichnet LVGL die ganze Fläche neu. Das Bedienpanel erhöht das Limit deshalb mit `build_flags: [-DLV_INV_BUF_SIZE=256]`.
+- HTTPS-Abrufe (TLS-Handshake: mehrere Sekunden CPU) gehören in einen eigenen Task auf Core 0 mit niedriger Priorität. Auf Core 1 mit höherer Priorität als die Hauptschleife halten sie den Display-Flush an.
 - LilyGO empfiehlt bei mehreren Modulen höchstens **10 MHz SPI** (Standard hier).
 
 ## Installation
@@ -729,7 +731,8 @@ Zeigt und setzt den Mapscore der Matches auf [wannspieltbig.de](https://wannspie
 
 - **Einstieg:** Medien → Drehregler auf Seite 2 → H1 (auch ohne Erweiterungsmodul; Drehknopf-Indikator und Seitenpunkte auf H1). Mit Erweiterungsmodul auch E5 auf der Medienseite.
 - Das Hauptmenü-Icon von Medien zeigt Note, Fernseher und das goldene WSB-Scoreboard.
-- **Abfrage:** `GET /api/match_upcoming/?game=cs&limit=50` alle 10 s, solange die Ansicht (oder Medien mit Erweiterungsmodul) zu sehen ist.
+- **Abfrage:** `GET /api/match_upcoming/?game=cs&limit=50` alle 10 s in der WSB-Ansicht, alle 60 s auf Medien mit Erweiterungsmodul (E5), sonst gar nicht.
+  - Abfragen und Score-Änderungen laufen in einem eigenen Task (Core 0, niedrige Priorität, Keep-Alive-Verbindung), damit der TLS-Handshake Tasten und Displays nicht blockiert.
   - Nur Counter-Strike (zusätzlich auf der Tastatur geprüft).
   - Die Liste zeigt die Matches von heute (auch beendete) und die kommenden, höchstens 10, nach Startzeit sortiert. Abgesagte fallen weg.
   - Voreingestellt ist das erste laufende Match und seine aktuelle Map, sonst das nächste kommende.
@@ -1516,6 +1519,7 @@ automation:
 - **Leistung:**
   - Jeder CS-Wechsel kostet `cs_delay` (Standard 10 ms).
   - Ein komplettes Neuzeichnen aller 9 Displays dauert dadurch mindestens etwa 0,1 s plus SPI-Übertragung.
+  - Gemessen mit Erweiterungsmodul (10 MHz): `cs_delay: 20ms` ≈ 0,7 s, `cs_delay: 5ms` (Bedienpanel) ≈ 0,35–0,5 s ohne sichtbare Fehler.
   - Sehr flüssige Animationen über mehrere Displays sind nicht realistisch.
 - **Display-`rotation`** von ESPHome bzw. LVGL wird nicht unterstützt (sie würde die ganze Fläche drehen). Nutze stattdessen `panel_rotation` und die Anordnung.
 - **`lambda:` auf dem Display** funktioniert, ist ohne Framebuffer aber langsam (Zeichnen Pixel für Pixel). Gedacht ist die Komponente für LVGL.

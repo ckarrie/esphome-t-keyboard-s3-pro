@@ -73,8 +73,9 @@ substitutions:
   copilot_status_url: !secret copilot_status_url
   # WSB (Medien → Seite 2): API of wannspieltbig.de (https://wannspieltbig.de/api) and the Authorization header of
   # a staff user for score changes ("Basic " + base64 of user:password)
-  # (secret wsb_authorization, used in the script wsb_score)
+  # and the Authorization header of a staff user (Basic Auth, for score changes)
   wsb_api_url: !secret wsb_api_url
+  wsb_authorization: !secret wsb_authorization
   # Sites: Wi-Fi names (comma separated) for the automatic site and the address of Stenkulla's Home Assistant
   site_stenkulla_ssids: "Stenkulla"
   site_winden_ssids: "Karrie,Karrie.IoT"
@@ -120,6 +121,10 @@ substitutions:
 esphome:
   name: t-keyboard-media
   friendly_name: T-Keyboard Mediensteuerung
+  # LVGL keeps at most 32 dirty areas per frame and redraws the whole 128x1152 display beyond that (about 0.7 s
+  # over SPI); a screen change or a poll that updates all 9 keys easily exceeds 32 labels
+  build_flags:
+    - -DLV_INV_BUF_SIZE=256
   includes:
     - style.h
     - media_menu.h
@@ -445,7 +450,8 @@ spi:
 
 tkeyboard_s3_pro:
   id: keyboard
-  cs_delay: 20ms
+  # Each display switch waits 2x cs_delay; 20 ms made a full redraw of all 9 displays take about 0.7 s
+  cs_delay: 5ms
   # The extension module is optional and can be plugged in while running: draw its displays and LEDs anew.
   on_ext_connected:
     - lvgl.widget.redraw:
@@ -5252,8 +5258,8 @@ interval:
                   return true;
           then:
             - script.execute: copilot_status
-  # WSB: the matches every 10 s while the WSB view (or Medien with the extension module) shows them; the override
-  # of a changed score runs out in between, so the display follows the server again
+  # WSB: the matches every 10 s in the WSB view, every 60 s on Medien with the extension module (score on E5),
+  # not at all elsewhere; the override of a changed score runs out in between, so the display follows the server
   - interval: 10s
     then:
       - if:
@@ -5262,12 +5268,20 @@ interval:
               - wifi.connected:
               - light.is_on: backlight
               - lambda: |-
+                  static uint32_t ticks = 0;
                   const int screen = id(current_screen);
-                  return screen == media_menu::SCREEN_WSB ||
-                         (screen == media_menu::SCREEN_MEDIA &&
-                          id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT));
+                  if (screen == media_menu::SCREEN_WSB)
+                    return true;
+                  return screen == media_menu::SCREEN_MEDIA &&
+                         id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT) && ++ticks % 6 == 0;
           then:
             - script.execute: wsb_fetch
+  # WSB: takes over finished requests of the worker task
+  - interval: 100ms
+    then:
+      - lambda: |-
+          if (wsb::collect())
+            id(wsb_render).execute();
   # EPG: takes over finished requests and starts the next one (iptv_epg_fetch, cheap without a result)
   - interval: 250ms
     then:
@@ -9502,56 +9516,10 @@ script:
       - script.execute: key_marks
       - script.execute: refresh_leds
   # WSB: today's and upcoming matches with their maps (every 10 s while shown, see interval)
+  # The request runs in the WSB worker task (wsb.h); the 100 ms interval takes over its result
   - id: wsb_fetch
-    mode: single
     then:
-      - http_request.get:
-          url: "${wsb_api_url}/match_upcoming/?game=cs&limit=50"
-          timeout: 5s
-          # Read by http_body (one string, in the PSRAM) instead of capture_response
-          capture_response: false
-          on_response:
-            then:
-              - lambda: |-
-                  std::string body;
-                  if (response->status_code != 200) {
-                    ESP_LOGW("wsb", "Matches returned HTTP %d", response->status_code);
-                    wsb::unreachable();
-                  } else if (!http_body::read(response.get(), body, 192 * 1024) || !wsb::parse(body)) {
-                    ESP_LOGW("wsb", "Matches did not parse (%u bytes)", (unsigned) body.size());
-                  }
-          on_error:
-            then:
-              - lambda: 'wsb::unreachable();'
-      - script.execute: wsb_render
-  # WSB: sets the rounds of a map (absolute, so queued changes arrive in order)
-  - id: wsb_score
-    mode: queued
-    max_runs: 16
-    parameters:
-      map_id: int
-      payload: string
-    then:
-      - http_request.send:
-          method: PATCH
-          url: !lambda 'return "${wsb_api_url}/matchmap_update/" + std::to_string(map_id) + "/";'
-          request_headers:
-            Content-Type: application/json
-            Authorization: !secret wsb_authorization
-          body: !lambda 'return payload;'
-          timeout: 5s
-          capture_response: false
-          on_response:
-            then:
-              - lambda: |-
-                  const int status = response->status_code;
-                  if (status != 200)
-                    ESP_LOGW("wsb", "Map %d returned HTTP %d", map_id, status);
-                  wsb::sent(status == 200, status, map_id);
-          on_error:
-            then:
-              - lambda: 'wsb::sent(false, 0, map_id);'
-      - script.execute: wsb_render
+      - lambda: 'wsb::request_fetch("${wsb_api_url}", "${wsb_authorization}");'
   # WSB: H2/H3 and E2/E4 change the rounds of team 0 (A) or 1 (B) on the map of H4
   - id: wsb_change
     parameters:
@@ -9563,7 +9531,7 @@ script:
           if (!wsb::change(team, delta, change))
             return;
           ESP_LOGI("wsb", "Map %d: %d-%d", change.map_id, change.a, change.b);
-          id(wsb_score).execute(change.map_id, wsb::body(change));
+          wsb::request_change(change, "${wsb_api_url}", "${wsb_authorization}");
       - script.execute: wsb_render
   # WSB: host keys, logos and the extension module (Medien shows the live score on E5)
   - id: wsb_render

@@ -1,5 +1,5 @@
 // WSB (wannspieltbig.de, Medien → Seite 2 → H1 in media-menu.yaml): the map score of today's and upcoming matches.
-// GET <api>/match_upcoming/?game=cs&limit=10 lists the matches (from yesterday on, cached 10 s on the server);
+// GET <api>/match_upcoming/?game=cs&limit=50 lists the matches (newest first, cached 10 s on the server);
 // PATCH <api>/matchmap_update/<id>/ with {"rounds_won_team_a": .., "rounds_won_team_b": ..} sets the rounds of a map
 // (staff user, Basic Auth). Only matches without an HLTV match: the WSB_Proxy sets the score of the others.
 #pragma once
@@ -10,12 +10,21 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <mutex>
 #include <string>
 #include <strings.h>
 #include <vector>
 
+#include <esp_crt_bundle.h>
+#include <esp_heap_caps.h>
+#include <esp_http_client.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
+#include <freertos/task.h>
+
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/log.h"
 
 namespace wsb {
 
@@ -444,6 +453,211 @@ inline void logo_done(int side, bool ok) {
 inline bool logo_ready(int side) {
   const Logo &l = logo(side);
   return !l.loaded.empty() && l.loaded == l.wanted;
+}
+
+// Requests run in a task of their own on the second core (like the IPTV worker): a TLS handshake with
+// wannspieltbig.de takes about a second, which would stall keys, knob and displays in the main loop. The
+// connection stays open between requests and closes after 20 s without one. Score changes go first, in order.
+struct Worker {
+  std::mutex mutex;
+  TaskHandle_t task = nullptr;
+  std::string api, authorization;
+  bool fetch_wanted = false;
+  std::vector<Change> changes;
+  // Results for the main loop
+  bool fetched = false;
+  int fetch_status = 0;
+  std::string fetch_body;
+  struct Sent {
+    int map_id, status;
+  };
+  std::vector<Sent> sent;
+  bool busy = false;
+};
+
+inline Worker &worker() {
+  static Worker w;
+  return w;
+}
+
+constexpr size_t BODY_MAX = 192 * 1024;
+
+inline esp_err_t on_http_event(esp_http_client_event_t *event) {
+  if (event->event_id != HTTP_EVENT_ON_DATA || event->user_data == nullptr)
+    return ESP_OK;
+  auto *body = static_cast<std::string *>(event->user_data);
+  const size_t n = std::min<size_t>(event->data_len, BODY_MAX - std::min(body->size(), BODY_MAX));
+  body->append(static_cast<const char *>(event->data), n);
+  return ESP_OK;
+}
+
+inline void worker_task(void *) {
+  auto &w = worker();
+  esp_http_client_handle_t client = nullptr;
+  std::string body;
+  // Status code, -1 without an answer; a connection the server closed meanwhile fails once, the second attempt
+  // opens a new one
+  auto perform = [&](const std::string &url, esp_http_client_method_t method, const std::string &payload,
+                     const std::string &authorization) {
+    int status = -1;
+    for (int attempt = 0; attempt < 2 && status < 0; attempt++) {
+      body.clear();
+      if (client == nullptr) {
+        esp_http_client_config_t config = {};
+        config.url = url.c_str();
+        config.crt_bundle_attach = esp_crt_bundle_attach;
+        config.timeout_ms = 8000;
+        config.event_handler = on_http_event;
+        config.user_data = &body;
+        config.disable_auto_redirect = true;
+        client = esp_http_client_init(&config);
+        if (client == nullptr)
+          return status;
+      } else {
+        esp_http_client_set_url(client, url.c_str());
+      }
+      esp_http_client_set_method(client, method);
+      if (method == HTTP_METHOD_GET) {
+        esp_http_client_delete_header(client, "Authorization");
+        esp_http_client_delete_header(client, "Content-Type");
+        esp_http_client_set_post_field(client, nullptr, 0);
+      } else {
+        esp_http_client_set_header(client, "Authorization", authorization.c_str());
+        esp_http_client_set_header(client, "Content-Type", "application/json");
+        esp_http_client_set_post_field(client, payload.c_str(), int(payload.size()));
+      }
+      if (esp_http_client_perform(client) == ESP_OK) {
+        status = esp_http_client_get_status_code(client);
+      } else {
+        esp_http_client_cleanup(client);
+        client = nullptr;
+      }
+    }
+    return status;
+  };
+  for (;;) {
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20000)) == 0) {
+      if (client != nullptr) {
+        esp_http_client_cleanup(client);
+        client = nullptr;
+      }
+      continue;
+    }
+    for (;;) {
+      std::string api, authorization;
+      Change change;
+      bool have_change = false, fetch = false;
+      {
+        std::lock_guard<std::mutex> lock(w.mutex);
+        api = w.api;
+        authorization = w.authorization;
+        if (!w.changes.empty()) {
+          change = w.changes.front();
+          w.changes.erase(w.changes.begin());
+          have_change = true;
+        } else if (w.fetch_wanted) {
+          w.fetch_wanted = false;
+          fetch = true;
+        } else {
+          w.busy = false;
+          break;
+        }
+      }
+      if (have_change) {
+        const int status = perform(api + "/matchmap_update/" + std::to_string(change.map_id) + "/",
+                                   HTTP_METHOD_PATCH, wsb::body(change), authorization);
+        std::lock_guard<std::mutex> lock(w.mutex);
+        w.sent.push_back({change.map_id, status});
+      } else if (fetch) {
+        const int status = perform(api + "/match_upcoming/?game=cs&limit=50", HTTP_METHOD_GET, "", "");
+        std::lock_guard<std::mutex> lock(w.mutex);
+        w.fetched = true;
+        w.fetch_status = status;
+        w.fetch_body = status == 200 ? std::move(body) : std::string();
+        body = std::string();
+      }
+    }
+  }
+}
+
+inline void worker_wake(const std::string &api, const std::string &authorization) {
+  auto &w = worker();
+  {
+    std::lock_guard<std::mutex> lock(w.mutex);
+    w.api = api;
+    w.authorization = authorization;
+    w.busy = true;
+  }
+  // Core 0 at low priority like the IPTV worker: the TLS handshake must not stall the main loop on core 1
+  if (w.task == nullptr &&
+      xTaskCreatePinnedToCoreWithCaps(worker_task, "wsb_worker", 8 * 1024, nullptr, 1, &w.task, 0,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    w.task = nullptr;
+    ESP_LOGW("wsb", "Worker task not started");
+    std::lock_guard<std::mutex> lock(w.mutex);
+    w.busy = false;
+    w.changes.clear();
+    w.fetch_wanted = false;
+    return;
+  }
+  xTaskNotifyGive(w.task);
+}
+
+// Main loop: the matches again (skipped while a fetch is still on its way)
+inline void request_fetch(const std::string &api, const std::string &authorization) {
+  auto &w = worker();
+  {
+    std::lock_guard<std::mutex> lock(w.mutex);
+    if (w.fetch_wanted)
+      return;
+    w.fetch_wanted = true;
+  }
+  worker_wake(api, authorization);
+}
+
+// Main loop: sends a score change (absolute, so queued ones arrive in order)
+inline void request_change(const Change &change, const std::string &api, const std::string &authorization) {
+  auto &w = worker();
+  {
+    std::lock_guard<std::mutex> lock(w.mutex);
+    w.changes.push_back(change);
+  }
+  worker_wake(api, authorization);
+}
+
+// Main loop: takes over finished requests; true when the state changed
+inline bool collect() {
+  auto &w = worker();
+  if (w.task == nullptr)
+    return false;
+  bool fetched;
+  int status;
+  std::string body;
+  std::vector<Worker::Sent> sent_list;
+  {
+    std::lock_guard<std::mutex> lock(w.mutex);
+    fetched = w.fetched;
+    status = w.fetch_status;
+    if (fetched)
+      body = std::move(w.fetch_body);
+    w.fetched = false;
+    sent_list.swap(w.sent);
+  }
+  for (const auto &s : sent_list) {
+    if (s.status != 200)
+      ESP_LOGW("wsb", "Map %d returned HTTP %d", s.map_id, s.status);
+    sent(s.status == 200, s.status, s.map_id);
+  }
+  if (fetched) {
+    if (status != 200) {
+      ESP_LOGW("wsb", "Matches returned HTTP %d", status);
+      unreachable();
+      state().changes++;
+    } else if (body.size() >= BODY_MAX || !parse(body)) {
+      ESP_LOGW("wsb", "Matches did not parse (%u bytes)", (unsigned) body.size());
+    }
+  }
+  return fetched || !sent_list.empty();
 }
 
 }  // namespace wsb
