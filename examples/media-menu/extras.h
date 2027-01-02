@@ -19,6 +19,7 @@
 #include "esphome/core/helpers.h"
 
 #include "calendar.h"
+#include "emoji.h"
 #include "home.h"
 #include "media_menu.h"
 
@@ -470,11 +471,22 @@ inline bool doorbell_active() {
 
 // ---- Banner: a text in large letters, one per display (text entity "Banner", e.g. COMPILING) ----
 
-constexpr uint32_t BANNER_STEP_MS = 450;  // scrolling text longer than the displays
+constexpr uint32_t BANNER_PAGE_MS = 2000;   // each part of a text longer than the displays
+constexpr uint32_t BANNER_FLAP_MS = 200;      // split-flap: random letters until the first display settles
+constexpr uint32_t BANNER_LETTER_STEP_MS = 70;  // then one display after another
+constexpr uint32_t BANNER_MOVE_MS = 300;        // drop, zoom and fade of one letter
+
+// How the letters of each part appear (select "Banner-Animation")
+enum BannerAnimation : uint8_t { BANNER_INSTANT, BANNER_FLAP, BANNER_DROP, BANNER_ZOOM, BANNER_FADE };
 
 struct Banner {
-  std::vector<std::string> letters;  // upper case, one UTF-8 character each
+  struct Letter {
+    std::string text;      // upper case letter, or the MDI glyph of an emoji
+    uint32_t color = 0;    // emoji colour; 0 = letter (white)
+  };
+  std::vector<Letter> letters;
   uint32_t shown_at = 0;
+  BannerAnimation animation = BANNER_INSTANT;
   lv_obj_t *labels[9]{};
 };
 
@@ -485,15 +497,59 @@ inline Banner &banner() {
 
 inline bool banner_active() { return !banner().letters.empty(); }
 
-// Upper case (also ä ö ü), ß as SS
-inline void set_banner(const std::string &text) {
+inline std::string utf8(uint32_t code) {
+  std::string out;
+  if (code < 0x80) {
+    out += char(code);
+  } else if (code < 0x800) {
+    out += char(0xC0 | (code >> 6));
+    out += char(0x80 | (code & 0x3F));
+  } else if (code < 0x10000) {
+    out += char(0xE0 | (code >> 12));
+    out += char(0x80 | ((code >> 6) & 0x3F));
+    out += char(0x80 | (code & 0x3F));
+  } else {
+    out += char(0xF0 | (code >> 18));
+    out += char(0x80 | ((code >> 12) & 0x3F));
+    out += char(0x80 | ((code >> 6) & 0x3F));
+    out += char(0x80 | (code & 0x3F));
+  }
+  return out;
+}
+
+// Upper case (also ä ö ü), ß as SS; emojis as coloured icons (emoji.h), unknown ones as "?".
+// Emoji sequences (joined with U+200D, e.g. 👩‍❤️‍👨) show their first emoji.
+inline void set_banner(const std::string &text, int animation = BANNER_INSTANT) {
   auto &b = banner();
   b.letters.clear();
+  b.animation = BannerAnimation(animation);
+  bool joined = false;
   for (size_t i = 0; i < text.size();) {
     const uint8_t c = uint8_t(text[i]);
     const size_t length = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
     std::string letter = text.substr(i, length);
     i += length;
+    uint32_t code = length == 1 ? c : c & (0xFF >> (length + 1));
+    for (size_t k = 1; k < letter.size(); k++)
+      code = (code << 6) | (uint8_t(letter[k]) & 0x3F);
+    if (code == 0x200D) {
+      joined = true;
+      continue;
+    }
+    if (emoji::modifier(code))
+      continue;
+    if (joined) {
+      joined = false;
+      continue;
+    }
+    if (const auto *icon = emoji::find(code)) {
+      b.letters.push_back({utf8(icon->icon), icon->color});
+      continue;
+    }
+    if (emoji::is_emoji(code)) {
+      b.letters.push_back({"?", 0});
+      continue;
+    }
     if (letter.size() == 1)
       letter[0] = char(std::toupper(uint8_t(letter[0])));
     else if (letter == "ä")
@@ -503,18 +559,18 @@ inline void set_banner(const std::string &text) {
     else if (letter == "ü")
       letter = "Ü";
     if (letter == "ß") {
-      b.letters.push_back("S");
+      b.letters.push_back({"S", 0});
       letter = "S";
     }
-    b.letters.push_back(letter);
+    b.letters.push_back({letter, 0});
   }
-  while (!b.letters.empty() && b.letters.back() == " ")
+  while (!b.letters.empty() && b.letters.back().text == " ")
     b.letters.pop_back();
   b.shown_at = esphome::millis();
 }
 
-// One letter per display (128×128 each, H1 on top, E5 at the bottom); a longer text runs through with a gap
-inline void show_banner(lv_obj_t *layer, const lv_font_t *font, int displays) {
+// One letter per display (128×128 each, H1 on top, E5 at the bottom)
+inline void show_banner(lv_obj_t *layer, const lv_font_t *font, const lv_font_t *icon_font, int displays) {
   auto &b = banner();
   if (b.labels[0] == nullptr) {
     for (int i = 0; i < 9; i++) {
@@ -531,15 +587,105 @@ inline void show_banner(lv_obj_t *layer, const lv_font_t *font, int displays) {
     }
   }
   const int count = int(b.letters.size());
-  const bool scroll = count > displays;
-  const int period = count + 2;  // two empty displays between the end and the start
-  const int offset = scroll ? int((esphome::millis() - b.shown_at) / BANNER_STEP_MS) % period : 0;
+  // A text longer than the displays is shown in parts, broken at spaces where possible; each part stays 2 s
+  struct Part {
+    int start, length;
+  };
+  std::vector<Part> parts;
+  for (int start = 0; start < count;) {
+    while (start < count && b.letters[start].text == " ")
+      start++;
+    if (start >= count)
+      break;
+    int length = std::min(displays, count - start);
+    if (start + length < count && b.letters[start + length].text != " ") {
+      int space = length - 1;
+      while (space > 0 && b.letters[start + space].text != " ")
+        space--;
+      if (space > 0)
+        length = space;
+    }
+    while (length > 1 && b.letters[start + length - 1].text == " ")
+      length--;
+    parts.push_back({start, length});
+    start += length;
+  }
+  if (parts.empty())
+    parts.push_back({0, 0});
+  // Split-flap, drop, zoom or fade: the displays start one after another, each part then stays 2 s
+  const uint32_t letter_ms = b.animation == BANNER_FLAP ? BANNER_FLAP_MS : BANNER_MOVE_MS;
+  auto flap_ms = [&](const Part &part) {
+    return b.animation != BANNER_INSTANT && part.length > 0 ? letter_ms + (part.length - 1) * BANNER_LETTER_STEP_MS
+                                                            : 0;
+  };
+  const uint32_t elapsed = esphome::millis() - b.shown_at;
+  uint32_t total = 0;
+  for (const auto &part : parts)
+    total += BANNER_PAGE_MS + flap_ms(part);
+  uint32_t at = parts.size() > 1 ? elapsed % total : elapsed;
+  size_t current = 0;
+  for (; current + 1 < parts.size(); current++) {
+    const uint32_t duration = BANNER_PAGE_MS + flap_ms(parts[current]);
+    if (at < duration)
+      break;
+    at -= duration;
+  }
+  const Part &part = parts[current];
+  static const Banner::Letter EMPTY;
+  static const char FLAP[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#*+=";
+  Banner::Letter flap;
   for (int i = 0; i < 9; i++) {
-    const int index = (offset + i) % (scroll ? period : std::max(count, 1));
-    const char *text = i < displays && (scroll || i < count) && index < count ? b.letters[index].c_str() : "";
-    if (std::string(text) != lv_label_get_text(b.labels[i])) {
-      lv_label_set_text(b.labels[i], text);
-      lv_obj_center(b.labels[i]);
+    const Banner::Letter *shown = &EMPTY;
+    float t = 1;  // progress of this letter's animation, 0–1
+    if (i < displays && i < part.length) {
+      shown = &b.letters[part.start + i];
+      const int32_t since = int32_t(at) - int32_t(i * BANNER_LETTER_STEP_MS);
+      if (b.animation != BANNER_INSTANT && shown->text != " " && since < int32_t(letter_ms)) {
+        t = std::max(0.0f, float(since) / letter_ms);
+        if (b.animation == BANNER_FLAP) {
+          flap.text = std::string(1, FLAP[esphome::random_uint32() % (sizeof(FLAP) - 1)]);
+          shown = &flap;
+        } else if (since < 0) {
+          shown = &EMPTY;
+        }
+      }
+    }
+    const auto &letter = *shown;
+    lv_obj_t *label = b.labels[i];
+    // Ease out with a small overshoot: drop bounces, zoom pops
+    const float u = t - 1;
+    const float back = 1 + 2.70158f * u * u * u + 1.70158f * u * u;
+    const int32_t dy = b.animation == BANNER_DROP ? int32_t(-128 * (1 - back)) : 0;
+    const int32_t scale = b.animation == BANNER_ZOOM ? int32_t(256 * back) : 256;
+    const int32_t opa = b.animation == BANNER_FADE ? int32_t(255 * t) : 255;
+    static int32_t dys[9], scales[9] = {256, 256, 256, 256, 256, 256, 256, 256, 256},
+                           opas[9] = {255, 255, 255, 255, 255, 255, 255, 255, 255};
+    if (dys[i] != dy) {
+      dys[i] = dy;
+      lv_obj_set_style_translate_y(label, dy, LV_PART_MAIN);
+    }
+    if (scales[i] != scale) {
+      scales[i] = scale;
+      lv_obj_set_style_transform_pivot_x(label, lv_pct(50), LV_PART_MAIN);
+      lv_obj_set_style_transform_pivot_y(label, lv_pct(50), LV_PART_MAIN);
+      lv_obj_set_style_transform_scale(label, std::max<int32_t>(scale, 1), LV_PART_MAIN);
+    }
+    if (opas[i] != opa) {
+      opas[i] = opa;
+      lv_obj_set_style_text_opa(label, lv_opa_t(opa), LV_PART_MAIN);
+    }
+    const lv_font_t *wanted = letter.color ? icon_font : font;
+    if (lv_obj_get_style_text_font(label, LV_PART_MAIN) != wanted)
+      lv_obj_set_style_text_font(label, wanted, LV_PART_MAIN);
+    static uint32_t colors[9];
+    const uint32_t color = letter.color ? letter.color : 0xFFFFFF;
+    if (colors[i] != color) {
+      colors[i] = color;
+      lv_obj_set_style_text_color(label, lv_color_hex(color), LV_PART_MAIN);
+    }
+    if (letter.text != lv_label_get_text(label)) {
+      lv_label_set_text(label, letter.text.c_str());
+      lv_obj_center(label);
     }
   }
 }

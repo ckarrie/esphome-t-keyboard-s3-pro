@@ -51,7 +51,7 @@
 #
 # Banner (text entity "Banner", e.g. from Home Assistant or
 # curl -X POST -d "" "http://<device>/text/Banner/set?value=COMPILING"): big letters over all displays, longer
-# texts scroll; any key closes it.
+# texts appear in parts of 2 s each (broken at spaces), emojis as coloured icons; any key closes it.
 #
 # Home Assistant: add the device in the ESPHome integration and enable "Allow the device to perform Home Assistant
 # actions" in its options. Without Home Assistant everything else works; Zuhause then shows unknown states.
@@ -125,6 +125,7 @@ esphome:
     - extension.h
     - home.h
     - calendar.h
+    - emoji.h
     - extras.h
     - iptv.h
     - copilot.h
@@ -552,6 +553,16 @@ select:
     initial_option: "Normal"
     optimistic: true
     restore_value: true
+  # Banner: all letters at once, or one display after another as split-flap, dropping, zooming or fading in
+  # (extras::show_banner)
+  - platform: template
+    id: banner_reveal
+    name: Banner-Animation
+    icon: mdi:animation-play-outline
+    options: ["Sofort", "Split-Flap", "Fallen", "Zoom", "Einblenden"]
+    initial_option: "Sofort"
+    optimistic: true
+    restore_value: true
   # Copilot: done chats leave the list (and badge, LEDs) this long after their last answer
   - platform: template
     id: copilot_done
@@ -920,7 +931,9 @@ font:
     bpp: 4
     # skip-previous, skip-next, stop, play, play-pause, volume-off, pause, chevron-left, chevron-right, volume-high
     glyphs: ["\U000F04AE", "\U000F04AD", "\U000F04DB", "\U000F040A", "\U000F040E", "\U000F0581", "\U000F03E4",
-             "\U000F0141", "\U000F0142", "\U000F057E"]
+             "\U000F0141", "\U000F0142", "\U000F057E",
+             # banner emojis (emoji.h)
+             "\U000F02D1", "\U000F02D4", "\U000F0A56", "\U000F01F5", "\U000F1215", "\U000F0C79", "\U000F0C73", "\U000F01F3", "\U000F01F8", "\U000F0C6A", "\U000F01F6", "\U000F069C", "\U000F0C77", "\U000F04B2", "\U000F134B", "\U000F01F2", "\U000F157D", "\U000F0C75", "\U000F02A0", "\U000F068C", "\U000F06A9", "\U000F089A", "\U000F0513", "\U000F0511", "\U000F1821", "\U000F194B", "\U000F0579", "\U000F0A51", "\U000F0FD7", "\U000F0A50", "\U000F0E47", "\U000F02C7", "\U000F0A54", "\U000F0A55", "\U000F0A53", "\U000F04CE", "\U000F05A8", "\U000F0594", "\U000F0590", "\U000F0596", "\U000F0593", "\U000F140B", "\U000F0717", "\U000F0344", "\U000F0238", "\U000F058C", "\U000F1056", "\U000F00EB", "\U000F0E44", "\U000F0405", "\U000F0A26", "\U000F075A", "\U000F009A", "\U000F0538", "\U000F04B8", "\U000F0409", "\U000F1116", "\U000F0876", "\U000F0176", "\U000F0685", "\U000F025B", "\U000F0A43", "\U000F011B", "\U000F023A", "\U000F15C6", "\U000F01E5", "\U000F0907", "\U000F15C2", "\U000F024A", "\U000F0531", "\U000F02DC", "\U000F010B", "\U000F14DE", "\U000F001D", "\U000F109C", "\U000F0020", "\U000F051F", "\U000F03F2", "\U000F0322", "\U000F0100", "\U000F06E8", "\U000F0306", "\U000F0114", "\U000F00ED", "\U000F01EE", "\U000F023C", "\U000F0E1E", "\U000F1398", "\U000F0026", "\U000F1238", "\U000F02D6", "\U000F073A", "\U000F0765", "\U000F0734", "\U000F0731", "\U000F0737", "\U000F072E", "\U000F0FEB"]
   - file: *mdi_font
     id: mdi_32
     size: 32
@@ -4971,12 +4984,12 @@ interval:
           extras::ambient_frame(id(ambient_layer), id(saver_mode).active_index().value_or(0));
           auto now = id(sntp_time).now();
           extras::ambient_clock(id(ambient_layer), now.is_valid() ? now.strftime("%H:%M") : "");
-  # Banner: scrolls a text longer than the displays, follows plugging the extension module
-  - interval: 150ms
+  # Banner: shows a text longer than the displays in parts, follows plugging the extension module
+  - interval: 50ms
     then:
       - lambda: |-
           if (extras::banner_active())
-            extras::show_banner(id(banner_layer), id(draw_104)->get_lv_font(),
+            extras::show_banner(id(banner_layer), id(draw_104)->get_lv_font(), id(mdi_96)->get_lv_font(),
                                 id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT) ? 9 : 4);
   # Short-press marks of H1–H4
   - interval: 200ms
@@ -6720,7 +6733,7 @@ script:
             - lambda: |-
                 lv_obj_move_foreground(id(banner_layer));
                 lv_obj_remove_flag(id(banner_layer), LV_OBJ_FLAG_HIDDEN);
-                extras::show_banner(id(banner_layer), id(draw_104)->get_lv_font(),
+                extras::show_banner(id(banner_layer), id(draw_104)->get_lv_font(), id(mdi_96)->get_lv_font(),
                                     id(keyboard).is_connected(esphome::tkeyboard_s3_pro::DEVICE_EXT) ? 9 : 4);
           else:
             - lambda: 'lv_obj_add_flag(id(banner_layer), LV_OBJ_FLAG_HIDDEN);'
@@ -7045,6 +7058,7 @@ script:
               case OPTION_LED_DIM: return id(led_dim);
               case OPTION_HOME_RETURN: return id(home_return);
               case OPTION_COPILOT_DONE: return id(copilot_done);
+              case OPTION_BANNER: return id(banner_reveal);
               default: return id(hold_time);
             }
           };
@@ -7075,7 +7089,8 @@ script:
             case OPTION_LED_DIM:
             case OPTION_HOME_RETURN:
             case OPTION_HOLD:
-            case OPTION_COPILOT_DONE: {
+            case OPTION_COPILOT_DONE:
+            case OPTION_BANNER: {
               auto call = option_select(id(option_index))->make_call();
               if (step > 0)
                 call.select_next(false);
@@ -7166,7 +7181,7 @@ script:
           };
           static const char *const names[OPTION_COUNT] = {
               "Helligkeit", "Gedimmt", "Dimmzeit", "Abschaltzeit", "Nachtruhe", "Bildschirmschoner",
-              "Tasten-LEDs", "LEDs gedimmt", "LED-Test", "Zum Hauptmenü", "Langer Druck", "Fertige Chats", "Standort",
+              "Tasten-LEDs", "LEDs gedimmt", "LED-Test", "Zum Hauptmenü", "Langer Druck", "Fertige Chats", "Banner", "Standort",
               "Sonos-Raum", "Geräteinfo", "Neustart"};
           static const char *const test_names[LED_TEST_COUNT] = {
               "Tastenfarben", "Einzel-LED", "Farbton", "Helligkeit", "Werkstest 1", "Werkstest 2", "Alle aus"};
@@ -7298,6 +7313,10 @@ script:
               info[0].detail = hidden > 0 ? std::to_string(hidden) + " ausgeblendet" : "nach letzter Antwort";
               break;
             }
+            case OPTION_BANNER:
+              info[0].value = std::string(id(banner_reveal).current_option());
+              info[0].detail = "beim Erscheinen";
+              break;
             case OPTION_HOLD:
               info[0].value = std::string(id(hold_time).current_option());
               snprintf(buffer, sizeof(buffer), "%u ms", unsigned(extras::hold_ms(id(hold_time).active_index().value_or(1))));
@@ -7523,12 +7542,14 @@ script:
                 case OPTION_LED_DIM:
                 case OPTION_HOME_RETURN:
                 case OPTION_HOLD:
-                case OPTION_COPILOT_DONE: {
+                case OPTION_COPILOT_DONE:
+                case OPTION_BANNER: {
                   select::Select *const selects[] = {id(dim_timeout), id(sleep_timeout), id(night_mode), id(led_dim),
-                                                     id(home_return), id(hold_time), id(copilot_done)};
+                                                     id(home_return), id(hold_time), id(copilot_done),
+                                                     id(banner_reveal)};
                   const int options[] = {OPTION_DIM_TIME, OPTION_SLEEP, OPTION_NIGHT, OPTION_LED_DIM,
-                                         OPTION_HOME_RETURN, OPTION_HOLD, OPTION_COPILOT_DONE};
-                  for (int i = 0; i < 7; i++)
+                                         OPTION_HOME_RETURN, OPTION_HOLD, OPTION_COPILOT_DONE, OPTION_BANNER};
+                  for (int i = 0; i < 8; i++)
                     if (options[i] == option) {
                       const auto index = selects[i]->active_index();
                       const size_t size = selects[i]->size();
@@ -9139,7 +9160,7 @@ text:
     optimistic: true
     initial_value: ""
     on_value:
-      - lambda: 'extras::set_banner(x);'
+      - lambda: 'extras::set_banner(x, id(banner_reveal).active_index().value_or(0));'
       - script.execute: banner_show
 
 text_sensor:

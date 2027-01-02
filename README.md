@@ -974,7 +974,9 @@ Twättstuga Stenkulla.
 #### Banner
 
 - Text-Entity **Banner** (erscheint automatisch in Home Assistant): zeigt den Text in Großbuchstaben, ein Buchstabe pro Display (H1–H4, mit Erweiterungsmodul H1–E5).
-  - Längere Texte laufen durch. Umlaute bleiben, ß wird zu SS.
+  - Längere Texte erscheinen in Teilen von je 2 Sekunden, möglichst an Leerzeichen umbrochen. Umlaute bleiben, ß wird zu SS.
+  - Emojis erscheinen als farbige Icons, z. B. ❤️ rot, 👍, 😀, 🎉, ☀️, 🚗. Unbekannte Emojis werden zu „?“ (Liste in `emoji.h`).
+  - Auswahl **Banner-Animation** (auch in den Optionen): Sofort, Split-Flap (Zeichen wirbeln durch und rasten ein), Fallen, Zoom oder Einblenden. Die Displays starten nacheinander von oben nach unten.
   - Ein Tastendruck schließt das Banner und leert den Text. Solange es steht, schaltet das Display nicht ab.
 - Auch per REST-API des Geräts setzbar, z. B. während eines Builds:
 
@@ -1117,6 +1119,7 @@ Twättstuga Stenkulla.
   - Nicht bei laufendem Arbeitszeit-Timer oder einer Klingel-/Erinnerungsanzeige.
 - **Dauer des langen Tastendrucks:** kurz 400 ms, normal 600 ms, lang 900 ms
 - **Fertige Chats:** blendet fertige [Copilot-Chats](#copilot-chats) nach Nie, 5, 15 oder 30 Minuten, 1, 2, 4 oder 8 Stunden oder 1 Tag aus (Standard 1 h)
+- **Banner:** wie das [Banner](#banner) erscheint: Sofort, Split-Flap, Fallen, Zoom oder Einblenden (Standard Sofort)
 - **Standort:** Auto, Stenkulla, Winden (siehe [Zuhause](#standorte-und-einträge))
 - **Sonos-Raum vergessen:** Die Sonos-Ansicht sucht dann neu.
 - **Geräteinfo:** verteilt auf H2–H4. H4 blättert durch vier Seiten:

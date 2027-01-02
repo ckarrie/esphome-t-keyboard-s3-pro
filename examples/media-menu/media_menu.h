@@ -63,6 +63,7 @@ enum Option : int {
   OPTION_HOME_RETURN,
   OPTION_HOLD,
   OPTION_COPILOT_DONE,
+  OPTION_BANNER,
   OPTION_SITE,
   OPTION_SONOS,
   OPTION_INFO,
@@ -132,6 +133,11 @@ inline const OptionText &option_text(int option) {
        "LEDs. Wartende und arbeitende Chats bleiben immer sichtbar. Schreibst du wieder in einen Chat, taucht er "
        "sofort wieder auf.",
        PREVIOUS_NEXT, "1 h"},
+      {"Wie das Banner erscheint",
+       "Sofort zeigt die Buchstaben des Banners auf einmal. Sonst erscheinen sie von oben nach unten: Split-Flap "
+       "wirbelt Zeichen durch wie eine Fallblattanzeige, Fallen lässt sie hineinfallen, Zoom ploppt sie auf, "
+       "Einblenden blendet sie auf. Ein längerer Text erscheint in Teilen von je 2 Sekunden.",
+       PREVIOUS_NEXT, "Sofort"},
       {"Home Assistant wählen",
        "Welcher Home Assistant die Zuhause-Ansicht, Wetter und Kalender liefert. Auto wählt den Standort anhand des "
        "WLAN-Namens, auch nach einem Wechsel zwischen den Standorten.",
