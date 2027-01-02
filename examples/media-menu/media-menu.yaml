@@ -962,12 +962,14 @@ font:
              "\U000F0A79", "\U000F0B6C", "\U000F05F1", "\U000F0A72", "\U000F0084", "\U000F009E",
              "\U000F0E1E", "\U000F072A", "\U000F0F9B", "\U000F0826",
              "\U000F040A", "\U000F0415", "\U000F0374", "\U000F04DB", "\U000F06AD", "\U000F04E1"]
-  # Small parts of the weather icons: water (drop), snowflake, flash, star; washing-machine (badge)
+  # Small parts of the weather icons: water (drop), snowflake, flash, star; washing-machine (badge); WSB plus/minus
   - file: *mdi_font
     id: mdi_24
     size: 24
     bpp: 4
-    glyphs: ["\U000F058C", "\U000F0717", "\U000F0241", "\U000F04CE", "\U000F072A"]
+    glyphs: ["\U000F058C", "\U000F0717", "\U000F0241", "\U000F04CE", "\U000F072A",
+             # plus, minus (WSB: H2/H3)
+             "\U000F0415", "\U000F0374"]
   # knob: marks the tile or list row the knob controls (interval below)
   - file: *mdi_font
     id: mdi_14
@@ -4880,6 +4882,40 @@ lvgl:
                   text_color: 0xABC4D2
                   text_align: center
                   text: ""
+              # Editable matches: plus (short press) and minus (long press)
+              - obj:
+                  id: wsb_keys_a
+                  x: 0
+                  y: 84
+                  width: 128
+                  height: 30
+                  styles: tile
+                  hidden: true
+                  widgets:
+                    - label:
+                        x: 10
+                        y: 2
+                        text_font: mdi_24
+                        text_color: 0x59D98E
+                        text: "\U000F0415" # mdi:plus
+                    - label:
+                        x: 34
+                        y: 8
+                        text_font: text_12
+                        text_color: 0xABC4D2
+                        text: "kurz"
+                    - label:
+                        x: 68
+                        y: 2
+                        text_font: mdi_24
+                        text_color: 0xFF806D
+                        text: "\U000F0374" # mdi:minus
+                    - label:
+                        x: 92
+                        y: 8
+                        text_font: text_12
+                        text_color: 0xABC4D2
+                        text: "lang"
               - obj:
                   id: wsb_hold_hint_2
                   x: 0
@@ -4938,6 +4974,40 @@ lvgl:
                   text_color: 0xABC4D2
                   text_align: center
                   text: ""
+              # Editable matches: plus (short press) and minus (long press)
+              - obj:
+                  id: wsb_keys_b
+                  x: 0
+                  y: 84
+                  width: 128
+                  height: 30
+                  styles: tile
+                  hidden: true
+                  widgets:
+                    - label:
+                        x: 10
+                        y: 2
+                        text_font: mdi_24
+                        text_color: 0x59D98E
+                        text: "\U000F0415" # mdi:plus
+                    - label:
+                        x: 34
+                        y: 8
+                        text_font: text_12
+                        text_color: 0xABC4D2
+                        text: "kurz"
+                    - label:
+                        x: 68
+                        y: 2
+                        text_font: mdi_24
+                        text_color: 0xFF806D
+                        text: "\U000F0374" # mdi:minus
+                    - label:
+                        x: 92
+                        y: 8
+                        text_font: text_12
+                        text_color: 0xABC4D2
+                        text: "lang"
               - obj:
                   id: wsb_hold_hint_3
                   x: 0
@@ -9565,6 +9635,7 @@ script:
           lv_obj_t *initials[2] = {id(wsb_initials_a), id(wsb_initials_b)};
           lv_obj_t *scores[2] = {id(wsb_score_a), id(wsb_score_b)};
           lv_obj_t *hints[2] = {id(wsb_hint_a), id(wsb_hint_b)};
+          lv_obj_t *keys[2] = {id(wsb_keys_a), id(wsb_keys_b)};
           lv_obj_t *hold_hints[2] = {id(wsb_hold_hint_2), id(wsb_hold_hint_3)};
           for (int side = 0; side < 2; side++) {
             const std::string team = match == nullptr ? "" : side == 0 ? match->team_a : match->team_b;
@@ -9579,7 +9650,8 @@ script:
             }
             set_text(initials[side], match == nullptr || logo ? "" : wsb::initials(team));
             // Only matches without HLTV can be changed; the others show the score of the WSB_Proxy
-            set_text(hints[side], match == nullptr ? "" : wsb::editable() ? "+1 · lang –1" : "HLTV: nur Anzeige");
+            set_text(hints[side], match == nullptr || wsb::editable() ? "" : "HLTV: nur Anzeige");
+            lv_obj_set_hidden(keys[side], match == nullptr || !wsb::editable());
             lv_obj_set_hidden(hold_hints[side], !wsb::editable());
             set_text(scores[side], map == nullptr ? "" : std::to_string(side == 0 ? map->a : map->b));
             color(scores[side], map == nullptr ? GREY : WHITE);

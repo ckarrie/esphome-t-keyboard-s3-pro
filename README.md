@@ -739,7 +739,7 @@ Zeigt und setzt den Mapscore der Matches auf [wannspieltbig.de](https://wannspie
   - H4: Map n/N, Mapname, Score und Status.
 - **Score ändern:** nur bei Matches **ohne HLTV-ID**.
   - Mit HLTV-ID setzt der WSB_Proxy den Score, die Tastatur zeigt ihn dann nur an („HLTV: nur Anzeige“).
-  - H2/H3 (E2/E4) kurz: +1, lang: −1. Gesendet wird `PATCH /api/matchmap_update/<id>/` mit Basic Auth eines Staff-Users.
+  - H2/H3 (E2/E4) kurz: +1, lang: −1. H2/H3 zeigen dafür unten ⊕ „kurz“ (grün) und ⊖ „lang“ (rot). Gesendet wird `PATCH /api/matchmap_update/<id>/` mit Basic Auth eines Staff-Users.
   - Die Änderung erscheint sofort und wird 20 s lang gegen ältere Serverdaten gehalten. Bei einem Fehler zeigt H4 „Fehler HTTP n“.
   - Achtung: Score-Änderungen können auf dem Server Tweets auslösen.
 - **Einrichtung:** in `secrets.yaml`
