@@ -727,7 +727,8 @@ Nutzt die Fernbedienung von [IPTVnator](https://github.com/4gray/iptvnator).
 
 Zeigt und setzt den Mapscore der Matches auf [wannspieltbig.de](https://wannspieltbig.de) (BIG-Matchticker).
 
-- **Einstieg:** Medien → Drehregler auf Seite 2 → H1. Mit Erweiterungsmodul auch E5 auf der Medienseite.
+- **Einstieg:** Medien → Drehregler auf Seite 2 → H1 (auch ohne Erweiterungsmodul; Drehknopf-Indikator und Seitenpunkte auf H1). Mit Erweiterungsmodul auch E5 auf der Medienseite.
+- Das Hauptmenü-Icon von Medien zeigt Note, Fernseher und das goldene WSB-Scoreboard.
 - **Abfrage:** `GET /api/match_upcoming/?game=cs&limit=50` alle 10 s, solange die Ansicht (oder Medien mit Erweiterungsmodul) zu sehen ist.
   - Nur Counter-Strike (zusätzlich auf der Tastatur geprüft).
   - Die Liste zeigt die Matches von heute (auch beendete) und die kommenden, höchstens 10, nach Startzeit sortiert. Abgesagte fallen weg.

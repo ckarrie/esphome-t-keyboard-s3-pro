@@ -983,6 +983,12 @@ font:
              "\U000F0141", "\U000F0142", "\U000F057E",
              # banner emojis (emoji.h)
              "\U000F02D1", "\U000F02D4", "\U000F0A56", "\U000F01F5", "\U000F1215", "\U000F0C79", "\U000F0C73", "\U000F01F3", "\U000F01F8", "\U000F0C6A", "\U000F01F6", "\U000F069C", "\U000F0C77", "\U000F04B2", "\U000F134B", "\U000F01F2", "\U000F157D", "\U000F0C75", "\U000F02A0", "\U000F068C", "\U000F06A9", "\U000F089A", "\U000F0513", "\U000F0511", "\U000F1821", "\U000F194B", "\U000F0579", "\U000F0A51", "\U000F0FD7", "\U000F0A50", "\U000F0E47", "\U000F02C7", "\U000F0A54", "\U000F0A55", "\U000F0A53", "\U000F04CE", "\U000F05A8", "\U000F0594", "\U000F0590", "\U000F0596", "\U000F0593", "\U000F140B", "\U000F0717", "\U000F0344", "\U000F0238", "\U000F058C", "\U000F1056", "\U000F00EB", "\U000F0E44", "\U000F0405", "\U000F0A26", "\U000F075A", "\U000F009A", "\U000F0538", "\U000F04B8", "\U000F0409", "\U000F1116", "\U000F0876", "\U000F0176", "\U000F0685", "\U000F025B", "\U000F0A43", "\U000F011B", "\U000F023A", "\U000F15C6", "\U000F01E5", "\U000F0907", "\U000F15C2", "\U000F024A", "\U000F0531", "\U000F02DC", "\U000F010B", "\U000F14DE", "\U000F001D", "\U000F109C", "\U000F0020", "\U000F051F", "\U000F03F2", "\U000F0322", "\U000F0100", "\U000F06E8", "\U000F0306", "\U000F0114", "\U000F00ED", "\U000F01EE", "\U000F023C", "\U000F0E1E", "\U000F1398", "\U000F0026", "\U000F1238", "\U000F02D6", "\U000F073A", "\U000F0765", "\U000F0734", "\U000F0731", "\U000F0737", "\U000F072E", "\U000F0FEB"]
+  # Medien in the main menu: music-note, television, scoreboard
+  - file: *mdi_font
+    id: mdi_40
+    size: 40
+    bpp: 4
+    glyphs: ["\U000F0387", "\U000F0502", "\U000F127E"]
   - file: *mdi_font
     id: mdi_32
     size: 32
@@ -1724,12 +1730,25 @@ lvgl:
             height: 128
             styles: tile
             widgets:
+              # Music, TV and WSB in one icon
               - label:
-                  align: top_mid
-                  y: 14
-                  text_font: mdi_64
+                  x: 6
+                  y: 24
+                  text_font: mdi_40
                   text_color: 0x5AA9FF
-                  text: "\U000F075A" # mdi:music
+                  text: "\U000F0387" # mdi:music-note
+              - label:
+                  x: 46
+                  y: 10
+                  text_font: mdi_40
+                  text_color: 0x5AA9FF
+                  text: "\U000F0502" # mdi:television
+              - label:
+                  x: 74
+                  y: 44
+                  text_font: mdi_40
+                  text_color: 0xFFC233
+                  text: "\U000F127E" # mdi:scoreboard
               - label:
                   align: bottom_mid
                   y: -8
@@ -4998,6 +5017,10 @@ interval:
           static lv_obj_t *const wsb_rows[5] = {id(wsb_row_0), id(wsb_row_1), id(wsb_row_2), id(wsb_row_3),
                                                 id(wsb_row_4)};
           switch (id(current_screen)) {
+            case SCREEN_MEDIA:
+              // The knob switches the pages (dots on H1)
+              key = 0;
+              break;
             case SCREEN_VLC:
               if (id(picker_active))
                 key = 0, row = id(picker_index) % 5, rows = picker;
