@@ -8564,7 +8564,7 @@ script:
             if (match == nullptr || map == nullptr)
               return extension::icon("\U000F127E", w.reachable ? wsb::COLOR : GREY,  // mdi:scoreboard
                                      !w.known && w.failures >= wsb::FAILURES_UNREACHABLE ? "nicht erreichbar" : "WSB");
-            return extension::time(wsb::live(*match) ? "WSB – live" : "WSB", wsb::COLOR, wsb::score_text(map->a, map->b),
+            return extension::time(wsb::live(*match) ? "WSB – live" : match->ended ? "WSB – Ende" : "WSB", wsb::COLOR, wsb::score_text(map->a, map->b),
                                    WHITE, match->team_a + " – " + match->team_b + "\n" + wsb::map_name(*map));
           };
           Tile tiles[5];
@@ -9413,7 +9413,7 @@ script:
     mode: single
     then:
       - http_request.get:
-          url: "${wsb_api_url}/match_upcoming/?game=cs&limit=10"
+          url: "${wsb_api_url}/match_upcoming/?game=cs&limit=50"
           timeout: 5s
           # Read by http_body (one string, in the PSRAM) instead of capture_response
           capture_response: false
@@ -9424,7 +9424,7 @@ script:
                   if (response->status_code != 200) {
                     ESP_LOGW("wsb", "Matches returned HTTP %d", response->status_code);
                     wsb::unreachable();
-                  } else if (!http_body::read(response.get(), body, 96 * 1024) || !wsb::parse(body)) {
+                  } else if (!http_body::read(response.get(), body, 192 * 1024) || !wsb::parse(body)) {
                     ESP_LOGW("wsb", "Matches did not parse (%u bytes)", (unsigned) body.size());
                   }
           on_error:
@@ -9505,7 +9505,8 @@ script:
           };
           auto color = [](lv_obj_t *label, uint32_t rgb) { style::text_color(label, lv_color_hex(rgb), LV_PART_MAIN); };
           constexpr uint32_t WHITE = 0xFFFFFF, NOTE = 0xABC4D2, RED = 0xFF806D, GREY = 0x50606A;
-          // H1: the matches, five per page; the selected one filled, the series of live ones red on the right
+          // H1: today's and upcoming matches, five per page; the selected one filled, the series red while live,
+          // grey once ended
           lv_obj_t *rows[5] = {id(wsb_row_0), id(wsb_row_1), id(wsb_row_2), id(wsb_row_3), id(wsb_row_4)};
           lv_obj_t *whens[5] = {id(wsb_when_0), id(wsb_when_1), id(wsb_when_2), id(wsb_when_3), id(wsb_when_4)};
           const int first = s.cursor / 5 * 5;
@@ -9514,17 +9515,18 @@ script:
             const bool used = index < int(s.matches.size());
             const bool cursor = used && index == s.cursor;
             std::string name, when;
-            bool live = false;
+            bool live = false, ended = false;
             if (used) {
               const auto &match = s.matches[index];
               name = match.team_a + " – " + match.team_b;
               when = wsb::when_text(match);
               live = wsb::live(match);
+              ended = match.ended;
             }
             set_text(rows[i], name);
             set_text(whens[i], when);
             color(rows[i], cursor ? 0x000000 : WHITE);
-            color(whens[i], cursor ? 0x000000 : live ? RED : NOTE);
+            color(whens[i], cursor ? 0x000000 : live ? RED : ended ? GREY : NOTE);
             style::bg_color(rows[i], lv_color_hex(wsb::COLOR), LV_PART_MAIN);
             style::bg_opa(rows[i], cursor ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
           }
@@ -9569,8 +9571,9 @@ script:
             set_text(id(wsb_map_state), !s.error.empty() ? s.error
                                         : !s.reachable   ? std::string("nicht erreichbar")
                                                          : "Serie " + std::to_string(series.first) + ":" +
-                                                               std::to_string(series.second) + " · Bo" +
-                                                               std::to_string(match->bestof));
+                                                               std::to_string(series.second) +
+                                                               (match->ended ? " · beendet"
+                                                                             : " · Bo" + std::to_string(match->bestof)));
           } else {
             set_text(id(wsb_map_title), "Map");
             set_text(id(wsb_map_name), "");

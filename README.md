@@ -566,7 +566,7 @@ Nützliche HID-Usage-IDs: F13–F24 = `0x68`–`0x73`, F1–F12 = `0x3A`–`0x45
 | 2 BT-Control | vorheriger Titel; lang drücken: Geräteauswahl | Play/Pause | nächster Titel | Stummschalten | Lautstärke |
 | 2 Sonos | Titel; öffnet die Quellen; lang drücken: Raumauswahl | vorheriger Titel | nächster Titel | Play/Pause | Lautstärke |
 | 2 IPTV | Senderlogo, Sender und Sendung; lang drücken: Senderliste | vorheriger Sender (mit Namen) | nächster Sender (mit Namen) | Stummschalten | Lautstärke |
-| 2 WSB | laufende und kommende Matches; nächstes Match | Team A: Logo und Maprunden; +1, lang drücken: −1 | Team B: wie H2 | Map (Nummer, Name, Score); nächste Map | Match wählen |
+| 2 WSB | heutige und kommende CS-Matches; nächstes Match | Team A: Logo und Maprunden; +1, lang drücken: −1 | Team B: wie H2 | Map (Nummer, Name, Score); nächste Map | Match wählen |
 | 1 Zuhause | Szenen (Liste; H1 aktiviert) | Licht an/aus; lang drücken: Licht wählen | Schalter an/aus; lang drücken: Schalter wählen; Waschmaschine fertig: quittieren | Wetter; Druck: Details | Helligkeit des Lichts |
 | 1 Arbeit | Timer starten/pausieren; lang drücken: zurücksetzen | Uhr und nächster Termin; jeder Druck: nächste 10 Termine einzeln | Mikrofon stumm/an (systemweit, F20) | Zeiterfassung (Tätigkeit und Laufzeit); lang drücken: Copilot-Chats | Timer-Dauer |
 | 2 Zeiterfassung | Tätigkeiten mit den Stunden von heute; nächste Tätigkeit | Start / Wechseln / Stopp der gewählten Tätigkeit | +0,5 h | −0,5 h | Tätigkeit wählen |
@@ -728,11 +728,12 @@ Nutzt die Fernbedienung von [IPTVnator](https://github.com/4gray/iptvnator).
 Zeigt und setzt den Mapscore der Matches auf [wannspieltbig.de](https://wannspieltbig.de) (BIG-Matchticker).
 
 - **Einstieg:** Medien → Drehregler auf Seite 2 → H1. Mit Erweiterungsmodul auch E5 auf der Medienseite.
-- **Abfrage:** `GET /api/match_upcoming/?game=cs` alle 10 s, solange die Ansicht (oder Medien mit Erweiterungsmodul) zu sehen ist.
-  - Beendete und abgesagte Matches fallen weg, höchstens 10, nach Startzeit sortiert.
-  - Voreingestellt ist das erste laufende Match und seine aktuelle Map.
+- **Abfrage:** `GET /api/match_upcoming/?game=cs&limit=50` alle 10 s, solange die Ansicht (oder Medien mit Erweiterungsmodul) zu sehen ist.
+  - Nur Counter-Strike (zusätzlich auf der Tastatur geprüft).
+  - Die Liste zeigt die Matches von heute (auch beendete) und die kommenden, höchstens 10, nach Startzeit sortiert. Abgesagte fallen weg.
+  - Voreingestellt ist das erste laufende Match und seine aktuelle Map, sonst das nächste kommende.
 - **Anzeige:**
-  - H1: Liste mit Teams und Startzeit (laufend: Serienstand).
+  - H1: Liste mit Teams und Startzeit; laufend: Serienstand rot, beendet: grau.
   - H2/H3: Teamlogo (PNG/JPEG; sonst Initialen) und Runden auf der gewählten Map.
   - H4: Map n/N, Mapname, Score und Status.
 - **Score ändern:** nur bei Matches **ohne HLTV-ID**.

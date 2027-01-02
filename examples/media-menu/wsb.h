@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <strings.h>
 #include <vector>
 
 #include "esphome/components/json/json_util.h"
@@ -40,6 +41,7 @@ struct Match {
   int bestof = 1;
   int64_t start = 0;  // first map, unix time
   bool editable = false;  // no HLTV match: the WSB_Proxy does not keep its score, the keyboard may set it
+  bool ended = false;     // has_ended of the server
   std::vector<Map> maps;
 };
 
@@ -97,9 +99,19 @@ inline std::pair<int, int> series(const Match &match) {
   return {a, b};
 }
 
-inline bool live(const Match &match) {
+inline bool clock_valid() { return ::time(nullptr) > 1700000000; }
+
+inline bool live(const Match &match) { return !match.ended && clock_valid() && match.start <= ::time(nullptr); }
+
+// Local midnight of today (0 without a valid clock)
+inline int64_t today_start() {
+  if (!clock_valid())
+    return 0;
   const time_t now = ::time(nullptr);
-  return now > 1700000000 && match.start <= now;
+  struct tm local;
+  localtime_r(&now, &local);
+  local.tm_hour = local.tm_min = local.tm_sec = 0;
+  return mktime(&local);
 }
 
 // "2027-01-02T11:00:00+01:00" → unix time
@@ -195,7 +207,7 @@ inline bool parse(const std::string &body) {
   static iptv::PsramJsonAllocator allocator;
   JsonDocument filter(&allocator);
   JsonObject entry = filter["results"].add<JsonObject>();
-  for (const char *key : {"id", "has_ended", "cancelled", "bestof", "first_map_at", "hltv_match_id"})
+  for (const char *key : {"id", "game", "has_ended", "cancelled", "bestof", "first_map_at", "hltv_match_id"})
     entry[key] = true;
   entry["tournament"]["name"] = true;
   for (const char *lineup : {"lineup_a", "lineup_b"}) {
@@ -211,11 +223,18 @@ inline bool parse(const std::string &body) {
     unreachable();
     return false;
   }
+  // Counter-Strike only; today's (also ended ones) and upcoming, without cancelled ones
+  const int64_t today = today_start();
   std::vector<Match> matches;
   for (JsonObject item : doc["results"].as<JsonArray>()) {
-    if ((item["has_ended"] | false) || (item["cancelled"] | 0) != 0)
+    if (strcasecmp(item["game"] | "", "cs") != 0 || (item["cancelled"] | 0) != 0)
+      continue;
+    const bool ended = item["has_ended"] | false;
+    const int64_t start = parse_time(item["first_map_at"] | "");
+    if (ended && (today == 0 || start < today))
       continue;
     Match match;
+    match.ended = ended;
     match.id = item["id"] | 0;
     match.team_a = item["lineup_a"]["team"]["name"] | "?";
     match.team_b = item["lineup_b"]["team"]["name"] | "?";
@@ -223,7 +242,7 @@ inline bool parse(const std::string &body) {
     match.logo_b = item["lineup_b"]["team_logo_url"] | "";
     match.tournament = item["tournament"]["name"] | "";
     match.bestof = item["bestof"] | 1;
-    match.start = parse_time(item["first_map_at"] | "");
+    match.start = start;
     JsonVariant hltv = item["hltv_match_id"];
     match.editable = hltv.isNull() || (hltv.is<const char *>() && *(hltv.as<const char *>()) == 0);
     for (JsonObject m : item["matchmaps"].as<JsonArray>()) {
@@ -253,13 +272,19 @@ inline bool parse(const std::string &body) {
     if (s.matches[i].id == s.match_id)
       cursor = int(i);
   if (cursor < 0) {
-    // The first live match, otherwise the next one
+    // The first live match, otherwise the next one not ended, otherwise the first of today
     s.cursor = 0;
-    for (size_t i = 0; i < s.matches.size(); i++)
+    int next = -1;
+    for (size_t i = 0; i < s.matches.size(); i++) {
       if (live(s.matches[i])) {
-        s.cursor = int(i);
+        next = int(i);
         break;
       }
+      if (next < 0 && !s.matches[i].ended)
+        next = int(i);
+    }
+    if (next >= 0)
+      s.cursor = next;
     s.match_id = s.matches.empty() ? 0 : s.matches[s.cursor].id;
     s.map_chosen = false;
   } else {
@@ -335,9 +360,9 @@ inline std::string map_title(const Match &match, int index) {
 
 inline std::string map_name(const Map &map) { return map.name.empty() ? "offen" : map.name; }
 
-// Right column of the list: series while live, otherwise the start ("18:00", "Sa 18:00")
+// Right column of the list: series while live or ended, otherwise the start ("18:00", "Sa 18:00")
 inline std::string when_text(const Match &match) {
-  if (live(match)) {
+  if (live(match) || match.ended) {
     const auto s = series(match);
     return std::to_string(s.first) + ":" + std::to_string(s.second);
   }
